@@ -87,7 +87,8 @@ ul.plain li { margin: 4px 0; }
 .btn { display: block; text-align: center; padding: 10px 12px; margin: 8px 0; border-radius: 8px; border: 1px solid var(--line); color: var(--ink); background: var(--bg); font-weight: 500; }
 .btn:hover { border-color: var(--accent); text-decoration: none; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-.langs { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+.langs, .props { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+.props th, .props td,
 .langs th, .langs td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .expert { margin-top: 32px; border-top: 1px solid var(--line); padding-top: 12px; }
 .expert summary { cursor: pointer; color: var(--muted); }
@@ -190,3 +191,11 @@ ul.changes p { margin: 6px 0 0; }
 .rv-choices label { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 400; }
 .rv-choices input { width: auto; margin: 0; display: inline; }
 .fb-form legend { padding: 0; }
+
+/* ontology: classes and properties */
+.kind { margin: 0; color: var(--muted); font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.rules { padding-left: 1.2rem; }
+.rules li { margin: 4px 0; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; }

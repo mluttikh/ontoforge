@@ -7,6 +7,7 @@
 //   GITHUB_API_URL     REST API address: https://api.github.com (default), https://api.<company>.ghe.com,
 //                      or https://<your-server>/api/v3 for GitHub Enterprise Server
 //   BASE_IRI           only terms under this IRI are accepted
+//   ONTOLOGY_IRI       ... and classes and properties under this one (default: BASE_IRI + "ontology/")
 //   ALLOWED_ORIGINS    comma-separated origins of the website, e.g. https://owner.github.io
 //   Log in as a GitHub App (recommended; see README.md):
 //   GITHUB_APP_ID               the app's ID
@@ -115,7 +116,9 @@ export function buildIssue(data, env) {
   if (!form) throw new InputError("Unknown kind of feedback.");
   const base = String(env.BASE_IRI || "");
   const term = String(data.term || "");
-  if (!base || !term.startsWith(base) || !/^[A-Za-z0-9_\-.]+$/.test(term.slice(base.length))) {
+  const onto = base && String(env.ONTOLOGY_IRI || base + "ontology/");
+  const known = (ns) => ns && term.startsWith(ns) && /^[A-Za-z0-9][A-Za-z0-9_\-.]*$/.test(term.slice(ns.length));
+  if (!known(onto) && !known(base)) {
     throw new InputError("This feedback is not about a known term.");
   }
   const label = clean(data.label, "short") || term.slice(base.length);

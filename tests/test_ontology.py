@@ -180,3 +180,41 @@ def test_class_ids_that_differ_only_in_case_are_an_error(model):
     path = model.root / ONTO / "Truck.ttl"
     (model.root / ONTO / "extra.ttl").write_text(path.read_text().replace("to:Truck", "to:TRUCK"))
     assert ("case-clash", "error") in issues(model)
+
+
+def test_the_website_has_pages_for_classes_and_properties(model, tmp_path):
+    from termloom.site import SiteBuilder
+
+    (model.root / ONTO / "Truck.ttl").write_text((model.root / ONTO / "Truck.ttl").read_text().replace(
+        "rdfs:subClassOf to:Vehicle", "rdfs:subClassOf to:Vehicle, [ a owl:Restriction ; owl:onProperty to:hasDriver ; "
+        "owl:someValuesFrom to:Person ]"))
+    (model.root / "vocab/fleet/_ontology.ttl").write_text(
+        f"@prefix owl: <{OWL}> . @prefix to: <{OT}> .\n[] a owl:AllDisjointClasses ; owl:members ( to:Vehicle to:Person ) .\n")
+    out = tmp_path / "site"
+    builder = SiteBuilder(load_project(model), out)
+    builder.build()
+    assert builder.ontology_pages == 5
+    truck = (out / "o/Truck.html").read_text()
+    assert '<a href="../o/hasDriver.html"' in truck and "at least one" in truck  # the rule, with links
+    assert 'href="../c/truck.html"' in truck  # the term it models
+    assert "from <a href=\"../o/Vehicle.html\">Vehicle</a>" in truck  # inherited property
+    assert "[comment] Truck" in truck.replace("%5B", "[").replace("%5D", "]").replace("+", " ")
+    assert "new-term.yml" not in truck  # no "propose a narrower term" on classes
+    vehicle = (out / "o/Vehicle.html").read_text()
+    assert 'href="../o/Person.html"' in vehicle.split("Never also")[1].split("</div>")[0]
+    assert "<td>number</td>" in vehicle  # datatypes in words
+    weight = (out / "o/hasWeight.html").read_text()
+    assert "Value (datatype property)" in weight
+    assert 'Modelled as class</span> <a href="../o/Truck.html"' in (out / "c/truck.html").read_text()
+    module = (out / "m/fleet.html").read_text()
+    assert 'id="classes"' in module and "../o/hasDriver.html" in module
+    assert "owl:Ontology" in (out / "downloads/t.ttl").read_text()
+    assert '"u": "o/Truck.html"' in (out / "assets/search-index.js").read_text()
+
+
+def test_feedback_on_a_class_reaches_its_steward(model):
+    from termloom.triage import triage
+
+    result = triage(load_project(model), f"### Term\n\nTruck ({OT}Truck)\n\n### Your comment\n\nAnd vans?")
+    assert result.found and result.concept == OT + "Truck" and result.module == "fleet"
+    assert result.assignee == "fleet-owner"

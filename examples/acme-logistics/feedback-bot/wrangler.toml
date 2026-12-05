@@ -7,6 +7,8 @@ compatibility_date = "2026-11-01"
 GITHUB_REPO = "mluttikh/acme-logistics-demo"
 GITHUB_API_URL = "https://api.github.com"
 BASE_IRI = "https://example.org/acme/def/"
+# Classes and properties: only if ontology.iri in ontology.yaml isn't the default, BASE_IRI + "ontology/".
+# ONTOLOGY_IRI = ""
 # Origins (scheme + host, no path) of the website that may send feedback, comma-separated.
 ALLOWED_ORIGINS = "https://mluttikh.github.io"
 

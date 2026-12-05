@@ -16,6 +16,7 @@
     <div class="ch-head">
       {% if kind != "removed" and urls.get(i.subject) %}<a href="{{ root }}{{ urls[i.subject] }}"><strong>{{ i.label }}</strong></a>
       {% elif kind == "removed" and preview.official_url and i.entity == "term" %}<a href="{{ preview.official_url }}c/{{ (i.subject | string)[cfg.base_iri | length:] }}.html"><strong>{{ i.label }}</strong></a>
+      {% elif kind == "removed" and preview.official_url and i.entity in ("class", "property") %}<a href="{{ preview.official_url }}o/{{ (i.subject | string)[cfg.ontology_ns | length:] }}.html"><strong>{{ i.label }}</strong></a>
       {% else %}<strong>{{ i.label }}</strong>{% endif %}
       <span class="muted small">{{ i.entity }}{% if i.parents %} under {{ i.parents | join(", ") }}{% endif %}</span>
     </div>

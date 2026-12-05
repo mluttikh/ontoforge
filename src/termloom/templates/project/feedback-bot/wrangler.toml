@@ -7,6 +7,8 @@ compatibility_date = "2026-11-01"
 GITHUB_REPO = "__REPO__"
 GITHUB_API_URL = "__API_URL__"
 BASE_IRI = "__BASE_IRI__"
+# Classes and properties: only if ontology.iri in ontology.yaml isn't the default, BASE_IRI + "ontology/".
+# ONTOLOGY_IRI = ""
 # Origins (scheme + host, no path) of the website that may send feedback, comma-separated.
 ALLOWED_ORIGINS = "__ORIGINS__"
 

@@ -174,8 +174,10 @@ def _build(args):
         preview = Preview(number, describe_changes(base, project, compute_changes(base, project)), official, discussion)
         if official and number:
             cfg.site_url = f"{official}{preview_path(number)}/"
-    n = SiteBuilder(project, out, preview=preview).build()
-    print(f"Built {n} term pages in {out}")
+    builder = SiteBuilder(project, out, preview=preview)
+    n = builder.build()
+    extra = f" and {builder.ontology_pages} class and property pages" if builder.ontology_pages else ""
+    print(f"Built {n} term pages{extra} in {out}")
     return out
 
 

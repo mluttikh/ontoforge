@@ -25,8 +25,16 @@
       <label>What should change?
         <select name="field" required>
           <option value="">Choose…</option>
+          {% if c.kind == "term" %}
           <option>Definition</option><option>Name</option><option>Synonyms</option><option>Broader term (place in the hierarchy)</option>
           <option>Related terms</option><option>Translation</option><option>Other</option>
+          {% elif c.kind == "class" %}
+          <option>Definition</option><option>Name</option><option>Superclass (what it is a kind of)</option><option>Rules</option>
+          <option>Properties</option><option>Translation</option><option>Other</option>
+          {% else %}
+          <option>Definition</option><option>Name</option><option>What it is used on</option><option>Its value</option>
+          <option>Translation</option><option>Other</option>
+          {% endif %}
         </select></label>
       <label>Your suggestion <span class="muted">The new text, or what should be different.</span>
         <textarea name="proposed" rows="4" maxlength="4000" required></textarea></label>

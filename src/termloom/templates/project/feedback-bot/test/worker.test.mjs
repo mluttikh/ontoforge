@@ -153,3 +153,14 @@ test("review verdicts are checked", () => {
   assert.throws(() => buildIssue({ ...base, fields: { review: "x", verdict: "Great!" } }, env), /choose a verdict/);
   assert.throws(() => buildIssue({ ...base, fields: { review: "../x", verdict: "Looks good" } }, env), /Unknown review/);
 });
+
+test("feedback on classes and properties is accepted; other IRIs aren't", () => {
+  const fields = { verdict: "Not quite", comment: "Trucks can also carry people." };
+  const issue = buildIssue({ kind: "comment", term: "https://example.org/def/ontology/Truck", label: "Truck", fields }, env);
+  assert.match(issue.body, /Truck \(https:\/\/example.org\/def\/ontology\/Truck\)/);
+  const own = { ...env, ONTOLOGY_IRI: "https://example.org/onto#" };
+  assert.ok(buildIssue({ kind: "comment", term: "https://example.org/onto#Truck", label: "Truck", fields }, own));
+  for (const term of ["https://example.org/def/a/b", "https://example.org/def/ontology/", "https://evil.example/x"]) {
+    assert.throws(() => buildIssue({ kind: "comment", term, label: "x", fields }, env), /not about a known term/);
+  }
+});

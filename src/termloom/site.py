@@ -19,7 +19,7 @@ from urllib.parse import urlencode
 from jinja2 import Environment, PackageLoader, select_autoescape
 from markupsafe import Markup
 from rdflib import Graph, Literal, URIRef
-from rdflib.namespace import DCTERMS, OWL, RDF, SKOS
+from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS
 
 from . import __version__
 from .config import STAGES, Config, Module
@@ -61,10 +61,62 @@ class ConceptView:
     source: str = ""
     file: str = ""
     notes: list[str] = field(default_factory=list)
+    classes: list[Ref] = field(default_factory=list)  # classes that model this term
+    kind = "term"
 
     @property
     def url(self) -> str:
         return f"c/{self.slug}.html"
+
+
+KIND_NAMES = {"class": "Class", "object": "Relationship (object property)", "datatype": "Value (datatype property)",
+              "annotation": "Annotation property", "property": "Property"}
+
+
+@dataclass
+class OntoView:
+    """A class or property of the ontology, for its page."""
+
+    iri: str
+    curie: str
+    slug: str
+    label: str
+    kind: str  # class, object, datatype, annotation, property
+    module: Module | None
+    definition: str = ""
+    labels: dict[str, str] = field(default_factory=dict)
+    definitions: dict[str, str] = field(default_factory=dict)
+    status: str = ""
+    deprecated: bool = False
+    path: list[Ref] = field(default_factory=list)  # superclasses up to the top, for the crumbs
+    superclasses: list[Ref] = field(default_factory=list)
+    subclasses: list[Ref] = field(default_factory=list)
+    rules: list[Markup] = field(default_factory=list)  # restrictions, in words
+    equivalent: list[Markup] = field(default_factory=list)
+    disjoint: list[Ref] = field(default_factory=list)
+    properties: list[dict] = field(default_factory=list)  # {"ref", "range", "inherited": Ref | None}
+    used_by: list[Ref] = field(default_factory=list)  # properties with this class as range
+    terms: list[Ref] = field(default_factory=list)  # the terms this class models
+    domain: list[Markup] = field(default_factory=list)
+    range: list[Markup] = field(default_factory=list)
+    superproperties: list[Ref] = field(default_factory=list)
+    subproperties: list[Ref] = field(default_factory=list)
+    inverse: list[Ref] = field(default_factory=list)
+    source: str = ""
+    file: str = ""
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def url(self) -> str:
+        return f"o/{self.slug}.html"
+
+    @property
+    def kind_name(self) -> str:
+        return KIND_NAMES.get(self.kind, "Property")
+
+    @property
+    def is_class(self) -> bool:
+        return self.kind == "class"
 
 
 @dataclass
@@ -100,9 +152,15 @@ class SiteBuilder:
         self.g = project.data
         self.lang = self.cfg.default_language
         self.concepts = project.concepts()
+        from .ontology import classes, properties
+
+        self.classes = classes(self.cfg, self.g)
+        self.properties = properties(self.cfg, self.g)
+        self.onto_slugs = {r: str(r)[len(self.cfg.ontology_ns):] for r in self.classes + self.properties}
         self.slugs = self._make_slugs()
         self.narrower = self._narrower_index()
         self.version = _git_version(self.cfg.root)
+        self.ontology_pages = 0
         self.env = Environment(
             loader=PackageLoader("termloom", "templates/site"),
             autoescape=select_autoescape(["html"]),
@@ -142,6 +200,10 @@ class SiteBuilder:
         return idx
 
     def ref(self, node, root: str) -> Ref:
+        if node in self.onto_slugs:
+            return Ref(label=self.onto_label(node), url=root + f"o/{self.onto_slugs[node]}.html", iri=str(node),
+                       definition=self._text(node, SKOS.definition) or self._text(node, RDFS.comment),
+                       status=status_of(self.g, node))
         if node in self.slugs:
             return Ref(
                 label=self.p.label(node),
@@ -233,7 +295,125 @@ class SiteBuilder:
             source=source,
             file=str(file.relative_to(self.cfg.root)) if file else "",
             notes=notes,
+            classes=self.sort_refs([self.ref(k, root) for k in self.g.subjects(DCTERMS.subject, c)
+                                    if k in self.onto_slugs]),
         )
+
+    # -- the ontology: classes and properties ------------------------------------
+    def onto_label(self, node) -> str:
+        from .ontology import label
+
+        return label(self.g, node, self.lang)
+
+    def in_words(self, node, root: str) -> Markup:
+        """A class expression (or a named class or datatype) in words, with links to the classes."""
+        from .ontology import describe
+
+        refs: list[Ref] = []
+
+        from .ontology import DATATYPE_NAMES
+
+        def name(n) -> str:
+            if n in DATATYPE_NAMES or not isinstance(n, URIRef):
+                refs.append(Ref(DATATYPE_NAMES.get(n, str(n)), "", ""))
+            else:
+                refs.append(self.ref(n, root))
+            return f"\x00{len(refs) - 1}\x00"
+
+        text = html.escape(describe(self.g, node, self.lang, name=name))
+        for i, r in enumerate(refs):
+            label = html.escape(r.label)
+            link = f'<a href="{html.escape(r.url)}" title="{html.escape(r.definition)}">{label}</a>' if r.url else label
+            text = text.replace(f"\x00{i}\x00", link)
+        return Markup(text)
+
+    def onto_view(self, s: URIRef) -> OntoView:
+        from rdflib import BNode
+
+        from .ontology import CONCEPT_LINK, is_class, module_of, property_kind
+
+        root, g = "../", self.g
+        refs = lambda nodes: self.sort_refs([self.ref(n, root) for n in set(nodes) if isinstance(n, URIRef)])  # noqa: E731
+        kind = "class" if is_class(g, s) else property_kind(g, s)
+        texts = lambda p: {(o.language or ""): str(o) for o in g.objects(s, p) if isinstance(o, Literal)}  # noqa: E731
+        file = self.p.file_of(s)
+        v = OntoView(
+            iri=str(s), curie=self.p.curie(s), slug=self.onto_slugs[s], label=self.onto_label(s), kind=kind,
+            module=module_of(self.cfg, g, s),
+            definition=self._text(s, SKOS.definition) or self._text(s, RDFS.comment),
+            labels=texts(RDFS.label), definitions=texts(SKOS.definition) or texts(RDFS.comment),
+            status=status_of(g, s), deprecated=(s, OWL.deprecated, Literal(True)) in g,
+            terms=refs(g.objects(s, CONCEPT_LINK)),
+            source=serialize(self.p.files[file], self.p.prefixes, self.cfg.languages) if file in self.p.files else "",
+            file=str(file.relative_to(self.cfg.root)) if file else "",
+            notes=[str(n) for p in (SKOS.note, SKOS.changeNote, SKOS.scopeNote) for n in g.objects(s, p)],
+        )
+        if kind == "class":
+            parents = list(g.objects(s, RDFS.subClassOf))
+            v.superclasses = refs(parents)
+            v.rules = sorted((self.in_words(b, root) for b in parents if isinstance(b, BNode)), key=str)
+            v.subclasses = refs(g.subjects(RDFS.subClassOf, s))
+            v.equivalent = [self.in_words(e, root) for e in sorted(set(g.objects(s, OWL.equivalentClass))
+                                                                   | set(g.subjects(OWL.equivalentClass, s)) - {s}, key=str)]
+            from .ontology import _members
+
+            disjoint = set(g.objects(s, OWL.disjointWith)) | set(g.subjects(OWL.disjointWith, s))
+            for group in g.subjects(RDF.type, OWL.AllDisjointClasses):
+                members = _members(g, g.value(group, OWL.members))
+                if s in members:
+                    disjoint |= set(members) - {s}
+            v.disjoint = refs(disjoint)
+            v.path = self.class_path(s, root)
+            seen = {}
+            for owner in [s, *[x for x in self.ancestors(s)]]:
+                for p in g.subjects(RDFS.domain, owner):
+                    if p in self.onto_slugs and p not in seen:
+                        seen[p] = {"ref": self.ref(p, root), "range": [self.in_words(r, root) for r in g.objects(p, RDFS.range)],
+                                   "inherited": self.ref(owner, root) if owner != s else None}
+            v.properties = sorted(seen.values(), key=lambda d: (d["inherited"] is not None, d["ref"].label.lower()))
+            v.used_by = refs(p for p in g.subjects(RDFS.range, s) if p in self.onto_slugs)
+        else:
+            v.domain = [self.in_words(d, root) for d in sorted(g.objects(s, RDFS.domain), key=str)]
+            v.range = [self.in_words(r, root) for r in sorted(g.objects(s, RDFS.range), key=str)]
+            v.superproperties = refs(g.objects(s, RDFS.subPropertyOf))
+            v.subproperties = refs(g.subjects(RDFS.subPropertyOf, s))
+            v.inverse = refs(set(g.objects(s, OWL.inverseOf)) | set(g.subjects(OWL.inverseOf, s)))
+        return v
+
+    def ancestors(self, s) -> list:
+        """Named superclasses of `s`, nearest first, without loops."""
+        out, todo = [], [s]
+        while todo:
+            n = todo.pop(0)
+            for p in sorted(self.g.objects(n, RDFS.subClassOf), key=str):
+                if isinstance(p, URIRef) and p != s and p not in out:
+                    out.append(p)
+                    todo.append(p)
+        return out
+
+    def class_path(self, s, root: str) -> list[Ref]:
+        path, node, seen = [], s, {s}
+        while True:
+            parents = sorted((p for p in self.g.objects(node, RDFS.subClassOf) if p in self.onto_slugs),
+                             key=lambda x: self.onto_label(x).lower())
+            if not parents or parents[0] in seen:
+                return path
+            node = parents[0]
+            seen.add(node)
+            path.insert(0, self.ref(node, root))
+
+    def class_tree(self, module: Module, root: str) -> list[TreeNode]:
+        from .ontology import module_of
+
+        members = {c for c in self.classes if (m := module_of(self.cfg, self.g, c)) is not None and m.id == module.id}
+
+        def build(c, seen):
+            kids = [k for k in self.g.subjects(RDFS.subClassOf, c) if k in members and k not in seen]
+            return TreeNode(self.ref(c, root), sorted((build(k, seen | {k}) for k in kids),
+                                                      key=lambda n: n.ref.label.lower()))
+
+        tops = [c for c in members if not (set(self.g.objects(c, RDFS.subClassOf)) & members)]
+        return sorted((build(c, {c}) for c in tops), key=lambda n: n.ref.label.lower())
 
     def tree(self, module: Module, root: str) -> list[TreeNode]:
         scheme = URIRef(self.cfg.scheme_iri(module.id))
@@ -252,7 +432,7 @@ class SiteBuilder:
         return sorted(tops, key=lambda n: n.ref.label.lower())
 
     # -- feedback ----------------------------------------------------------------
-    def feedback_links(self, v: ConceptView) -> dict[str, str]:
+    def feedback_links(self, v: ConceptView | OntoView) -> dict[str, str]:
         gh = self.cfg.github
         if not gh.enabled:
             return {}
@@ -264,11 +444,13 @@ class SiteBuilder:
         def url(template: str, title: str, **fields) -> str:
             return base + urlencode({"template": template, "title": title, **common, **fields})
 
-        return {
+        links = {
             "comment": url("term-comment.yml", f"[comment] {v.label}", current=v.definition),
             "change": url("suggest-change.yml", f"[change] {v.label}", current=v.definition),
-            "new": url("new-term.yml", f"[new term] under {v.label}", parent=term),
         }
+        if v.kind == "term":
+            links["new"] = url("new-term.yml", f"[new term] under {v.label}", parent=term)
+        return links
 
     def review_links(self, v: ConceptView, campaign) -> dict[str, str]:
         """GitHub issue-form links for each verdict on a term in a campaign."""
@@ -284,7 +466,7 @@ class SiteBuilder:
     def review_items(self, views: dict, campaign) -> list[dict]:
         return [{"c": views[t], "links": self.review_links(views[t], campaign)} for t in campaign.terms if t in views]
 
-    def repo_links(self, v: ConceptView) -> dict[str, str]:
+    def repo_links(self, v: ConceptView | OntoView) -> dict[str, str]:
         gh = self.cfg.github
         if not gh.enabled or not v.file:
             return {}
@@ -305,6 +487,10 @@ class SiteBuilder:
             g.add((b, SKOS.narrower, c))
         for c, s in self.g.subject_objects(SKOS.topConceptOf):
             g.add((s, SKOS.hasTopConcept, c))
+        if self.onto_slugs:
+            from .ontology import header
+
+            g += header(self.cfg)
         return g
 
     def render(self, template: str, target: str, **ctx) -> None:
@@ -336,12 +522,24 @@ class SiteBuilder:
                 counts[v.status or "unknown"] = counts.get(v.status or "unknown", 0) + 1
             modules.append({"module": m, "count": len(members), "statuses": counts})
 
-        self.render("index.html", "index.html", modules=modules, total=len(views),
-                    downloads=self.write_downloads())
+        onto = {s: self.onto_view(s) for s in self.classes + self.properties}
         for item in modules:
             m = item["module"]
+            item["classes"] = sum(1 for o in onto.values() if o.is_class and o.module and o.module.id == m.id)
+            item["properties"] = sum(1 for o in onto.values() if not o.is_class and o.module and o.module.id == m.id)
+        self.render("index.html", "index.html", modules=modules, total=len(views),
+                    n_classes=len(self.classes), n_properties=len(self.properties), downloads=self.write_downloads())
+        for item in modules:
+            m = item["module"]
+            props = sorted((o for o in onto.values() if not o.is_class and o.module and o.module.id == m.id),
+                           key=lambda o: o.label.lower())
             self.render("module.html", f"m/{m.id}.html", module=m, tree=self.tree(m, "../"), count=item["count"],
-                        statuses=item["statuses"], scheme_definition=self._text(URIRef(self.cfg.scheme_iri(m.id)), SKOS.definition))
+                        statuses=item["statuses"], scheme_definition=self._text(URIRef(self.cfg.scheme_iri(m.id)), SKOS.definition),
+                        class_tree=self.class_tree(m, "../"), n_classes=item["classes"], properties=props)
+        for s, o in onto.items():
+            change = self.preview.by_subject.get(o.iri) if self.preview else None
+            self.render("class.html", o.url, c=o, feedback=self.feedback_links(o), repo=self.repo_links(o),
+                        change=change, language_names=LANGUAGE_NAMES)
         for c, v in views.items():
             change = self.preview.by_subject.get(v.iri) if self.preview else None
             reviews = [{"campaign": rc, "links": self.review_links(v, rc)} for rc in self.reviews_of.get(c, [])]
@@ -354,8 +552,9 @@ class SiteBuilder:
                 self.render("review.html", rc.page, campaign=rc, items=self.review_items(views, rc))
         if self.preview:
             self.render("changes.html", "changes.html", items=self.preview.items,
-                        urls={c: v.url for c, v in views.items()})
-        self.write_search_index(views)
+                        urls={**{c: v.url for c, v in views.items()}, **{s: o.url for s, o in onto.items()}})
+        self.write_search_index(views, onto)
+        self.ontology_pages = len(onto)
         if self.cfg.github.enabled and not self.preview:
             from .editing import write_editor
 
@@ -405,7 +604,7 @@ class SiteBuilder:
                 return str(o)
         return ""
 
-    def write_search_index(self, views: dict) -> None:
+    def write_search_index(self, views: dict, onto: dict | None = None) -> None:
         entries = []
         for v in views.values():
             entries.append({
@@ -417,6 +616,10 @@ class SiteBuilder:
                 "m": v.module.title if v.module else "",
                 "x": v.status,
             })
+        for o in (onto or {}).values():
+            entries.append({"l": o.label, "o": [x for lang, x in o.labels.items() if lang != self.lang], "s": [],
+                            "d": o.definition[:160], "u": o.url, "x": o.status,
+                            "m": (o.module.title + " · " if o.module else "") + o.kind_name.split(" (")[0].lower()})
         entries.sort(key=lambda e: e["l"].lower())
         js = "window.TERMLOOM_INDEX = " + json.dumps(entries, ensure_ascii=False) + ";\n"
         (self.out / "assets" / "search-index.js").write_text(js, encoding="utf-8")

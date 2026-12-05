@@ -33,6 +33,7 @@
     <p><span class="label">Also called</span> {% for s in own_syns %}<span class="chip">{{ s }}</span>{% endfor %}</p>
     {% endif %}
     {% if c.example %}<p><span class="label">Example</span> {{ c.example }}</p>{% endif %}
+    {% if c.classes %}<p><span class="label">Modelled as class</span> {% for k in c.classes %}<a href="{{ k.url }}" title="{{ k.definition }}">{{ k.label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
     {% if c.scope_note %}<p><span class="label">Scope</span> {{ c.scope_note }}</p>{% endif %}
 
     <h2>Connections</h2>

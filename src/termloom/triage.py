@@ -55,17 +55,21 @@ def _from_title(project: LoadedProject, concepts: set, title: str) -> list[URIRe
 
 
 def triage(project: LoadedProject, body: str, title: str = "") -> TriageResult:
+    from .ontology import classes, module_of, properties
+
     cfg = project.config
     concepts = set(project.concepts())
-    candidates = [URIRef(i.rstrip(".")) for i in re.findall(re.escape(cfg.base_iri) + r"[A-Za-z0-9_\-.]+", body)]
-    found = [n for n in candidates if n in concepts]
+    ontology = set(classes(cfg, project.data)) | set(properties(cfg, project.data))
+    namespaces = "|".join(re.escape(ns) for ns in sorted({cfg.ontology_ns, cfg.base_iri}, key=len, reverse=True))
+    candidates = [URIRef(i.rstrip(".")) for i in re.findall(f"(?:{namespaces})" + r"[A-Za-z0-9_\-.]+", body)]
+    found = [n for n in candidates if n in concepts or n in ontology]
     if not found and title:
         matches = _from_title(project, concepts, title)
         found = matches if len(matches) == 1 else []
     for node in found:
-        module = None
+        module = module_of(cfg, project.data, node) if node in ontology else None
         file = project.file_of(node)
-        if file is not None:
+        if module is None and file is not None:
             module = cfg.module_for_path(file)
         label = project.label(node)
         steward = module.steward if module else ""

@@ -12,4 +12,20 @@
   <button type="button" data-tree="close">Collapse all</button>
 </div>
 {% if tree %}{{ render_tree(tree) }}{% else %}<p class="muted">No terms yet.</p>{% endif %}
+{% if class_tree or properties %}
+<h2 id="classes">Ontology</h2>
+<p class="muted">{{ n_classes }} classes · {{ properties|length }} properties. Classes say what things are and what they have; they model the terms above.</p>
+{% if class_tree %}<h3>Classes</h3>{{ render_tree(class_tree) }}{% endif %}
+{% if properties %}
+<h3>Properties</h3>
+<table class="props">
+  <thead><tr><th>Property</th><th>Used on</th><th>Value</th></tr></thead>
+  <tbody>
+  {% for p in properties %}
+    <tr><td><a href="{{ root }}{{ p.url }}" title="{{ p.definition }}">{{ p.label }}</a></td><td>{{ p.domain|join(", ") if p.domain else "anything" }}</td><td>{{ p.range|join(", ") if p.range else "anything" }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endif %}
 {% endblock %}
