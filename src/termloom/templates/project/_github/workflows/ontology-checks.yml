@@ -10,20 +10,32 @@ permissions:
   pull-requests: write
 
 env:
-  # How to install the toolkit, e.g. "termloom @ git+https://github.com/<owner>/termloom"
-  TERMLOOM_SPEC: "__TERMLOOM_SPEC__"
+  # Company settings, as repository or organisation variables (Settings > Secrets and variables >
+  # Actions > Variables); see README.md:
+  #   TERMLOOM_SPEC          what to install, e.g. "termloom==0.2.0" from an internal mirror
+  #   PIP_INDEX_URL          internal package index (Artifactory, Nexus, ...)
+  #   TERMLOOM_RUNS_ON       runner as JSON, e.g. ["self-hosted", "linux"]
+  #   TERMLOOM_SETUP_PYTHON  "false" on runners that already have Python 3.11+
+  TERMLOOM_SPEC: ${{ vars.TERMLOOM_SPEC || '__TERMLOOM_SPEC__' }}
+  PIP_INDEX: ${{ vars.PIP_INDEX_URL }}
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.TERMLOOM_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: actions/setup-python@v5
+        if: vars.TERMLOOM_SETUP_PYTHON != 'false'
         with:
           python-version: "3.12"
-      - run: pip install "$TERMLOOM_SPEC"
+      - name: Install termloom
+        run: |
+          python3 -m venv "$RUNNER_TEMP/termloom"
+          if [ -n "$PIP_INDEX" ]; then export PIP_INDEX_URL="$PIP_INDEX"; fi
+          "$RUNNER_TEMP/termloom/bin/python" -m pip install --quiet "$TERMLOOM_SPEC"
+          echo "$RUNNER_TEMP/termloom/bin" >> "$GITHUB_PATH"
 
       - name: Summarise changes for reviewers
         if: github.event_name == 'pull_request'
@@ -41,17 +53,8 @@ jobs:
       - name: Post summary on the pull request
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-        run: |
-          id="$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
-                --jq '.[] | select(.body | startswith("<!-- termloom:checks -->")) | .id' | head -n 1)"
-          if [ -n "$id" ]; then
-            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@summary.md > /dev/null
-          else
-            gh pr comment "$PR" --repo "$REPO" --body-file summary.md
-          fi
+          GITHUB_TOKEN: ${{ github.token }}
+        run: termloom comment "${{ github.event.pull_request.number }}" --marker checks --body-file summary.md
 
       - name: Formatting
         if: always()

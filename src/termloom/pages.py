@@ -26,10 +26,13 @@ class PagesError(RuntimeError):
 
 
 def public_url(config: Config) -> str:
-    """Address of the published site: site.url, or the GitHub Pages address of github.repo."""
+    """Address of the published site: site.url or, on github.com, the usual GitHub Pages address.
+
+    Elsewhere (Enterprise Server, ghe.com, or privately published sites, which get a random
+    address) the address can't be guessed: `termloom setup-github` stores it in site.url."""
     if config.site_url:
         return config.site_url.rstrip("/") + "/"
-    if config.github.enabled:
+    if config.github.enabled and config.github.hostname == "github.com":
         owner, name = config.github.repo.split("/", 1)
         host = f"{owner.lower()}.github.io"
         return f"https://{host}/" if name.lower() == host else f"https://{host}/{name}/"
@@ -109,4 +112,112 @@ def update_pages(repo: Path, site: Path | None, path: str = "", message: str = "
                 return True
             if attempt == attempts:
                 raise PagesError(f"Could not push to {BRANCH}: {pushed.stderr.strip()}")
+    return False
+
+
+# -- publishing through the GitHub API ----------------------------------------------------------
+# Commits created through the API with the workflow's token are signed by GitHub, and the branch
+# only moves forward (no force push). This satisfies the rulesets companies commonly apply to all
+# branches: "block force pushes", "require signed commits" and "require linear history".
+
+BATCH_FILES = 100
+BATCH_BYTES = 4_000_000
+
+
+def _blob_sha(data: bytes) -> str:
+    import hashlib
+
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _local_files(site: Path, prefix: str) -> dict[str, bytes]:
+    files = {}
+    for f in sorted(site.rglob("*")):
+        if f.is_file():
+            rel = f.relative_to(site).as_posix()
+            files[f"{prefix}/{rel}" if prefix else rel] = f.read_bytes()
+    return files
+
+
+def update_pages_api(api, site: Path | None, path: str = "", message: str = "Publish website",
+                     attempts: int = 5) -> bool:
+    """Same as update_pages, but through the GitHub REST API (see above)."""
+    from .github_api import GitHubError
+
+    path = path.strip("/")
+    if site is None and path in ("", PREVIEW_DIR):
+        raise PagesError("Refusing to remove the whole website.")
+    ref = f"heads/{BRANCH}"
+    for attempt in range(1, attempts + 1):
+        try:
+            head = api.request("GET", f"git/ref/{ref}")["object"]["sha"]
+        except GitHubError as e:
+            if e.status != 404:
+                raise
+            head = ""
+        current: dict[str, str] = {}  # path -> blob sha
+        base_tree = None
+        if head:
+            base_tree = api.request("GET", f"git/commits/{head}")["tree"]["sha"]
+            tree = api.request("GET", f"git/trees/{base_tree}?recursive=1")
+            if tree.get("truncated"):
+                raise PagesError("The gh-pages branch is too large to update through the API.")
+            current = {e["path"]: e["sha"] for e in tree["tree"] if e["type"] == "blob"}
+
+        # The wanted state of the branch.
+        def inside(p: str, folder: str) -> bool:
+            return p == folder or p.startswith(folder + "/")
+
+        if path:
+            keep = {p: s for p, s in current.items() if not inside(p, path)}
+            new = _local_files(site, path) if site is not None else {}
+        else:
+            keep = {p: s for p, s in current.items() if inside(p, PREVIEW_DIR)}
+            new = _local_files(site, "")
+        new.setdefault(".nojekyll", b"")
+
+        changes = []  # tree entries: added or changed files with content, removed files with sha None
+        for p, data in new.items():
+            if current.get(p) != _blob_sha(data):
+                changes.append((p, data))
+        removed = [p for p in current if p not in keep and p not in new]
+        if not changes and not removed:
+            return False
+
+        entries = []
+        for p, data in changes:
+            try:
+                entries.append({"path": p, "mode": "100644", "type": "blob", "content": data.decode("utf-8")})
+            except UnicodeDecodeError:  # binary file: upload it as a blob first
+                import base64
+
+                blob = api.request("POST", "git/blobs", {"content": base64.b64encode(data).decode(), "encoding": "base64"})
+                entries.append({"path": p, "mode": "100644", "type": "blob", "sha": blob["sha"]})
+        entries += [{"path": p, "mode": "100644", "type": "blob", "sha": None} for p in removed]
+
+        tree_sha = base_tree
+        batch, size = [], 0
+        for i, entry in enumerate(entries):
+            batch.append(entry)
+            size += len(entry.get("content") or "")
+            if len(batch) >= BATCH_FILES or size >= BATCH_BYTES or i == len(entries) - 1:
+                payload = {"tree": batch}
+                if tree_sha:
+                    payload["base_tree"] = tree_sha
+                tree_sha = api.request("POST", "git/trees", payload)["sha"]
+                batch, size = [], 0
+        commit = api.request("POST", "git/commits",
+                             {"message": message, "tree": tree_sha, "parents": [head] if head else []})["sha"]
+        try:
+            if head:
+                api.request("PATCH", f"git/refs/{ref}", {"sha": commit, "force": False})
+            else:
+                api.request("POST", "git/refs", {"ref": f"refs/{ref}", "sha": commit})
+            return True
+        except GitHubError as e:
+            # 422: someone else updated the branch meanwhile (not a fast-forward); try again.
+            # Anything else, e.g. a ruleset that blocks the update, is reported.
+            if e.status != 422 or attempt == attempts:
+                raise PagesError(f"Could not update {BRANCH}: {e}. If a ruleset protects all branches, "
+                                 f"exclude {BRANCH} from it or set site.publishing to 'actions'.") from e
     return False

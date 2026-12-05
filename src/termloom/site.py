@@ -246,7 +246,7 @@ class SiteBuilder:
         gh = self.cfg.github
         if not gh.enabled:
             return {}
-        base = f"https://github.com/{gh.repo}/issues/new?"
+        base = f"{gh.url}/issues/new?"
         page = (self.cfg.site_url.rstrip("/") + "/" + v.url) if self.cfg.site_url else v.url
         term = f"{v.label} ({v.iri})"
         common = {"concept": term, "page": page, "version": self.version or "unknown"}
@@ -266,9 +266,9 @@ class SiteBuilder:
             return {}
         rel = f"{gh.path}/{v.file}" if gh.path else v.file
         return {
-            "view": f"https://github.com/{gh.repo}/blob/{gh.branch}/{rel}",
-            "edit": f"https://github.com/{gh.repo}/edit/{gh.branch}/{rel}",
-            "history": f"https://github.com/{gh.repo}/commits/{gh.branch}/{rel}",
+            "view": f"{gh.url}/blob/{gh.branch}/{rel}",
+            "edit": f"{gh.url}/edit/{gh.branch}/{rel}",
+            "history": f"{gh.url}/commits/{gh.branch}/{rel}",
         }
 
     # -- output ------------------------------------------------------------------

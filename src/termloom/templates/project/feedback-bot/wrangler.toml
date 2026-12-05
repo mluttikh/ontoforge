@@ -5,6 +5,7 @@ compatibility_date = "2026-11-01"
 
 [vars]
 GITHUB_REPO = "__REPO__"
+GITHUB_API_URL = "__API_URL__"
 BASE_IRI = "__BASE_IRI__"
 # Origins (scheme + host, no path) of the website that may send feedback, comma-separated.
 ALLOWED_ORIGINS = "__ORIGINS__"

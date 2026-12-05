@@ -1,7 +1,10 @@
 name: Publish website
 
-# Builds the website from main and puts it on the gh-pages branch, which GitHub Pages serves.
-# Previews of pull requests live in the same branch under preview/ and are kept.
+# Builds the website from main and publishes it with GitHub Pages.
+# site.publishing in ontology.yaml decides how:
+#   branch  (default) signed commits to the gh-pages branch, next to the pull-request previews
+#   actions GitHub's own Pages deployment: official site only, for organisations whose rules
+#           don't allow workflows to update any branch
 on:
   push:
     branches: [main]
@@ -9,20 +12,61 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 env:
-  # How to install the toolkit, e.g. "termloom @ git+https://github.com/<owner>/termloom"
-  TERMLOOM_SPEC: "__TERMLOOM_SPEC__"
+  # Company settings, as repository or organisation variables (Settings > Secrets and variables >
+  # Actions > Variables); see README.md:
+  #   TERMLOOM_SPEC          what to install, e.g. "termloom==0.2.0" from an internal mirror
+  #   PIP_INDEX_URL          internal package index (Artifactory, Nexus, ...)
+  #   TERMLOOM_RUNS_ON       runner as JSON, e.g. ["self-hosted", "linux"]
+  #   TERMLOOM_SETUP_PYTHON  "false" on runners that already have Python 3.11+
+  TERMLOOM_SPEC: ${{ vars.TERMLOOM_SPEC || '__TERMLOOM_SPEC__' }}
+  PIP_INDEX: ${{ vars.PIP_INDEX_URL }}
 
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.TERMLOOM_RUNS_ON || '"ubuntu-latest"') }}
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
+        if: vars.TERMLOOM_SETUP_PYTHON != 'false'
         with:
           python-version: "3.12"
-      - run: pip install "$TERMLOOM_SPEC"
-      - run: termloom build --out "$RUNNER_TEMP/site"
-      - run: termloom pages publish "$RUNNER_TEMP/site"
-      - run: echo "Published to $(termloom pages url)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install termloom
+        run: |
+          python3 -m venv "$RUNNER_TEMP/termloom"
+          if [ -n "$PIP_INDEX" ]; then export PIP_INDEX_URL="$PIP_INDEX"; fi
+          "$RUNNER_TEMP/termloom/bin/python" -m pip install --quiet "$TERMLOOM_SPEC"
+          echo "$RUNNER_TEMP/termloom/bin" >> "$GITHUB_PATH"
+      - id: mode
+        run: echo "mode=$(termloom pages mode)" >> "$GITHUB_OUTPUT"
+      - name: Build
+        run: |
+          url="$(termloom pages url 2>/dev/null || true)"
+          termloom build --out "$RUNNER_TEMP/site" ${url:+--site-url "$url"}
+      - name: Publish to the gh-pages branch
+        if: steps.mode.outputs.mode == 'branch'
+        run: |
+          termloom pages publish "$RUNNER_TEMP/site"
+          echo "Published to $(termloom pages url 2>/dev/null || echo 'GitHub Pages')" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.mode.outputs.mode == 'actions'
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    needs: publish
+    if: needs.publish.outputs.mode == 'actions'
+    runs-on: ${{ fromJSON(vars.TERMLOOM_RUNS_ON || '"ubuntu-latest"') }}
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

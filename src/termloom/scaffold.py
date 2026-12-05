@@ -21,12 +21,16 @@ def init_project(
     repo: str = "",
     description: str = "",
     tool_spec: str = DEFAULT_SPEC,
+    host: str = "github.com",
     force: bool = False,
 ) -> list[Path]:
     if not base_iri.endswith(("/", "#")):
         base_iri += "/"
     if (target / "ontology.yaml").exists() and not force:
         raise FileExistsError(f"{target / 'ontology.yaml'} already exists (use --force to overwrite templates)")
+    from .config import GitHubConfig
+
+    gh = GitHubConfig(repo=repo, host=host or "github.com")
     owner, _, name = (repo or "").partition("/")
     slug = "".join(ch if ch.isalnum() else "-" for ch in (name or prefix).lower()).strip("-") or "vocabulary"
     values = {
@@ -37,7 +41,10 @@ def init_project(
         "__REPO__": repo or "your-org/your-repo",
         "__TERMLOOM_SPEC__": tool_spec,
         "__SLUG__": slug,
-        "__ORIGINS__": f"https://{owner.lower()}.github.io" if owner and name else "",
+        # On github.com the site lives at <owner>.github.io; elsewhere setup-github finds the address.
+        "__ORIGINS__": f"https://{owner.lower()}.github.io" if owner and name and gh.hostname == "github.com" else "",
+        "__API_URL__": gh.api_url,
+        "__HOST__": gh.hostname,
     }
     written = []
     for src in sorted(TEMPLATE_DIR.rglob("*")):

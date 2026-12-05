@@ -5,6 +5,7 @@ compatibility_date = "2026-11-01"
 
 [vars]
 GITHUB_REPO = "mluttikh/acme-logistics-demo"
+GITHUB_API_URL = "https://api.github.com"
 BASE_IRI = "https://example.org/acme/def/"
 # Origins (scheme + host, no path) of the website that may send feedback, comma-separated.
 ALLOWED_ORIGINS = "https://mluttikh.github.io"

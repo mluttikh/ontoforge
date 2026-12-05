@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import subprocess
 
@@ -16,19 +18,23 @@ LABELS = {
 }
 
 
+_HOST = {"GH_HOST": "github.com"}
+
+
 def _gh(*args: str, data: dict | None = None) -> subprocess.CompletedProcess:
     if data is not None:
         args = (*args, "--input", "-")
-    return subprocess.run(["gh", *args], capture_output=True, text=True,
+    return subprocess.run(["gh", *args], capture_output=True, text=True, env={**os.environ, **_HOST},
                           input=json.dumps(data) if data is not None else None)
 
 
 PAGES_SOURCE = {"build_type": "legacy", "source": {"branch": "gh-pages", "path": "/"}}
 
 
-def _setup_pages(repo: str) -> str:
-    """Serve GitHub Pages from the gh-pages branch (the official site plus pull-request previews)."""
-    if _gh("api", f"repos/{repo}/branches/gh-pages").returncode != 0:
+def _setup_pages(repo: str, publishing: str) -> str:
+    """Branch mode: serve the gh-pages branch (official site plus pull-request previews).
+    Actions mode: GitHub's own Pages deployment (official site only)."""
+    if publishing == "branch" and _gh("api", f"repos/{repo}/branches/gh-pages").returncode != 0:
         tree = _gh("api", "-X", "POST", f"repos/{repo}/git/trees", "--jq", ".sha",
                    data={"tree": [{"path": ".nojekyll", "mode": "100644", "type": "blob", "content": ""}]})
         commit = _gh("api", "-X", "POST", f"repos/{repo}/git/commits", "--jq", ".sha",
@@ -37,18 +43,40 @@ def _setup_pages(repo: str) -> str:
                   data={"ref": "refs/heads/gh-pages", "sha": commit.stdout.strip()})
         if ref.returncode != 0:
             return f"could not create the gh-pages branch ({(ref.stderr or tree.stderr or commit.stderr).strip()})"
+    source = PAGES_SOURCE if publishing == "branch" else {"build_type": "workflow"}
     exists = _gh("api", f"repos/{repo}/pages").returncode == 0
-    r = _gh("api", "-X", "PUT" if exists else "POST", f"repos/{repo}/pages", data=PAGES_SOURCE)
+    r = _gh("api", "-X", "PUT" if exists else "POST", f"repos/{repo}/pages", data=source)
     if r.returncode != 0:
         return f"could not configure ({(r.stderr or r.stdout).strip()})"
-    return "serving the gh-pages branch (the official site, plus previews under /preview/)"
+    if publishing == "branch":
+        return "serving the gh-pages branch (the official site, plus previews under /preview/)"
+    return "published by the workflow (official site only, no previews)"
+
+
+def pages_url(repo: str) -> str:
+    r = _gh("api", f"repos/{repo}/pages", "--jq", ".html_url")
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def set_site_url(config: Config, url: str) -> bool:
+    """Write site.url into ontology.yaml, keeping the file's comments and layout."""
+    path = config.root / "ontology.yaml"
+    text = path.read_text(encoding="utf-8")
+    new, n = re.subn(r'(?m)^(site:\s*\n(?:[ \t]+#.*\n|[ \t]*\n)*[ \t]+url:[ \t]*)("[^"\n]*"|\'[^\'\n]*\'|[^#\n]*?)([ \t]*(?:#.*)?)$',
+                     lambda m: f'{m.group(1)}"{url}"{m.group(3)}', text, count=1)
+    if n and new != text:
+        path.write_text(new, encoding="utf-8")
+        return True
+    return False
 
 
 def setup_github(config: Config, pages: bool = True) -> list[str]:
     """Create feedback labels (and module labels) and enable GitHub Pages. Returns a log."""
     if not shutil.which("gh"):
-        raise RuntimeError("The GitHub CLI 'gh' is not installed. See https://cli.github.com/")
+        raise RuntimeError("The GitHub CLI 'gh' is not installed. See https://cli.github.com/ "
+                           "(for your own server or ghe.com, log in with: gh auth login --hostname HOST)")
     repo = config.github.repo
+    _HOST["GH_HOST"] = config.github.hostname  # github.com, <company>.ghe.com or your server
     if not config.github.enabled:
         raise RuntimeError("Set github.repo (owner/name) in ontology.yaml first.")
     log = []
@@ -59,5 +87,12 @@ def setup_github(config: Config, pages: bool = True) -> list[str]:
         r = _gh("label", "create", name, "--repo", repo, "--color", color, "--description", description, "--force")
         log.append(f"label {name}: {'ok' if r.returncode == 0 else r.stderr.strip()}")
     if pages:
-        log.append(f"GitHub Pages: {_setup_pages(repo)}")
+        log.append(f"GitHub Pages: {_setup_pages(repo, config.site_publishing)}")
+        url = pages_url(repo)
+        if url and url.rstrip("/") != config.site_url.rstrip("/"):
+            url = url.rstrip("/") + "/"
+            if set_site_url(config, url):
+                log.append(f"site.url set to {url} in ontology.yaml; commit this change.")
+            else:
+                log.append(f"The site's address is {url}; put it in ontology.yaml under site.url.")
     return log

@@ -124,6 +124,12 @@ test("dry run returns the issue without calling GitHub", async () => {
   assert.equal(gh.calls.length, 0);
 });
 
+test("uses the configured API address (Enterprise Server, ghe.com)", async () => {
+  const gh = fakeGitHub();
+  await handle(post(form()), { ...env, GITHUB_API_URL: "https://github.example.com/api/v3/" }, gh.impl);
+  assert.equal(gh.calls[0].url, "https://github.example.com/api/v3/repos/owner/vocab/issues");
+});
+
 test("reports GitHub failures without leaking details", async () => {
   const failing = async () => new Response("Bad credentials secret-token", { status: 401 });
   const r = await handle(post(form()), env, failing);

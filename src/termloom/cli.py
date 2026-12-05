@@ -26,6 +26,7 @@ def cmd_init(args) -> int:
     written = init_project(
         target, title=args.title, base_iri=args.base_iri, prefix=args.prefix, repo=args.repo or "",
         description=args.description or "", tool_spec=args.tool_spec or DEFAULT_SPEC, force=args.force,
+        host=args.host,
     )
     print(f"Created {len(written)} files in {target}")
     print("Next: termloom add-module <id> --title \"...\"  then  termloom add --module <id> --label \"...\"")
@@ -172,17 +173,43 @@ def cmd_serve(args) -> int:
 
 def cmd_triage(args) -> int:
     from .project import load_project
-    from .triage import triage
+    from .triage import apply_triage, triage
 
     cfg = _config(args)
     body = Path(args.file).read_text(encoding="utf-8")
     result = triage(load_project(cfg), body, title=args.title or "")
+    if args.apply:
+        if not result.found:
+            print("No known term found; nothing to do.")
+            return 0
+        from .github_api import GitHubAPI, GitHubError
+
+        try:
+            for line in apply_triage(GitHubAPI.from_env(cfg), args.apply, result):
+                print(line)
+        except GitHubError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        return 0
     if args.github_output:
         sys.stdout.write(result.github_output())
     else:
         print(result.message if result.found else "No known term found.")
         if result.found:
             print(f"term: {result.concept}\nmodule: {result.module}\nsteward: {result.steward}")
+    return 0
+
+
+def cmd_comment(args) -> int:
+    from .github_api import GitHubAPI, GitHubError, upsert_comment
+
+    cfg = _config(args)
+    body = Path(args.body_file).read_text(encoding="utf-8")
+    try:
+        print(upsert_comment(GitHubAPI.from_env(cfg), args.number, args.marker, body), "comment")
+    except GitHubError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -200,30 +227,47 @@ def cmd_setup_github(args) -> int:
 
 
 def cmd_pages(args) -> int:
-    from .pages import PagesError, preview_path, public_url, update_pages
+    import os
+
+    from .github_api import GitHubAPI, GitHubError
+    from .pages import PagesError, preview_path, public_url, update_pages, update_pages_api
 
     cfg = _config(args)
     path = preview_path(args.preview) if args.preview else ""
+    if args.action == "mode":
+        print(cfg.site_publishing)
+        return 0
     if args.action == "url":
         base = public_url(cfg)
+        if not base and os.environ.get("GITHUB_TOKEN"):
+            try:  # e.g. Enterprise Server or a privately published site: ask GitHub
+                base = GitHubAPI.from_env(cfg).request("GET", "pages")["html_url"].rstrip("/") + "/"
+            except (GitHubError, KeyError, TypeError):
+                base = ""
         if not base:
-            print("Error: set site.url or github.repo in ontology.yaml.", file=sys.stderr)
+            print("Error: set site.url in ontology.yaml (termloom setup-github does this).", file=sys.stderr)
             return 2
         print(f"{base}{path}/" if path else base)
         return 0
+    method = args.method
+    if method == "auto":
+        method = "api" if os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_TOKEN") else "git"
+    if args.action == "publish":
+        if not args.site or not Path(args.site).is_dir():
+            print("Error: give the folder with the built website, e.g. 'termloom pages publish _site'.", file=sys.stderr)
+            return 2
+        site, message = Path(args.site).resolve(), (f"Preview of pull request #{args.preview}" if args.preview else "Publish website")
+    else:
+        if not args.preview:
+            print("Error: 'pages remove' needs --preview N.", file=sys.stderr)
+            return 2
+        site, message = None, f"Remove preview of pull request #{args.preview}"
     try:
-        if args.action == "publish":
-            if not args.site or not Path(args.site).is_dir():
-                print("Error: give the folder with the built website, e.g. 'termloom pages publish _site'.", file=sys.stderr)
-                return 2
-            message = f"Preview of pull request #{args.preview}" if args.preview else "Publish website"
-            changed = update_pages(cfg.root, Path(args.site).resolve(), path, message)
+        if method == "api":
+            changed = update_pages_api(GitHubAPI.from_env(cfg), site, path, message)
         else:
-            if not args.preview:
-                print("Error: 'pages remove' needs --preview N.", file=sys.stderr)
-                return 2
-            changed = update_pages(cfg.root, None, path, f"Remove preview of pull request #{args.preview}")
-    except PagesError as exc:
+            changed = update_pages(cfg.root, site, path, message)
+    except (PagesError, GitHubError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     print(("Updated" if changed else "No changes to") + f" the gh-pages branch{f' ({path})' if path else ''}.")
@@ -245,6 +289,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--description")
     s.add_argument("--tool-spec", default=None, help="pip requirement used in the GitHub workflows")
     s.add_argument("--force", action="store_true")
+    s.add_argument("--host", default="github.com",
+                   help="GitHub server: github.com, <company>.ghe.com, or your GitHub Enterprise Server")
     s.set_defaults(func=cmd_init)
 
     s = sub.add_parser("add-module", help="add a module (concept scheme) to the project")
@@ -302,10 +348,18 @@ def build_parser() -> argparse.ArgumentParser:
         s.set_defaults(func=func)
 
     s = sub.add_parser("pages", help="publish the website or a pull-request preview to the gh-pages branch")
-    s.add_argument("action", choices=["publish", "remove", "url"])
+    s.add_argument("action", choices=["publish", "remove", "url", "mode"])
     s.add_argument("site", nargs="?", help="folder with the built website (for publish)")
     s.add_argument("--preview", metavar="N", help="pull-request number: work on preview/pr-N instead of the official site")
+    s.add_argument("--method", choices=["auto", "api", "git"], default="auto",
+                   help="api: signed commits through the GitHub API (default inside GitHub Actions); git: git push")
     s.set_defaults(func=cmd_pages)
+
+    s = sub.add_parser("comment", help="create or update a bot comment on an issue or pull request")
+    s.add_argument("number", help="issue or pull-request number")
+    s.add_argument("--marker", required=True, help="name of the comment, e.g. checks or preview")
+    s.add_argument("--body-file", required=True)
+    s.set_defaults(func=cmd_comment)
 
     s = sub.add_parser("setup-github", help="create feedback labels and enable GitHub Pages (uses gh)")
     s.add_argument("--no-pages", action="store_true")
@@ -314,6 +368,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("triage", help="find the term and steward for a feedback issue body")
     s.add_argument("file")
     s.add_argument("--title", help="issue title; used when the body names no term")
+    s.add_argument("--apply", metavar="ISSUE", help="label, assign and acknowledge this issue on GitHub")
     s.add_argument("--github-output", action="store_true")
     s.set_defaults(func=cmd_triage)
     return p

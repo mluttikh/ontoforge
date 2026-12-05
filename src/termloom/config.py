@@ -48,14 +48,38 @@ class GitHubConfig:
     repo: str = ""  # "owner/name"
     branch: str = "main"
     path: str = ""  # folder of this project inside the repository ("" = repository root)
+    host: str = "github.com"  # github.com, <company>.ghe.com, or your GitHub Enterprise Server
+    api: str = ""  # REST API address; derived from host when empty
 
     @property
     def enabled(self) -> bool:
         return "/" in self.repo and not self.repo.startswith("your-org/")
 
     @property
+    def web_url(self) -> str:
+        """Address of the GitHub server, e.g. https://github.com or https://github.example.com."""
+        host = self.host.strip().rstrip("/") or "github.com"
+        return host if "://" in host else f"https://{host}"
+
+    @property
+    def hostname(self) -> str:
+        return self.web_url.split("://", 1)[1]
+
+    @property
+    def api_url(self) -> str:
+        """REST API address: api.github.com, api.<company>.ghe.com, or <server>/api/v3."""
+        if self.api:
+            return self.api.rstrip("/")
+        scheme, host = self.web_url.split("://", 1)
+        if host == "github.com":
+            return "https://api.github.com"
+        if host.endswith(".ghe.com"):
+            return f"{scheme}://api.{host}"
+        return f"{scheme}://{host}/api/v3"
+
+    @property
     def url(self) -> str:
-        return f"https://github.com/{self.repo}" if self.repo else ""
+        return f"{self.web_url}/{self.repo}" if self.repo else ""
 
 
 @dataclass
@@ -81,6 +105,7 @@ class Config:
     github: GitHubConfig = field(default_factory=GitHubConfig)
     shapes: list[str] = field(default_factory=lambda: ["shapes"])
     site_url: str = ""
+    site_publishing: str = "branch"  # branch: gh-pages branch with previews; actions: official site only
     feedback: FeedbackConfig = field(default_factory=FeedbackConfig)
 
     @property
@@ -130,6 +155,13 @@ def find_root(start: Path | None = None) -> Path:
     )
 
 
+def _publishing(value) -> str:
+    value = str(value or "branch")
+    if value not in ("branch", "actions"):
+        raise ConfigError(f"site.publishing must be 'branch' or 'actions', not '{value}'")
+    return value
+
+
 def load_config(root: Path | None = None) -> Config:
     root = find_root(root)
     raw = yaml.safe_load((root / CONFIG_FILE).read_text(encoding="utf-8")) or {}
@@ -175,9 +207,11 @@ def load_config(root: Path | None = None) -> Config:
         prefixes={str(k): str(v) for k, v in (raw.get("prefixes") or {}).items()},
         modules=modules,
         github=GitHubConfig(repo=str(gh.get("repo", "")), branch=str(gh.get("branch", "main")),
-                            path=str(gh.get("path", "") or "").strip("/")),
+                            path=str(gh.get("path", "") or "").strip("/"),
+                            host=str(gh.get("host", "") or "github.com"), api=str(gh.get("api", "") or "")),
         shapes=[str(x) for x in raw.get("shapes") or ["shapes"]],
         site_url=str(site.get("url", "")),
+        site_publishing=_publishing(site.get("publishing", "branch")),
         feedback=FeedbackConfig(endpoint=str(fb.get("endpoint", "") or ""),
                                 turnstile_site_key=str(fb.get("turnstile_site_key", "") or "")),
     )

@@ -78,3 +78,24 @@ def triage(project: LoadedProject, body: str, title: str = "") -> TriageResult:
             parts.append("We'll follow up here; you'll be notified of replies and when a change is published.")
         return TriageResult(True, str(node), label, module.id if module else "", steward, " ".join(parts))
     return TriageResult(False, message="No known term found in this issue.")
+
+
+def apply_triage(api, issue: int | str, result: TriageResult) -> list[str]:
+    """Label the issue with its module, assign the steward and post the acknowledgement."""
+    from .github_api import GitHubError, ensure_label
+
+    done = []
+    if result.module:
+        label = f"module:{result.module}"
+        ensure_label(api, label, description="Feedback about this module")
+        api.request("POST", f"issues/{issue}/labels", {"labels": [label]})
+        done.append(f"labelled {label}")
+    if result.assignee:
+        try:
+            api.request("POST", f"issues/{issue}/assignees", {"assignees": [result.assignee]})
+            done.append(f"assigned {result.assignee}")
+        except GitHubError as e:  # e.g. the steward has no access to the repository
+            done.append(f"could not assign {result.assignee}: {e}")
+    api.request("POST", f"issues/{issue}/comments", {"body": result.message})
+    done.append("acknowledged")
+    return done

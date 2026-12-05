@@ -13,9 +13,14 @@ github:
   repo: mluttikh/acme-logistics-demo   # owner/name; enables the feedback buttons and "view on GitHub" links
   branch: main
   path: ""         # folder of this project inside the repository, if not the root
+  host: github.com # github.com, <company>.ghe.com, or the address of your GitHub Enterprise Server
 
 site:
-  url: "https://mluttikh.github.io/acme-logistics-demo/"   # public address of the published site, e.g. https://owner.github.io/repo/
+  url: "https://mluttikh.github.io/acme-logistics-demo/"   # address of the published site; 'termloom setup-github' fills it in
+  # branch:  the gh-pages branch holds the site and a preview of every pull request (default)
+  # actions: GitHub's own Pages deployment, official site only, for organisations whose rules
+  #          don't allow workflows to update any branch
+  publishing: branch
 
 # Feedback without a GitHub account: the address of your feedback bot (see feedback-bot/README.md).
 # When empty, the feedback buttons open GitHub's own issue forms.

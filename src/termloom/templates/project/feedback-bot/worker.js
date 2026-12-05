@@ -4,6 +4,8 @@
 //
 // Configuration (wrangler.toml [vars] and secrets):
 //   GITHUB_REPO        owner/name of the vocabulary repository
+//   GITHUB_API_URL     REST API address: https://api.github.com (default), https://api.<company>.ghe.com,
+//                      or https://<your-server>/api/v3 for GitHub Enterprise Server
 //   BASE_IRI           only terms under this IRI are accepted
 //   ALLOWED_ORIGINS    comma-separated origins of the website, e.g. https://owner.github.io
 //   GITHUB_TOKEN       secret: fine-grained token with "Issues: read and write" on GITHUB_REPO
@@ -155,7 +157,8 @@ export async function handle(request, env, fetchImpl = fetch) {
   }
   if (String(env.DRY_RUN) === "true") return json(200, { ok: true, url: null, dryRun: true, issue }, headers);
 
-  const r = await fetchImpl(`https://api.github.com/repos/${env.GITHUB_REPO}/issues`, {
+  const api = String(env.GITHUB_API_URL || "https://api.github.com").replace(/\/+$/, "");
+  const r = await fetchImpl(`${api}/repos/${env.GITHUB_REPO}/issues`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${env.GITHUB_TOKEN}`,

@@ -10,38 +10,37 @@ permissions:
   issues: write
 
 env:
-  TERMLOOM_SPEC: "termloom @ git+https://github.com/mluttikh/termloom"
+  # Company settings, as repository or organisation variables (Settings > Secrets and variables >
+  # Actions > Variables); see README.md:
+  #   TERMLOOM_SPEC          what to install, e.g. "termloom==0.2.0" from an internal mirror
+  #   PIP_INDEX_URL          internal package index (Artifactory, Nexus, ...)
+  #   TERMLOOM_RUNS_ON       runner as JSON, e.g. ["self-hosted", "linux"]
+  #   TERMLOOM_SETUP_PYTHON  "false" on runners that already have Python 3.11+
+  TERMLOOM_SPEC: ${{ vars.TERMLOOM_SPEC || 'termloom @ git+https://github.com/mluttikh/termloom' }}
+  PIP_INDEX: ${{ vars.PIP_INDEX_URL }}
 
 jobs:
   triage:
     if: contains(github.event.issue.labels.*.name, 'feedback')
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.TERMLOOM_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
+        if: vars.TERMLOOM_SETUP_PYTHON != 'false'
         with:
           python-version: "3.12"
-      - run: pip install "$TERMLOOM_SPEC"
-
-      - name: Find the term and its steward
-        id: term
+      - name: Install termloom
+        run: |
+          python3 -m venv "$RUNNER_TEMP/termloom"
+          if [ -n "$PIP_INDEX" ]; then export PIP_INDEX_URL="$PIP_INDEX"; fi
+          "$RUNNER_TEMP/termloom/bin/python" -m pip install --quiet "$TERMLOOM_SPEC"
+          echo "$RUNNER_TEMP/termloom/bin" >> "$GITHUB_PATH"
+      - name: Label, assign and acknowledge
         env:
           BODY: ${{ github.event.issue.body }}
           TITLE: ${{ github.event.issue.title }}
+          ISSUE: ${{ github.event.issue.number }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           printf '%s' "$BODY" > issue-body.md
-          termloom triage issue-body.md --title "$TITLE" --github-output >> "$GITHUB_OUTPUT"
-
-      - name: Label, assign and acknowledge
-        if: steps.term.outputs.found == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ISSUE: ${{ github.event.issue.number }}
-          MODULE: ${{ steps.term.outputs.module }}
-          ASSIGNEE: ${{ steps.term.outputs.assignee }}
-          MESSAGE: ${{ steps.term.outputs.message }}
-        run: |
-          gh label create "module:$MODULE" --color BFD4F2 --force
-          gh issue edit "$ISSUE" --add-label "module:$MODULE"
-          if [ -n "$ASSIGNEE" ]; then gh issue edit "$ISSUE" --add-assignee "$ASSIGNEE" || true; fi
-          gh issue comment "$ISSUE" --body "$MESSAGE"
+          termloom triage issue-body.md --title "$TITLE" --apply "$ISSUE"

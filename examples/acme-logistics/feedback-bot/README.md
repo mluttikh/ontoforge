@@ -26,8 +26,9 @@ Open a term, send feedback, and watch the issue text appear in the first termina
 1. **Create a GitHub token** that can only create issues in this repository: GitHub → Settings →
    Developer settings → Fine-grained tokens → Generate new token. Repository access: *Only select
    repositories* → this one. Permissions: *Issues: Read and write*. Nothing else.
-2. **Check `wrangler.toml`**: `GITHUB_REPO`, `BASE_IRI` and `ALLOWED_ORIGINS` (the website's
-   address without a path, e.g. `https://owner.github.io`).
+2. **Check `wrangler.toml`**: `GITHUB_REPO`, `GITHUB_API_URL`, `BASE_IRI` and `ALLOWED_ORIGINS`
+   (the website's address without a path, e.g. `https://owner.github.io`; for a privately
+   published site, the origin of `site.url` in `ontology.yaml`).
 3. **Deploy** (needs a free Cloudflare account and Node.js):
    ```bash
    npx wrangler login

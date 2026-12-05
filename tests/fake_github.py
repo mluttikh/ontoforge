@@ -1,0 +1,136 @@
+"""An in-memory stand-in for the parts of the GitHub REST API that termloom uses."""
+
+import hashlib
+import json
+import re
+from urllib.parse import urlparse
+
+
+def _sha(*parts) -> str:
+    return hashlib.sha1(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
+
+
+class FakeGitHub:
+    def __init__(self, repo="acme/vocab", api="https://api.example"):
+        self.repo, self.api = repo, api
+        self.blobs: dict[str, bytes] = {}
+        self.trees: dict[str, dict[str, str]] = {}  # tree sha -> {path: blob sha} (flattened)
+        self.commits: dict[str, dict] = {}
+        self.refs: dict[str, str] = {}
+        self.comments: dict[int, list[dict]] = {}
+        self.labels: set[str] = set()
+        self.issue_labels: dict[int, set] = {}
+        self.assignees: dict[int, set] = {}
+        self.calls: list[tuple[str, str]] = []
+        self.block_ref_updates = False  # simulate a ruleset that forbids updating the branch
+        self.before_ref_update = None  # hook to simulate a concurrent publish
+        self._next_id = 1
+
+    # transport(method, url, headers, body) -> (status, bytes)
+    def __call__(self, method, url, headers, body):
+        assert headers["Authorization"].startswith("Bearer ")
+        u = urlparse(url)
+        path = u.path[len(urlparse(self.api).path):]
+        prefix = f"/repos/{self.repo}/"
+        assert path.startswith(prefix), path
+        route = path[len(prefix):]
+        data = json.loads(body) if body else None
+        self.calls.append((method, route))
+        status, payload = self.route(method, route, data, u.query)
+        return status, json.dumps(payload).encode() if payload is not None else b""
+
+    def blob_sha(self, data: bytes) -> str:
+        return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+    def files(self, branch="gh-pages") -> dict[str, bytes]:
+        tree = self.trees[self.commits[self.refs[f"heads/{branch}"]]["tree"]]
+        return {p: self.blobs[s] for p, s in tree.items()}
+
+    def route(self, method, route, data, query):
+        m = re.fullmatch(r"git/ref/(heads/.+)", route)
+        if method == "GET" and m:
+            sha = self.refs.get(m.group(1))
+            return (200, {"object": {"sha": sha}}) if sha else (404, {"message": "Not Found"})
+        m = re.fullmatch(r"git/commits/(\w+)", route)
+        if method == "GET" and m:
+            return 200, {"sha": m.group(1), "tree": {"sha": self.commits[m.group(1)]["tree"]}}
+        m = re.fullmatch(r"git/trees/(\w+)", route)
+        if method == "GET" and m:
+            entries = [{"path": p, "type": "blob", "sha": s, "mode": "100644"} for p, s in self.trees[m.group(1)].items()]
+            return 200, {"sha": m.group(1), "tree": entries, "truncated": False}
+        if method == "POST" and route == "git/blobs":
+            import base64
+
+            raw = base64.b64decode(data["content"])
+            sha = self.blob_sha(raw)
+            self.blobs[sha] = raw
+            return 201, {"sha": sha}
+        if method == "POST" and route == "git/trees":
+            files = dict(self.trees[data["base_tree"]]) if data.get("base_tree") else {}
+            for e in data["tree"]:
+                if "content" in e:
+                    raw = e["content"].encode()
+                    files[e["path"]] = self.blob_sha(raw)
+                    self.blobs[files[e["path"]]] = raw
+                elif e["sha"] is None:
+                    if e["path"] not in files:
+                        return 422, {"message": "path not in tree"}
+                    del files[e["path"]]
+                else:
+                    files[e["path"]] = e["sha"]
+            sha = _sha(sorted(files.items()))
+            self.trees[sha] = files
+            return 201, {"sha": sha}
+        if method == "POST" and route == "git/commits":
+            assert "author" not in data and "committer" not in data  # so that GitHub signs it
+            sha = _sha(data["tree"], data["parents"], data["message"], len(self.commits))
+            self.commits[sha] = {"tree": data["tree"], "parents": data["parents"], "message": data["message"]}
+            return 201, {"sha": sha}
+        m = re.fullmatch(r"git/refs/(heads/.+)", route)
+        if method == "PATCH" and m:
+            if self.before_ref_update:
+                hook, self.before_ref_update = self.before_ref_update, None
+                hook()
+            if self.block_ref_updates:
+                return 422, {"message": "Repository rule violations found"}
+            current = self.refs.get(m.group(1))
+            if not data.get("force") and current not in self.commits[data["sha"]]["parents"]:
+                return 422, {"message": "Update is not a fast forward"}
+            self.refs[m.group(1)] = data["sha"]
+            return 200, {"object": {"sha": data["sha"]}}
+        if method == "POST" and route == "git/refs":
+            name = data["ref"][len("refs/"):]
+            if name in self.refs:
+                return 422, {"message": "Reference already exists"}
+            self.refs[name] = data["sha"]
+            return 201, {}
+        m = re.fullmatch(r"issues/(\d+)/comments", route)
+        if m:
+            n = int(m.group(1))
+            if method == "GET":
+                page = int(dict(p.split("=") for p in query.split("&")).get("page", 1)) if query else 1
+                return 200, self.comments.get(n, [])[(page - 1) * 100: page * 100]
+            c = {"id": self._next_id, "body": data["body"]}
+            self._next_id += 1
+            self.comments.setdefault(n, []).append(c)
+            return 201, c
+        m = re.fullmatch(r"issues/comments/(\d+)", route)
+        if method == "PATCH" and m:
+            for cs in self.comments.values():
+                for c in cs:
+                    if c["id"] == int(m.group(1)):
+                        c["body"] = data["body"]
+                        return 200, c
+            return 404, {"message": "Not Found"}
+        if method == "POST" and route == "labels":
+            if data["name"] in self.labels:
+                return 422, {"message": "Validation Failed"}
+            self.labels.add(data["name"])
+            return 201, {}
+        m = re.fullmatch(r"issues/(\d+)/(labels|assignees)", route)
+        if method == "POST" and m:
+            n, kind = int(m.group(1)), m.group(2)
+            store = self.issue_labels if kind == "labels" else self.assignees
+            store.setdefault(n, set()).update(data[kind])
+            return 200 if kind == "labels" else 201, {}
+        raise AssertionError(f"unexpected call {method} {route}")
