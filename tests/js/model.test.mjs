@@ -28,3 +28,21 @@ test("new terms go where the module's layout puts them (same rule as Python)", (
   assert.equal(V.pathFor("fleet", "_draft"), "vocab/fleet/_/_draft.ttl");
   assert.equal(V.pathFor("flat", "crate"), "vocab/flat/crate.ttl");
 });
+
+test("terms in a hand-written file with several terms are found, and new terms can't take its place", () => {
+  const shared = term("light-roast", "Light roast") + "\n" + term("dark-roast", "Dark roast").split("\n\n")[1];
+  const V = new Vocabulary(settings, { "vocab/fleet/roasts.ttl": shared });
+  assert.equal(V.terms.get(BASE + "dark-roast").path, "vocab/fleet/roasts.ttl");
+  const form = V.newForm("fleet");
+  form.labels.en = "Roasts";
+  const ids = (id) => V.check(form, id).filter((p) => p.field === "id").map((p) => p.message);
+  assert.match(ids("dark-roast")[0], /There is already a term with the identifier "dark-roast"/);
+  assert.match(ids("roasts")[0], /The file vocab\/fleet\/roasts\.ttl already exists and holds other terms/);
+  assert.match(ids("_roasts")[0], /can't start with an underscore/);
+  assert.deepEqual(ids("medium-roast"), []);
+  // Saving one term of the file keeps the other.
+  const edit = V.toForm(BASE + "dark-roast", V.files.get("vocab/fleet/roasts.ttl").triples, "fleet");
+  edit.definitions.en = "Roasted until the oils show.";
+  const out = V.applyForm(V.files.get("vocab/fleet/roasts.ttl").triples, edit);
+  assert.ok(out.some(([s, , o]) => s.v === BASE + "light-roast" && o.v === "Light roast"));
+});

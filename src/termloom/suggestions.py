@@ -327,6 +327,10 @@ def _plan_new_term(project: LoadedProject, s: Suggestion) -> Plan:
     except AuthoringError as e:
         raise SuggestionError(str(e)) from e
     path = cfg.root / module.term_file(cid)
+    if path.exists():
+        raise SuggestionError(f"The file {module.term_file(cid)} already exists and holds other terms, so the new "
+                              "term can't get its own file. Run 'termloom tidy' in the repository first, or add the "
+                              "term by hand.", editable=False)
     details = [f"**New term** in the *{module.title}* module, as a draft", "",
                f"- Name: {s.label}", f"- Definition: {s.definition}"]
     if s.term is not None:

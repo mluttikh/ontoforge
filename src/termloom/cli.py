@@ -400,12 +400,60 @@ def cmd_split(args) -> int:
 def cmd_layout(args) -> int:
     from .layout import relayout
 
+    from .layout import shared_files
+
     cfg = _config(args)
     moves = relayout(cfg, args.module, args.layout, args.dry_run)
     for m in moves:
         print(f"{'Would move' if args.dry_run else 'Moved'} {m.source.relative_to(cfg.root)} -> {m.target.relative_to(cfg.root)}")
     if not args.dry_run:
         print(f"Module '{args.module}' now uses the layout '{args.layout}' ({len(moves)} file(s) moved; ids are unchanged).")
+    shared = shared_files(cfg, cfg.module(args.module))
+    if shared:
+        print(f"Left {len(shared)} file(s) with several terms where they are; 'termloom tidy' gives each term its own "
+              "file in this layout.")
+    return 0
+
+
+def cmd_tidy(args) -> int:
+    from .tidy import apply, plan
+
+    cfg = _config(args)
+    p = plan(cfg, args.module)
+
+    def rel(path):
+        return path.relative_to(cfg.root).as_posix()
+
+    if p.problems:
+        print("Nothing was changed, because:")
+        for line in p.problems:
+            print(f"  - {line}")
+        return 1
+    preview = args.dry_run or args.check
+    if p.empty:
+        print("The files are already in termloom's standard structure.")
+    for m in p.moves:
+        print(f"{'Would move' if preview else 'Moved'} {rel(m.source)} -> {rel(m.target)}")
+    for path in p.added:
+        print(f"{'Would add' if preview else 'Added'} {rel(path)}")
+    for path in p.changed:
+        print(f"{'Would change' if preview else 'Changed'} {rel(path)}")
+    for path in p.deleted:
+        print(f"{'Would remove' if preview else 'Removed'} {rel(path)} (its statements moved to other files)")
+    for line in p.converted:
+        print(f"{'Would store' if preview else 'Stored'} {line.split(': ', 1)[1]} ({line.split(': ', 1)[0]})")
+    if p.left:
+        print("Left where they are:")
+        for path, items in sorted(p.left.items()):
+            for item in items:
+                print(f"  {rel(path)}: {item}")
+    if args.check:
+        if not p.empty:
+            print("Run 'termloom tidy' to put the files in termloom's standard structure.")
+        return 0 if p.empty else 1
+    if not p.empty and not args.dry_run:
+        apply(cfg, p)
+        print("Next: termloom validate, then commit the changes and open a pull request.")
     return 0
 
 
@@ -555,6 +603,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("layout", choices=["flat", "by-letter"], help="flat: <module>/<id>.ttl; by-letter: <module>/<letter>/<id>.ttl")
     s.add_argument("--dry-run", action="store_true", help="only show what would move")
     s.set_defaults(func=cmd_layout)
+
+    s = sub.add_parser("tidy", help="put the vocabulary files in termloom's standard structure: one file per term",
+                       description="Moves every term into its own file, <module>/<id>.ttl (following the module's "
+                                   "layout), and every module's scheme into <module>/_scheme.ttl. Files keep their "
+                                   "history where possible (git mv). Only statements move; their content doesn't "
+                                   "change, except that narrower links are stored as broader links. Anything that "
+                                   "isn't a term or a module stays where it is. Optional: files with several terms "
+                                   "work as well.")
+    s.add_argument("--module", action="append", help="only the terms of this module")
+    s.add_argument("--dry-run", action="store_true", help="only show what would change")
+    s.add_argument("--check", action="store_true", help="like --dry-run, but fail if anything would change; for CI")
+    s.set_defaults(func=cmd_tidy)
 
     s = sub.add_parser("doctor", help="check the repository's GitHub settings and explain what to change")
     s.set_defaults(func=cmd_doctor)

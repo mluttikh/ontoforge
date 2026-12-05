@@ -15,6 +15,9 @@ vocabulary of 2,000 terms is 2,000 files.
 - **Tools can work on one term.** The website's editor loads and saves one file at a time, through
   GitHub's API, without downloading the whole vocabulary.
 
+This is termloom's standard [file structure](file-structure.md). Files written by hand with several
+terms in them work too; `termloom tidy` moves their terms into files of their own when you want.
+
 The cost: many files, and tools such as Protégé expect one. `termloom merge` and `split` bridge that;
 see [Work in Protégé](../guides/engineers/protege.md). The website offers the whole vocabulary as one
 download.

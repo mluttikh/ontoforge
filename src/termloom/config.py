@@ -65,6 +65,14 @@ class ConfigError(Exception):
 
 LAYOUTS = ("flat", "by-letter")
 
+# File names starting with this, directly in a module folder, are module-level files (_scheme.ttl,
+# later _ontology.ttl), never term files; so term ids may not start with it. See tidy.py.
+RESERVED_PREFIX = "_"
+
+
+def reserved_id(cid: str) -> bool:
+    return cid.startswith(RESERVED_PREFIX)
+
 
 @dataclass
 class Module:

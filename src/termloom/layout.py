@@ -25,26 +25,32 @@ class Move:
     target: Path
 
 
-def term_files(config: Config, module: Module, graphs: dict | None = None) -> dict[Path, str]:
-    """The term files of a module, with the id of the term each one holds (`graphs`: files already parsed)."""
-    from .authoring import SCHEME_FILE
+def _module_files(config: Config, module: Module, graphs: dict | None = None):
+    """(path, ids of the terms in it) for every Turtle file of a module except module-level files (_*.ttl)."""
+    from .config import RESERVED_PREFIX
 
     folder = config.root / module.path
-    out = {}
     for path in sorted(folder.rglob("*.ttl")) if folder.is_dir() else []:
-        if path.name == SCHEME_FILE and path.parent == folder:
+        if path.name.startswith(RESERVED_PREFIX) and path.parent == folder:
             continue
-        cid = path.stem
-        try:  # the id is the term's IRI after the base, which normally equals the file name
+        try:
             g = graphs[path] if graphs and path in graphs else parse_turtle(path.read_text(encoding="utf-8"), str(path))
-            concepts = [c for c in g.subjects(RDF.type, SKOS.Concept) if isinstance(c, URIRef)
-                        and str(c).startswith(config.base_iri)]
-            if len(concepts) == 1:
-                cid = str(concepts[0])[len(config.base_iri):]
-        except Exception:
-            pass
-        out[path] = cid
-    return out
+        except Exception:  # validate reports it; the file name is the best guess
+            yield path, [path.stem]
+            continue
+        yield path, [str(c)[len(config.base_iri):] for c in g.subjects(RDF.type, SKOS.Concept)
+                     if isinstance(c, URIRef) and str(c).startswith(config.base_iri)]
+
+
+def term_files(config: Config, module: Module, graphs: dict | None = None) -> dict[Path, str]:
+    """The term files of a module, with the id of the term each one holds (`graphs`: files already parsed).
+    Files with several terms (or none) aren't term files; `termloom tidy` can split them."""
+    return {path: ids[0] for path, ids in _module_files(config, module, graphs) if len(ids) == 1}
+
+
+def shared_files(config: Config, module: Module, graphs: dict | None = None) -> list[Path]:
+    """Files of a module that hold several terms."""
+    return [path for path, ids in _module_files(config, module, graphs) if len(ids) > 1]
 
 
 def planned_moves(config: Config, module: Module, graphs: dict | None = None) -> list[Move]:

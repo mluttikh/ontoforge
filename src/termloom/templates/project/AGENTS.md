@@ -9,6 +9,9 @@ Configuration is in `ontology.yaml`; the published website is generated from the
 - `vocab/<module>/<id>.ttl`: **one term per file**. The file name is the term's id. A module with
   `layout: by-letter` in `ontology.yaml` keeps its terms in `vocab/<module>/<first letter>/<id>.ttl`;
   `termloom add` puts new terms in the right place, and `termloom validate` warns about misplaced files.
+  Files starting with `_` directly in a module folder are module-level files (`_scheme.ttl`; later
+  `_ontology.ttl`), so ids never start with `_`. Hand-written files with several terms also work;
+  `termloom tidy` gives every term its own file when the team wants that.
 - `shapes/`: SHACL rules every term must satisfy.
 - `reviews/<name>.yaml`: review campaigns (title, deadline, reviewers, which terms).
 - Branches `edit/<user>-<time>` come from the browser editor (one commit per saved term).
@@ -16,7 +19,8 @@ Configuration is in `ontology.yaml`; the published website is generated from the
 
 ## Rules
 
-1. **Never change an existing id or file name.** Ids are permanent; rename by changing `skos:prefLabel`.
+1. **Never change an existing id**, and don't move or rename term files by hand (`termloom tidy` and
+   `termloom layout` do that and keep the history). Ids are permanent; rename by changing `skos:prefLabel`.
    New ids are lowercase words joined by dashes (`bonded-warehouse`), and never differ from an
    existing id only in upper/lower case: on Windows and macOS those are the same file.
 2. Store only `skos:broader` (never `skos:narrower`) and `skos:topConceptOf` for terms without a broader
@@ -41,6 +45,7 @@ termloom add --module <module> --label "Name" --definition "..." --broader <id> 
 termloom import-csv glossary.csv --module <module>
 termloom diff --base origin/main     # plain-language summary of your change
 termloom merge -o ../all.ttl         # one file for Protégé etc.; afterwards: termloom split ../all.ttl
+termloom tidy --dry-run              # what it takes to give every term its own file
 termloom build && open dist/site/index.html
 ```
 

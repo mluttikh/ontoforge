@@ -260,6 +260,22 @@ termloom layout [--dry-run] module {flat,by-letter}
 | `layout` | Flat: &lt;module&gt;/&lt;id&gt;.ttl; by-letter: &lt;module&gt;/&lt;letter&gt;/&lt;id&gt;.ttl. |
 | `--dry-run` | Only show what would move. |
 
+## tidy
+
+Put the vocabulary files in termloom's standard structure: one file per term.
+
+Moves every term into its own file, &lt;module&gt;/&lt;id&gt;.ttl (following the module's layout), and every module's scheme into &lt;module&gt;/_scheme.ttl. Files keep their history where possible (git mv). Only statements move; their content doesn't change, except that narrower links are stored as broader links. Anything that isn't a term or a module stays where it is. Optional: files with several terms work as well.
+
+```
+termloom tidy [--module MODULE] [--dry-run] [--check]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `--module` `MODULE` | Only the terms of this module. Can be given more than once. |
+| `--dry-run` | Only show what would change. |
+| `--check` | Like --dry-run, but fail if anything would change; for CI. |
+
 ## doctor
 
 Check the repository's GitHub settings and explain what to change.

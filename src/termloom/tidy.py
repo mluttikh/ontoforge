@@ -1,0 +1,228 @@
+"""Put hand-written files into termloom's standard structure: one home file per resource.
+
+The standard structure is one rule: every named resource has exactly one home file.
+
+- a module's scheme:  <module>/_scheme.ttl
+- a term:             <module>/<id>.ttl, or <module>/<letter>/<id>.ttl with layout: by-letter
+                      (its module comes from skos:inScheme), with the blank nodes it leads to
+- reserved:           file names starting with "_" directly in a module folder are module-level
+                      files (_scheme.ttl now; _ontology.ttl for OWL axioms that aren't about one
+                      resource, later). Term ids can't start with "_".
+
+The rule is about resources, not SKOS: when termloom supports OWL, classes, properties and
+individuals get a home file the same way (<module>/<id>.ttl), so nothing placed now moves again.
+Until then `tidy` leaves everything that isn't a term or a scheme where it is, and says so.
+
+Free structure keeps working: files with several terms are valid, and nothing runs `tidy` by itself.
+It only rewrites files whose statements change, moves a file with `git mv` when all of it goes to
+one new place (so its history is kept), and changes nothing when anything conflicts.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from rdflib import BNode, Graph, URIRef
+from rdflib.compare import isomorphic
+from rdflib.namespace import RDF, SKOS
+
+from .authoring import SCHEME_FILE
+from .config import RESERVED_PREFIX, Config, reserved_id
+from .fmt import prefixes_for
+from .project import LoadedProject, is_shape_file, load_project
+from .turtle import serialize
+
+
+class TidyError(Exception):
+    pass
+
+
+@dataclass
+class Move:
+    source: Path
+    target: Path
+
+
+@dataclass
+class TidyPlan:
+    moves: list[Move] = field(default_factory=list)  # whole files, with git mv
+    writes: dict[Path, str] = field(default_factory=dict)  # new or changed content (after the moves)
+    added: list[Path] = field(default_factory=list)  # files that didn't exist
+    changed: list[Path] = field(default_factory=list)  # existing files whose statements change
+    deleted: list[Path] = field(default_factory=list)  # files whose content all went elsewhere
+    converted: list[str] = field(default_factory=list)  # narrower -> broader and the like
+    left: dict[Path, list[str]] = field(default_factory=dict)  # what stays, per file, and why
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def empty(self) -> bool:
+        return not (self.moves or self.writes or self.deleted)
+
+
+def home(config: Config, data: Graph, s) -> tuple[Path | None, str]:
+    """The home file of subject `s` (relative to the project root), or None with the reason."""
+    for m in config.modules:
+        if s == URIRef(config.scheme_iri(m.id)):
+            return Path(m.path) / SCHEME_FILE, ""
+    if (s, RDF.type, SKOS.Concept) not in data:
+        return None, "not a term or a module; termloom doesn't place these yet"
+    iri = str(s)
+    if not iri.startswith(config.base_iri):
+        return None, f"its identifier isn't under {config.base_iri}"
+    cid = iri[len(config.base_iri):]
+    if not cid or "/" in cid or "#" in cid:
+        return None, "its identifier can't be a file name"
+    if reserved_id(cid):
+        return None, f"its id starts with '{RESERVED_PREFIX}', which is reserved for module files"
+    schemes = (set(data.objects(s, SKOS.inScheme)) | set(data.objects(s, SKOS.topConceptOf))
+               | set(data.subjects(SKOS.hasTopConcept, s)))
+    modules = [m for m in config.modules if URIRef(config.scheme_iri(m.id)) in schemes]
+    if len(modules) != 1:
+        return None, "it is in no module (skos:inScheme)" if not modules else "it is in more than one module"
+    return Path(modules[0].term_file(cid)), ""
+
+
+def _normalise(g: Graph) -> tuple[Graph, list[str]]:
+    """termloom stores only broader links and skos:topConceptOf (narrower links and top concepts are
+    derived when publishing)."""
+    g, notes = Graph() + g, []
+    narrower = list(g.subject_objects(SKOS.narrower))
+    for x, y in narrower:
+        g.remove((x, SKOS.narrower, y))
+        g.add((y, SKOS.broader, x))
+    tops = list(g.subject_objects(SKOS.hasTopConcept))
+    for scheme, c in tops:
+        g.remove((scheme, SKOS.hasTopConcept, c))
+        g.add((c, SKOS.topConceptOf, scheme))
+    if narrower:
+        notes.append(f"{len(narrower)} narrower link(s) as broader links on the narrower terms")
+    if tops:
+        notes.append(f"{len(tops)} top-term link(s) as skos:topConceptOf on the terms")
+    return g, notes
+
+
+def _owners(g: Graph) -> dict[BNode, set]:
+    """For every blank node, the named subjects whose statements lead to it."""
+    owners: dict[BNode, set] = {}
+    for s in {s for s in g.subjects() if isinstance(s, URIRef)}:
+        todo, seen = [o for o in g.objects(s) if isinstance(o, BNode)], set()
+        while todo:
+            b = todo.pop()
+            if b in seen:
+                continue
+            seen.add(b)
+            owners.setdefault(b, set()).add(s)
+            todo += [o for o in g.objects(b) if isinstance(o, BNode)]
+    return owners
+
+
+def plan(config: Config, modules: list[str] | None = None, project: LoadedProject | None = None) -> TidyPlan:
+    """What `tidy` would do. `modules`: only place the terms of these modules."""
+    project = project or load_project(config)
+    result = TidyPlan()
+    root = config.root
+    if project.errors:
+        result.problems += [f"{e.path.relative_to(root)} can't be read ({e.message}); fix it first."
+                            for e in project.errors]
+        return result
+    selected = [Path(config.module(m).path) for m in modules] if modules else None
+    homes: dict = {}
+
+    def home_of(s) -> tuple[Path | None, str]:
+        if s not in homes:
+            h, why = home(config, project.data, s)
+            if h is not None and selected is not None and not any(m in h.parents for m in selected):
+                h, why = None, "its module wasn't selected"
+            homes[s] = (h, why)
+        return homes[s]
+
+    sources = {p: g for p, g in project.files.items() if not is_shape_file(config, p)}
+    target: dict[Path, Graph] = {}  # absolute path -> its new content
+    contributors: dict[Path, set[Path]] = {}  # target -> the files its statements come from
+    for path, original in sorted(sources.items()):
+        g, converted = _normalise(original)
+        result.converted += [f"{path.relative_to(root)}: {c}" for c in converted]
+        owners = _owners(g)
+        for t in g:
+            s = t[0]
+            if isinstance(s, BNode):  # goes with the named subject(s) that lead to it
+                dests = {home_of(x)[0] for x in owners.get(s, set())}
+                if len(dests) > 1:
+                    names = ", ".join(sorted(project.curie(x) for x in owners[s]))
+                    result.problems.append(f"{path.relative_to(root)}: a blank node is shared by {names}, which "
+                                           "belong in different files. Give each its own copy first.")
+                    continue
+                dest = next(iter(dests), None)
+            else:
+                dest, why = home_of(s)
+                entry = f"{project.describe(s)}: {why}"
+                if dest is None and entry not in result.left.get(path, []):
+                    result.left.setdefault(path, []).append(entry)
+            dest = root / dest if dest is not None else path
+            target.setdefault(dest, Graph()).add(t)
+            contributors.setdefault(dest, set()).add(path)
+
+    # Two homes that are the same file on Windows and macOS.
+    seen: dict[str, Path] = {}
+    for p in target:
+        other = seen.setdefault(str(p).casefold(), p)
+        if other != p:
+            result.problems.append(f"{other.relative_to(root)} and {p.relative_to(root)} differ only in "
+                                   "upper/lower case; rename one of the terms first.")
+    # A home that exists but isn't a vocabulary file would be overwritten.
+    for p in target:
+        if p.exists() and p not in sources:
+            result.problems.append(f"{p.relative_to(root)} already exists and isn't a vocabulary file.")
+    if result.problems:
+        return result
+
+    # A file whose statements all go to one new place is moved (git mv), so its history is kept.
+    moved_to: dict[Path, Path] = {}
+    for dest, srcs in sorted(contributors.items()):
+        if dest in sources or len(srcs) != 1:
+            continue
+        (src,) = srcs
+        if src not in moved_to and all(src not in s2 for d2, s2 in contributors.items() if d2 != dest):
+            moved_to[src] = dest
+            result.moves.append(Move(src, dest))
+    moved_from = {d: s for s, d in moved_to.items()}
+
+    for dest, g in sorted(target.items()):
+        before = sources.get(dest, sources.get(moved_from.get(dest)))
+        if before is not None and isomorphic(before, g):
+            continue  # nothing changes, or a pure move
+        result.writes[dest] = serialize(g, prefixes_for(config, g), config.languages)
+        (result.changed if before is not None else result.added).append(dest)
+    result.deleted = [s for s in sources if s not in target and s not in moved_to]
+    return result
+
+
+def _git(root: Path, *args: str) -> bool:
+    return subprocess.run(["git", *args], cwd=root, capture_output=True).returncode == 0
+
+
+def apply(config: Config, p: TidyPlan) -> None:
+    if p.problems:
+        raise TidyError("\n".join(p.problems))
+    root = config.root
+    git = _git(root, "rev-parse", "--is-inside-work-tree")
+    for m in p.moves:
+        m.target.parent.mkdir(parents=True, exist_ok=True)
+        if not (git and _git(root, "ls-files", "--error-unmatch", str(m.source))
+                and _git(root, "mv", str(m.source), str(m.target))):
+            m.source.rename(m.target)
+    for path, text in p.writes.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        if git:  # staged like the moves and removals, so `git status` shows the whole change
+            _git(root, "add", str(path))
+    for path in p.deleted:
+        if not (git and _git(root, "ls-files", "--error-unmatch", str(path)) and _git(root, "rm", "-q", str(path))):
+            path.unlink(missing_ok=True)
+    for module in config.modules:  # folders left empty by the moves
+        folder = root / module.path
+        for d in sorted((x for x in folder.rglob("*") if x.is_dir()), key=lambda x: len(x.parts), reverse=True):
+            if not any(d.iterdir()):
+                d.rmdir()

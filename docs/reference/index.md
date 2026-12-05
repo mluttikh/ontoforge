@@ -17,8 +17,8 @@ termloom's code and templates, so they match the version they were published wit
 | Path | Contents |
 | --- | --- |
 | `ontology.yaml` | The [settings](settings.md). |
-| `vocab/<module>/_scheme.ttl` | The module (a `skos:ConceptScheme`). |
-| `vocab/<module>/<id>.ttl` | One term (a `skos:Concept`); with `layout: by-letter`, `vocab/<module>/<letter>/<id>.ttl`. |
+| `vocab/<module>/_scheme.ttl` | The module (a `skos:ConceptScheme`). Names starting with `_` are reserved for module-level files. |
+| `vocab/<module>/<id>.ttl` | One term (a `skos:Concept`); with `layout: by-letter`, `vocab/<module>/<letter>/<id>.ttl`. See [File structure](../concepts/file-structure.md); other `.ttl` files work too. |
 | `shapes/*.ttl` | [SHACL rules](../guides/engineers/shacl.md). |
 | `reviews/<name>.yaml` | [Review campaigns](../guides/stewards/reviews.md). |
 | `.github/workflows/` | The [workflows](workflows.md). |

@@ -20,6 +20,7 @@ terms healthy. Stewards work on GitHub and on the website; no command line neede
 - [Work in Protégé or another ontology tool](engineers/protege.md)
 - [Write SHACL rules](engineers/shacl.md)
 - [Grow a large module](engineers/large-modules.md)
+- [Tidy hand-written files](engineers/tidy.md)
 
 ## GitHub administrators
 

@@ -41,6 +41,7 @@ nav = [
       "guides/engineers/protege.md",
       "guides/engineers/shacl.md",
       "guides/engineers/large-modules.md",
+      "guides/engineers/tidy.md",
     ] },
     { "GitHub administrators" = [
       "guides/admins/company-github.md",
@@ -54,6 +55,7 @@ nav = [
   { "Concepts" = [
     "concepts/index.md",
     "concepts/one-term-per-file.md",
+    "concepts/file-structure.md",
     "concepts/statuses.md",
     "concepts/how-changes-flow.md",
     "concepts/previews.md",

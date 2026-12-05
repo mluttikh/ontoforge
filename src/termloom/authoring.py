@@ -17,7 +17,7 @@ from pathlib import Path
 from rdflib import Graph, Literal, URIRef
 from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS, XSD
 
-from .config import Config, ConfigError, Module
+from .config import RESERVED_PREFIX, Config, ConfigError, Module, reserved_id
 from .namespaces import ADMS, STATUSES
 from .project import iter_ttl_files, label_of
 from .turtle import parse_turtle, serialize
@@ -84,6 +84,8 @@ class _Resolver:
         self.config = config
         self.by_id: dict[str, URIRef] = {}
         self.by_label: dict[str, URIRef] = {}
+        self.where: dict[str, Path] = {}  # id -> the file that describes the term (any file, not only its own)
+        self.files: dict[Path, set[str]] = {}  # file -> ids of the terms in it
         for path in iter_ttl_files(config.root):
             try:
                 g = parse_turtle(path.read_text(encoding="utf-8"))
@@ -91,6 +93,10 @@ class _Resolver:
                 continue
             for c in g.subjects(RDF.type, SKOS.Concept):
                 self.register(c, label_of(g, c, config.default_language))
+                cid = str(c)[len(config.base_iri):] if str(c).startswith(config.base_iri) else ""
+                if cid:
+                    self.where.setdefault(cid, path)
+                    self.files.setdefault(path.resolve(), set()).add(cid)
 
     def register(self, iri: URIRef, label: str) -> None:
         s = str(iri)
@@ -173,6 +179,26 @@ def concept_path(config: Config, module: Module, cid: str) -> Path:
     return config.root / module.term_file(cid)
 
 
+def _target_problem(config: Config, resolver: _Resolver, cid: str, path: Path, overwrite: bool) -> str:
+    """Why the term `cid` can't be written to `path`, its own file; "" if it can. Terms may also be
+    described in hand-written files with several terms; those are never overwritten."""
+    if reserved_id(cid):
+        return (f"The identifier '{cid}' starts with '{RESERVED_PREFIX}', which is reserved for module files "
+                "such as _scheme.ttl. Choose another identifier.")
+    rel = lambda p: p.relative_to(config.root).as_posix()  # noqa: E731
+    found = resolver.where.get(cid)
+    if found is not None and found.resolve() != path.resolve():
+        return (f"The term '{cid}' already exists, in {rel(found)}. Change it there, or run 'termloom tidy' to "
+                "give every term its own file.")
+    others = resolver.files.get(path.resolve(), set()) - {cid}
+    if path.exists() and (others or found is None):
+        return (f"{rel(path)} already exists and holds {'other terms' if others else 'something else'}. "
+                "Run 'termloom tidy' first, or choose another identifier.")
+    if found is not None and not overwrite:
+        return f"A term with id '{cid}' already exists: {rel(path)}"
+    return ""
+
+
 def add_concept(config: Config, spec: ConceptSpec, overwrite: bool = False) -> Path:
     module = config.module(spec.module)
     ensure_module(config, module)
@@ -182,8 +208,9 @@ def add_concept(config: Config, spec: ConceptSpec, overwrite: bool = False) -> P
     if clash:
         raise AuthoringError(f"There is already a term '{clash}'. {CASE_HINT}")
     path = concept_path(config, module, cid)
-    if path.exists() and not overwrite:
-        raise AuthoringError(f"A term with id '{cid}' already exists: {path.relative_to(config.root)}")
+    problem = _target_problem(config, resolver, cid, path, overwrite)
+    if problem:
+        raise AuthoringError(problem)
     _, g = build_concept(config, spec, resolver)
     return _write(config, g, path)
 
@@ -249,18 +276,25 @@ def import_csv(config: Config, csv_path: Path, default_module: str | None = None
         seen[spec.id] = None
     if clashes:
         raise AuthoringError(f"These identifiers differ only in upper/lower case: {'; '.join(clashes)}. {CASE_HINT}")
+    # Existing terms are skipped (or, with overwrite, replaced in their own file); check them all first.
+    todo, problems = [], []
+    for spec in specs:
+        path = concept_path(config, config.module(spec.module), spec.id)
+        exists = spec.id in resolver.where
+        if exists and not overwrite:
+            continue
+        problem = _target_problem(config, resolver, spec.id, path, overwrite)
+        if problem:
+            problems.append(problem)
+        todo.append((spec, path))
+    if problems:
+        raise AuthoringError("Nothing was imported:\n  - " + "\n  - ".join(problems))
     # Register all new terms first, so rows can refer to rows further down.
     for spec in specs:
-        spec.id = spec.id or slugify(spec.label)
         resolver.register(URIRef(config.concept_iri(spec.id)), spec.label)
-    written, skipped = [], []
-    for spec in specs:
-        module = config.module(spec.module)
-        ensure_module(config, module)
-        path = concept_path(config, module, spec.id)
-        if path.exists() and not overwrite:
-            skipped.append(path)
-            continue
+    written = []
+    for spec, path in todo:
+        ensure_module(config, config.module(spec.module))
         _, g = build_concept(config, spec, resolver)
         written.append(_write(config, g, path))
     return written

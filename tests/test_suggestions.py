@@ -192,3 +192,25 @@ def test_the_forms_choices_are_the_ones_the_workflow_understands(project_dir):
     assert 'termloom suggestion apply "$ISSUE" --by "$SENDER"' in wf
     for name in ("ontology-checks.yml", "pr-preview.yml"):
         assert "workflow_dispatch:" in (project_dir / ".github/workflows" / name).read_text()
+
+
+def test_suggestions_work_on_terms_in_files_with_several_terms(config):
+    """Hand-written files may hold several terms: a change keeps the others, and a new term can't take the file."""
+    root = config.root / "vocab/fleet"
+    texts = [(root / f"{n}.ttl").read_text() for n in ("truck", "van")]
+    for n in ("truck", "van"):
+        (root / f"{n}.ttl").unlink()
+    (root / "vehicles.ttl").write_text("\n".join(texts))
+    gh = FakeGitHub(repo=REPO)
+    gh.seed({p.relative_to(config.root).as_posix(): p.read_text() for p in (config.root / "vocab").rglob("*.ttl")})
+    gh.permissions = {"steward": "write"}
+    gh.labels.add("accepted")
+
+    n, _ = accept(gh, config, change("truck", "Definition", "A heavy motor vehicle for goods."), "[change] Truck",
+                  ["change"])
+    text = branch_file(gh, n, "vocab/fleet/vehicles.ttl")
+    assert "A heavy motor vehicle for goods." in text and "t:van" in text
+
+    n, log = accept(gh, config, new_term("Vehicle", "Vehicles", "All our vehicles."), "[new term] Vehicles",
+                    ["new-term"])
+    assert "vocab/fleet/vehicles.ttl already exists and holds other terms" in log[0]

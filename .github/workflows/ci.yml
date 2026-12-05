@@ -23,6 +23,7 @@ jobs:
         working-directory: examples/acme-logistics
         run: |
           uv run termloom fmt --check
+          uv run termloom tidy --check
           uv run termloom validate --format github
       - name: Build the demo website
         working-directory: examples/acme-logistics

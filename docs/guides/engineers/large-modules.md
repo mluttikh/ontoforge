@@ -17,7 +17,8 @@ termloom validate
 `vocab/beans/green-bean.ttl` moves to `vocab/beans/g/green-bean.ttl`, with `git mv`, so each file's
 history is kept. Identifiers and IRIs don't change, and the website looks the same. The setting is
 stored as `layout: by-letter` on the module in `ontology.yaml`, and `add`, `import-csv`, the editor and
-`split` follow it. `termloom layout beans flat` moves them back.
+`split` follow it. `termloom layout beans flat` moves them back. Files that hold several terms are
+left where they are; [`termloom tidy`](tidy.md) gives their terms files of their own.
 
 The editor on the website asks GitHub for files folder by folder, so it stays quick with sub-folders.
 

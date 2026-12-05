@@ -4,6 +4,7 @@ Why termloom works the way it does. Read these when you want to understand a cho
 colleagues, or decide whether termloom fits.
 
 - [One term per file](one-term-per-file.md): how a vocabulary is stored, and why.
+- [File structure](file-structure.md): the standard structure, hand-written files, and how it extends to a full ontology.
 - [Statuses](statuses.md): draft, approved, deprecated, withdrawn.
 - [How changes flow](how-changes-flow.md): from a comment on the website to a published change.
 - [Previews](previews.md): a copy of the website for every proposed change.

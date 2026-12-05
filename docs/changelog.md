@@ -7,6 +7,8 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Added
 
+- **`termloom tidy`** puts hand-written files in the standard [file structure](concepts/file-structure.md):
+  every term in its own file, every module's scheme in `_scheme.ttl`. Optional; `--check` for CI.
 - **Documentation website** (this site), with a tutorial that is tested on every change and reference
   pages generated from the code.
 - **Accepting suggestions:** the label `accepted` on a suggested change or proposed term makes a pull
@@ -24,5 +26,9 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Changed
 
+- Files with several terms: `add`, `import-csv`, the editor and proposed new terms find terms in any
+  file, so they no longer add a term twice, and never overwrite a file that holds other terms.
+  `termloom layout` leaves such files where they are instead of treating them as one term.
+- Term identifiers can't start with `_`: such names are reserved for module-level files.
 - `termloom diff` outside a Git repository explains what to do instead of showing a traceback.
 - Every command option has a help text.

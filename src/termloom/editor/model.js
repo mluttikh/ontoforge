@@ -227,11 +227,15 @@ export class Vocabulary {
     const warn = (field, message) => problems.push({ level: "warning", field, message });
     if (!name) err("label", "Give the term a name.");
     if (form.isNew) {
-      if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(id || "")) err("id", "The identifier may only contain letters, digits, dashes, dots and underscores.");
+      if ((id || "").startsWith("_")) err("id", "The identifier can't start with an underscore: names starting with _ are reserved for module files such as _scheme.ttl.");
+      else if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id || "")) err("id", "The identifier may only contain letters, digits, dashes, dots and underscores.");
       else {
         const clash = [...this.terms.values()].find((t) => t.id.toLowerCase() === id.toLowerCase());
+        const path = this.pathFor(form.module, id).toLowerCase();
+        const taken = [...this.files.keys()].find((p) => p.toLowerCase() === path);
         if (clash && clash.id === id) err("id", `There is already a term with the identifier "${id}".`);
         else if (clash) err("id", `There is already a term "${clash.id}" (${this.label(clash.iri)}). Identifiers that differ only in upper/lower case are not allowed: on Windows and macOS their files would be the same file.`);
+        else if (taken) err("id", `The file ${taken} already exists and holds other terms. Choose another identifier, or ask an engineer to run 'termloom tidy'.`);
       }
     }
     for (const [l, label] of Object.entries(form.labels)) {
