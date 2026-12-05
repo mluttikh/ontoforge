@@ -57,6 +57,16 @@ SETTINGS: list[tuple[str, str, str]] = [
     ("feedback.notify", "false", "Offer an email field on the website's forms, so senders hear about replies and "
      "when their feedback is closed. Needs email set up in the feedback bot and the notify-senders workflow; see "
      "[Feedback bot](../guides/admins/feedback-bot.md#email-notifications)."),
+    ("external[].prefix", "(required)", "Short name of an ontology or vocabulary used read-only, such as `schema`. "
+     "Its classes, properties and terms are in `external/<prefix>.ttl`; add one with `termloom external add`."),
+    ("external[].namespace", "(required)", "The start of its identifiers, such as `https://schema.org/`."),
+    ("external[].title", "the prefix", "Its name, shown in the editor."),
+    ("external[].source", '""', "Where `termloom external add` downloaded it from, to update it later."),
+    ("lookups.wikidata", "false", "Offer *Look up* in Wikidata on the editor's term forms and in the mapping view. "
+     "Off by default: it sends the term's name to Wikidata when someone clicks it."),
+    ("lookups.vocabularies", "[]", "Other vocabularies to look terms up in, through their Skosmos REST API: "
+     "`{title, url, vocab, lang}` with `url` like `https://finto.fi/rest/v1/` and `vocab` like `yso`. Also off "
+     "until listed."),
     ("modules[].id", "(required)", "The module's identifier; also the last part of its scheme's IRI."),
     ("modules[].title", "the id", "The module's name, shown on the website."),
     ("modules[].path", "vocab/<id>", "Folder with the module's term files."),
@@ -184,6 +194,35 @@ class OntologyConfig:
 
 
 @dataclass
+class External:
+    """An ontology or vocabulary used read-only: classes to build on, terms to map to."""
+
+    prefix: str
+    namespace: str
+    title: str = ""
+    source: str = ""
+
+    @property
+    def file(self) -> str:
+        return f"{EXTERNAL_DIR}/{self.prefix}.ttl"
+
+
+EXTERNAL_DIR = "external"
+
+
+@dataclass
+class Lookups:
+    """Outside services the editor may ask while creating terms. All off unless switched on."""
+
+    wikidata: bool = False
+    vocabularies: list[dict] = field(default_factory=list)  # Skosmos: {title, url, vocab, lang}
+
+    @property
+    def enabled(self) -> bool:
+        return self.wikidata or bool(self.vocabularies)
+
+
+@dataclass
 class Config:
     root: Path
     title: str
@@ -199,6 +238,8 @@ class Config:
     site_publishing: str = "branch"  # branch: gh-pages branch with previews; actions: official site only
     feedback: FeedbackConfig = field(default_factory=FeedbackConfig)
     ontology: OntologyConfig = field(default_factory=OntologyConfig)
+    external: list[External] = field(default_factory=list)
+    lookups: Lookups = field(default_factory=Lookups)
 
     @property
     def ontology_ns(self) -> str:
@@ -250,7 +291,14 @@ class Config:
         merged.update(self.prefixes)
         merged[self.prefix] = self.base_iri
         merged.setdefault(self.ontology_prefix, self.ontology_ns)
+        for e in self.external:
+            merged.setdefault(e.prefix, e.namespace)
         return merged
+
+    def external_for(self, iri: str) -> External | None:
+        """The external ontology an IRI belongs to (the longest namespace that fits)."""
+        fits = [e for e in self.external if iri.startswith(e.namespace)]
+        return max(fits, key=lambda e: len(e.namespace)) if fits else None
 
 
 def find_root(start: Path | None = None) -> Path:
@@ -319,6 +367,19 @@ def load_config(root: Path | None = None) -> Config:
         raise ConfigError("ontology.iri must end with '/' or '#'")
     if (ontology.iri or base_iri + "ontology/") == base_iri:
         raise ConfigError("ontology.iri must differ from base_iri, so classes and terms can't get the same IRI")
+    external = []
+    for e in raw.get("external") or []:
+        if not isinstance(e, dict) or not e.get("prefix") or not e.get("namespace"):
+            raise ConfigError("every entry of 'external' needs a 'prefix' and a 'namespace'")
+        external.append(External(prefix=str(e["prefix"]), namespace=str(e["namespace"]),
+                                 title=str(e.get("title") or e["prefix"]), source=str(e.get("source") or "")))
+    lk = raw.get("lookups") or {}
+    vocabularies = []
+    for v in lk.get("vocabularies") or []:
+        if not isinstance(v, dict) or not str(v.get("url", "")).startswith("https://") or not v.get("vocab"):
+            raise ConfigError("every entry of 'lookups.vocabularies' needs an https 'url' (a Skosmos REST API) and a 'vocab'")
+        vocabularies.append({"title": str(v.get("title") or v["vocab"]), "url": str(v["url"]).rstrip("/") + "/",
+                             "vocab": str(v["vocab"]), "lang": str(v.get("lang") or "")})
     return Config(
         root=root,
         title=str(raw["title"]),
@@ -338,4 +399,6 @@ def load_config(root: Path | None = None) -> Config:
                                 turnstile_site_key=str(fb.get("turnstile_site_key", "") or ""),
                                 notify=bool(fb.get("notify", False))),
         ontology=ontology,
+        external=external,
+        lookups=Lookups(wikidata=bool(lk.get("wikidata", False)), vocabularies=vocabularies),
     )

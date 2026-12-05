@@ -31,10 +31,14 @@ class LoadedProject:
     subject_files: dict[URIRef, list[Path]] = field(default_factory=dict)
     errors: list[ParseError] = field(default_factory=list)
     prefixes: dict[str, str] = field(default_factory=dict)
+    external: Graph = field(default_factory=Graph)  # ontologies used read-only (external/), not part of `data`
 
     # -- helpers used by validation, site and diff ---------------------------
     def label(self, node, lang: str | None = None) -> str:
-        return label_of(self.data, node, lang or self.config.default_language)
+        graph = self.data
+        if len(self.external) and not _named(self.data, node) and _named(self.external, node):
+            graph = self.external
+        return label_of(graph, node, lang or self.config.default_language)
 
     def curie(self, node) -> str:
         s = str(node)
@@ -56,6 +60,12 @@ class LoadedProject:
     def file_of(self, subject: URIRef) -> Path | None:
         files = self.subject_files.get(subject)
         return files[0] if files else None
+
+
+def _named(graph: Graph, node) -> bool:
+    from rdflib.namespace import DCTERMS, RDFS
+
+    return any(True for p in (SKOS.prefLabel, RDFS.label, DCTERMS.title) for _ in graph.objects(node, p))
 
 
 def label_of(graph: Graph, node, lang: str = "en") -> str:
@@ -101,8 +111,17 @@ def load_texts(config: Config, texts: dict[Path, str]) -> LoadedProject:
     from .pipeline import example_files
 
     examples = example_files(config)  # example data of competency questions: not part of the vocabulary
+    from .external import files as external_files
+
+    external = set(external_files(config))
     for path, text in sorted(texts.items()):
         if Path(path).resolve() in examples:
+            continue
+        if Path(path).resolve() in external:  # used read-only, not part of the vocabulary
+            try:
+                project.external += parse_turtle(text, str(path))
+            except Exception as exc:
+                project.errors.append(ParseError(path, _short_error(exc)))
             continue
         try:
             g = parse_turtle(text, str(path))

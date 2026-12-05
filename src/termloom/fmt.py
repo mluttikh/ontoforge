@@ -31,8 +31,11 @@ def format_text(config: Config, text: str) -> str:
 
 
 def format_files(config: Config, paths: list[Path] | None = None, check: bool = False) -> list[FormatResult]:
+    from .external import files as external_files
+
     results = []
-    for path in paths or iter_ttl_files(config.root):
+    external = set(external_files(config))  # other people's ontologies: termloom external add writes them
+    for path in paths or [p for p in iter_ttl_files(config.root) if p.resolve() not in external]:
         original = path.read_text(encoding="utf-8")
         try:
             formatted = format_text(config, original)

@@ -162,6 +162,24 @@ termloom import-sheet [--module MODULE] [--dry-run] file
 | `--module` `MODULE` | The module of new terms, for a sheet without a 'module' column. |
 | `--dry-run` | Only list what would change. |
 
+## external
+
+Use another ontology or vocabulary read-only (schema.org, PROV, ...)
+
+```
+termloom external [--prefix PREFIX] [--namespace NAMESPACE] [--title TITLE] [--source \
+    SOURCE] {add,remove,list} [name]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `action` | One of: `add`, `remove`, `list`. |
+| `name` | A known ontology (schema, prov, org, dcat, foaf, locn), or a file or web address (then give --prefix and --namespace); for remove: its prefix. |
+| `--prefix` `PREFIX` | Its short name, such as gist. |
+| `--namespace` `NAMESPACE` | The start of its identifiers, such as https://w3id.org/semanticarts/ns/ontology/gist/. |
+| `--title` `TITLE` | Its name, shown in the editor. |
+| `--source` `SOURCE` | Download from here instead (for a known ontology) |
+
 ## fmt
 
 Format Turtle files canonically.

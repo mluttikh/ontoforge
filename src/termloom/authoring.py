@@ -86,7 +86,12 @@ class _Resolver:
         self.by_label: dict[str, URIRef] = {}
         self.where: dict[str, Path] = {}  # id -> the file that describes the term (any file, not only its own)
         self.files: dict[Path, set[str]] = {}  # file -> ids of the terms in it
+        from .external import files as external_files
+
+        external = set(external_files(config))
         for path in iter_ttl_files(config.root):
+            if path.resolve() in external:  # other vocabularies' terms aren't ours to refer to by name
+                continue
             try:
                 g = parse_turtle(path.read_text(encoding="utf-8"))
             except Exception:

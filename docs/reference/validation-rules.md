@@ -38,6 +38,7 @@
 | `unsatisfiable-class` | error | A class can never have members: it is a kind of two classes that never overlap, or its rules (also those of its broader classes) contradict each other. | Read the explanation, then remove the subclass link, the disjointness or the rule that is wrong. |
 | `duplicate-class-name` | warning | Two classes, or two properties, in the same module have the same name. | Rename one, or merge them. |
 | `concept-as-class` | warning | A resource is both a term (`skos:Concept`) and a class or property. | Keep them apart: `termloom add-class --term &lt;id&gt;` makes a class that is linked to the term. |
+| `unknown-external` | warning | A class or property refers to a class or property of an external ontology (`external` in `ontology.yaml`) that it doesn't have, often a typo. | Check the name, for example in the editor, which offers the external ontology's classes. |
 | `class-namespace` | warning | A class or property has an identifier under `base_iri` but outside the ontology's namespace (`ontology.iri`). | Give it an identifier in the ontology's namespace. |
 | `ontology-header` | warning | A file contains an `owl:Ontology` header. | Remove it: termloom makes the header from `ontology` in `ontology.yaml` when publishing. |
 | `circular-definition` | warning | A term's definition uses the term's own name, so it explains nothing to someone who doesn't know it yet. | Say what kind of thing it is and what sets it apart, in other words. |

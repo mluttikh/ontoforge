@@ -99,6 +99,36 @@ most 1.* It also tells you when your change makes another class impossible, such
 class that inherits a rule. These checks are the same as in `termloom validate` (rule
 `unsatisfiable-class`); a full OWL reasoner finds more.
 
+### The graph
+
+*Graph* in the sidebar (or *Show as a graph* on the ontology's page) draws the module's classes as
+boxes. A class's value properties, such as *gross weight: number*, are inside its box. Open arrows
+mean *is a kind of*. Labelled arrows are relationships, and dashed ones are rules such as *has
+shipper exactly 1*. Classes of other modules have dashed borders; classes of
+[external ontologies](../engineers/external.md) have dotted ones. Drag to move the view and scroll
+to zoom. Click a class to open its form.
+
+Problems are marked on the boxes: red for a class that can never have members, orange for a class
+without a definition. They are also listed below the graph. *The same in words* says it all as
+sentences, for screen readers and for checking. The graph is read-only: change classes in their
+forms.
+
+## Link terms to other vocabularies
+
+Links to the same thing elsewhere let data described with both vocabularies be joined. You add them
+as *Links* on a term's form: *Same as* (`skos:exactMatch`), *Close match*, *Broader match*, and so
+on. Two tools help find them.
+
+- **Look up**, below the definition on a term's form, searches for the term's name in an
+  [external ontology](../engineers/external.md) kept in the project. If the project switched it on, it
+  also searches Wikidata or a Skosmos vocabulary. Each result can be used as a starting definition,
+  or added as a *Same as* link. Outside services are off unless the project's `ontology.yaml` lists
+  them. When they are on, the editor says what it sends before you click.
+- **Map to another vocabulary**, on a module's page, lists every term with its links and, next to
+  it, similar names in the vocabulary you compare with. Mark a suggestion as *Same*, *Close* or
+  *Broader*, or remove a link with ×. Save once for all of them. For outside services, *Find* looks
+  up one term, and *Find all terms without links* looks up the rest.
+
 ## Many terms at once
 
 These are each saved as one change, so reviewers see them together.

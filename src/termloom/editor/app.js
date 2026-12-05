@@ -9,6 +9,8 @@ import { NS } from "./turtle.js";
 import { LocalBackend, GitHubBackend, ConflictError, blobSha } from "./backends.js";
 import { exportSheet, columnHelp, writeXlsx, toCsv, readTable, planImport, sentence } from "./sheet.js";
 import { mergePlan, moveBranchPlan, replacePlan, branchOf } from "./bulk.js";
+import { graphModel, layout, drawGraph, graphInWords } from "./graph.js";
+import { MATCH_KINDS, lookupSources, suggestLocal, lookupOutside, matchesOf, mappingPlan } from "./lookup.js";
 import { $, h, clone, toast, notice, day } from "./ui.js";
 
 const TOKEN_KEY = "termloom-editor-token";
@@ -48,9 +50,13 @@ function termUrl(id) {
 
 async function main() {
   S = await (await fetch("settings.json", { cache: "no-store" })).json();
-  const snapshot = await (await fetch("snapshot.json", { cache: "no-store" })).json();
+  const [snapshot, external] = await Promise.all([
+    fetch("snapshot.json", { cache: "no-store" }).then((r) => r.json()),
+    (S.external || []).length ? fetch("external.json").then((r) => (r.ok ? r.json() : null)).catch(() => null) : null,
+  ]);
   V = new Vocabulary(S, snapshot.files);
   O = new Ontology(V);
+  O.setExternal(external);
   snapshotFiles = new Map(Object.entries(snapshot.files));
   document.title = `Editor · ${S.title}`;
   $("#ed-title").textContent = `${S.title} · Editor`;
@@ -69,6 +75,7 @@ async function main() {
   document.addEventListener("keydown", shortcut);
   $("#ed-new-class").addEventListener("click", () => go(`newclass=${module}`));
   $("#ed-new-property").addEventListener("click", () => go(`newproperty=${module}`));
+  $("#ed-graph").addEventListener("click", () => go(`graph=${module}`));
   $("#ed-tab-terms").addEventListener("click", () => go(`module=${module}`));
   $("#ed-tab-onto").addEventListener("click", () => go(`onto=${module}`));
   $("#ed-changes").addEventListener("click", showChanges);
@@ -276,10 +283,11 @@ function route() {
   lastHash = hash;
   const params = Object.fromEntries(hash.split("&").filter(Boolean).map((kv) => kv.split("=").map(decodeURIComponent)));
   editor = null;
-  const onto = ["class", "newclass", "newproperty", "onto"].some((k) => params[k] !== undefined);
-  if (onto || params.term || params.new || params.table || params.board || params.module) setSide(onto ? "ontology" : "terms");
+  const onto = ["class", "newclass", "newproperty", "onto", "graph"].some((k) => params[k] !== undefined);
+  if (onto || params.term || params.new || params.table || params.board || params.mapping || params.module) setSide(onto ? "ontology" : "terms");
   if (params.module) setModule(params.module);
   if (params.onto) { setModule(params.onto); return renderOntoWelcome(params.onto); }
+  if (params.graph) { setModule(params.graph); return renderGraph(params.graph); }
   if (params.class) {
     const item = O.items.get(S.ontologyNs + params.class) || O.items.get(params.class);
     if (item && item.module) setModule(item.module);
@@ -298,6 +306,7 @@ function route() {
   if (params.new) { setModule(params.new); return openNew(params.new, params.under ? [S.baseIri + params.under] : []); }
   if (params.table) { setModule(params.table); return renderTable(params.table); }
   if (params.board) { setModule(params.board); return renderBoard(params.board); }
+  if (params.mapping) { setModule(params.mapping); return renderMapping(params.mapping, params.with || ""); }
   if (params.signin !== undefined || hash === "signin") return renderSignIn();
   if (params.module) return renderModule(params.module);
   renderWelcome();
@@ -350,6 +359,7 @@ function renderModule(id) {
     canWrite ? h("button", { class: "ed-btn primary", type: "button", onclick: () => go(`new=${id}`) }, "+ New term") : null,
     h("button", { class: "ed-btn", type: "button", onclick: () => go(`table=${id}`) }, "Table of all terms"),
     h("button", { class: "ed-btn", type: "button", onclick: () => go(`board=${id}`) }, "Board by status"),
+    h("button", { class: "ed-btn", type: "button", onclick: () => go(`mapping=${id}`) }, "Map to another vocabulary"),
     hasOntology(id) ? h("button", { class: "ed-btn", type: "button", onclick: () => go(`onto=${id}`) }, "Ontology") : null,
     canWrite ? h("button", { class: "ed-btn", type: "button", onclick: () => askReplace(id) }, "Find and replace…") : null),
     sheetSection(id));
@@ -555,6 +565,7 @@ function renderForm() {
       field("Name", "The preferred name, as people in the domain say it.", text("labels", lang), "label"),
       field("Other names", "Synonyms, abbreviations or spellings people also use. Press Enter after each.", chips(form, lang, ro), "synonyms"),
       field("Definition", "One or two sentences: what kind of thing it is, and what makes it different.", text("definitions", lang, { long: true }), "definition"),
+      ro ? null : lookupBox(form),
       h("div", { class: "ed-grid2" },
         field("Example", "", text("examples", lang, { long: true, rows: 2 })),
         field("Scope", "When to use it, and when not.", text("scopeNotes", lang, { long: true, rows: 2 })))),
@@ -592,6 +603,62 @@ function renderForm() {
   hint.textContent = statusHelp[form.status] || "";
   updateFormState();
   renderTree();
+}
+
+/** On a term's form: look the name up elsewhere, for a definition to start from and a link to the same thing. */
+function lookupBox(form) {
+  const sources = lookupSources(S, O);
+  if (!sources.length) return null;
+  const lang = S.defaultLanguage;
+  const state = editor.lookup || (editor.lookup = { source: sources[0].id, results: null, error: "", busy: false });
+  const source = () => sources.find((x) => x.id === state.source) || sources[0];
+  const results = h("div", { class: "ed-lookup-results", "aria-live": "polite" });
+  const hint = h("span", { class: "ed-lookup-hint small muted" });
+  const showHint = () => {
+    const src = source();
+    const name = form.labels[lang] || "";
+    hint.textContent = src.outside ? `Sends the name${name ? ` "${name}"` : ""} to ${src.title} when you click.` : `Searches ${src.title}, kept in the project.`;
+  };
+  const draw = () => {
+    if (state.busy) return results.replaceChildren(h("p", { class: "muted small" }, "Looking up…"));
+    if (state.error) return results.replaceChildren(h("p", { class: "bad small" }, state.error));
+    if (!state.results) return results.replaceChildren();
+    if (!state.results.length) return results.replaceChildren(h("p", { class: "muted small" }, "Nothing found."));
+    const linked = new Set(form.links.map((l) => l.url));
+    results.replaceChildren(h("ul", {}, state.results.map((r) => h("li", {},
+      h("a", { href: r.iri, target: "_blank", rel: "noopener" }, r.label), r.id ? h("span", { class: "muted small" }, ` ${r.id}`) : null,
+      r.description ? h("span", { class: "small" }, ` · ${r.description}`) : null, " ",
+      r.description ? h("button", { class: "ed-btn link", type: "button", onclick: () => {
+        const d = r.description.trim();
+        form.definitions[lang] = d[0].toUpperCase() + d.slice(1) + (/[.!?]$/.test(d) ? "" : ".");
+        markDirty(); renderForm(); toast("Definition filled in. Make it say what makes this term different.");
+      } }, "Use as definition") : null,
+      linked.has(r.iri) ? h("span", { class: "muted small" }, " · linked") : h("button", { class: "ed-btn link", type: "button", onclick: () => {
+        form.links.push({ kind: MATCH_KINDS[0].iri, url: r.iri });
+        markDirty(); renderForm(); toast(`Linked as the same as ${r.label}. Change the kind of link under Links.`);
+      } }, "Link as the same")))));
+  };
+  const run = async () => {
+    const name = form.labels[lang] || "";
+    if (!name.trim()) { state.error = "Fill in the name first."; return draw(); }
+    const src = source();
+    state.error = "";
+    if (src.kind === "local") { state.results = suggestLocal(O, src.prefix, [name, ...(form.otherNames[lang] || [])], { limit: 8 }); return draw(); }
+    state.busy = true; draw();
+    try { state.results = await lookupOutside(src, name, lang); }
+    catch (e) { state.results = null; state.error = `Could not reach ${src.title}: ${e.message}`; }
+    state.busy = false;
+    if (editor && editor.lookup === state) draw();
+  };
+  showHint();
+  draw();
+  return h("div", { class: "ed-lookup" },
+    h("div", { class: "ed-lookup-bar" },
+      sources.length > 1 ? h("label", {}, "Look up in ", h("select", { onchange: (e) => { state.source = e.target.value; state.results = null; state.error = ""; showHint(); draw(); } },
+        sources.map((x) => h("option", { value: x.id, selected: x.id === state.source }, x.title)))) : null,
+      h("button", { class: "ed-btn", type: "button", onclick: run }, sources.length === 1 ? `Look up in ${sources[0].title}` : "Look up"),
+      hint),
+    results);
 }
 
 /** On a term's form: the classes that model it, and a button to add one. */
@@ -1152,6 +1219,115 @@ async function importSheet(moduleId, file) {
   if (!dlg.open) dlg.showModal();
 }
 
+// -- mapping: the module's terms next to another vocabulary -------------------------------------------
+
+let mapDraft = { module: "", adds: [], removes: [] }; // links chosen but not saved yet
+const mapFound = new Map(); // source + term -> results of an outside lookup
+
+function renderMapping(moduleId, sourceId) {
+  renderTree();
+  editor = null;
+  if (mapDraft.module !== moduleId) mapDraft = { module: moduleId, adds: [], removes: [] };
+  const title = moduleTitle(moduleId);
+  const sources = lookupSources(S, O);
+  const head = [h("h1", {}, `${title}: map to another vocabulary`)];
+  if (!sources.length) {
+    return $("#ed-content").replaceChildren(...head,
+      h("p", {}, "Link each term to the same thing in another vocabulary, so data described with both can be joined."),
+      h("p", {}, "There is nothing to map to yet. A maintainer can add a vocabulary or ontology to the project with ", h("code", {}, "termloom external add"),
+        " (for example schema.org), or allow looking terms up in Wikidata with ", h("code", {}, "lookups: {wikidata: true}"), " in ontology.yaml."),
+      h("p", {}, h("a", { href: `#module=${encodeURIComponent(moduleId)}` }, "Back")));
+  }
+  const src = sources.find((x) => x.id === sourceId) || sources[0];
+  const lang = S.defaultLanguage;
+  const terms = V.sortByLabel([...V.terms.values()].filter((t) => t.module === moduleId).map((t) => t.iri));
+  const kindLabel = Object.fromEntries(MATCH_KINDS.map((k) => [k.iri, k.label]));
+  const targetName = (v) => (O.external && O.external.has(v) ? O.name(v) : v.replace(/^https?:\/\/(www\.)?/, ""));
+  const isAdded = (t, k, v) => mapDraft.adds.some((x) => x.term === t && x.kind === k && x.target === v);
+  const isRemoved = (t, k, v) => mapDraft.removes.some((x) => x.term === t && x.kind === k && x.target === v);
+  const redraw = () => renderMapping(moduleId, src.id);
+  const toggleRemove = (x) => {
+    const i = mapDraft.removes.findIndex((y) => y.term === x.term && y.kind === x.kind && y.target === x.target);
+    if (i >= 0) mapDraft.removes.splice(i, 1); else mapDraft.removes.push(x);
+    redraw();
+  };
+  const add = (term, kind, target) => {
+    if (!isAdded(term, kind, target) && !matchesOf(V, term).some((m) => m.kind === kind && m.target === target)) mapDraft.adds.push({ term, kind, target });
+    redraw();
+  };
+  const findOutside = async (list) => {
+    for (const t of list) {
+      const key = `${src.id} ${t}`;
+      mapFound.set(key, "busy");
+    }
+    redraw();
+    for (const t of list) {
+      const key = `${src.id} ${t}`;
+      try { mapFound.set(key, await lookupOutside(src, V.label(t), lang)); }
+      catch (e) { mapFound.set(key, { error: e.message }); }
+      if (lastHash.startsWith("mapping=")) redraw();
+    }
+  };
+  const ro = !canWrite;
+  const row = (t) => {
+    const term = V.terms.get(t);
+    const now = matchesOf(V, t);
+    const pending = mapDraft.adds.filter((x) => x.term === t);
+    let found;
+    if (src.kind === "local") found = suggestLocal(O, src.prefix, [V.label(t), ...(term.synonyms || [])], { limit: 3 });
+    else found = mapFound.get(`${src.id} ${t}`);
+    const linked = new Set([...now, ...pending].map((m) => m.target));
+    const chip = (m, cls, onclick, label) => h("li", { class: `ed-map-chip ${cls}` },
+      h("span", { class: "muted small" }, kindLabel[m.kind] + " "), h("a", { href: m.target, target: "_blank", rel: "noopener" }, targetName(m.target)),
+      ro ? null : h("button", { class: "ed-btn link", type: "button", onclick, "aria-label": label }, "×"));
+    let suggestions;
+    if (found === "busy") suggestions = h("p", { class: "muted small" }, "Looking up…");
+    else if (found && found.error) suggestions = h("p", { class: "bad small" }, found.error);
+    else if (!found) suggestions = ro ? null : h("button", { class: "ed-btn link", type: "button", onclick: () => findOutside([t]) }, `Find in ${src.title}`);
+    else if (!found.length) suggestions = h("span", { class: "muted small" }, src.kind === "local" ? "No similar names." : "Nothing found.");
+    else suggestions = h("ul", { class: "ed-map-found" }, found.filter((r) => !linked.has(r.iri)).map((r) => h("li", {},
+      h("a", { href: r.iri, target: "_blank", rel: "noopener", title: r.description || null }, r.label),
+      r.description ? h("span", { class: "muted small" }, ` · ${r.description.length > 90 ? r.description.slice(0, 88) + "…" : r.description}`) : null,
+      ro ? null : h("span", { class: "ed-map-kinds" }, MATCH_KINDS.slice(0, 3).map((k) => h("button", { class: "ed-btn small", type: "button",
+        title: `${V.label(t)}: ${k.label.toLowerCase()} ${r.label}`, onclick: () => add(t, k.iri, r.iri) }, k.label.replace(" match", "")))))));
+    return h("tr", {},
+      h("td", { class: "ed-map-term" }, h("a", { href: `#term=${encodeURIComponent(term.id)}` }, V.label(t)),
+        term.definition ? h("p", { class: "small muted" }, term.definition.length > 100 ? term.definition.slice(0, 98) + "…" : term.definition) : null),
+      h("td", {}, now.length || pending.length ? h("ul", { class: "ed-map-now" },
+        now.map((m) => isRemoved(t, m.kind, m.target)
+          ? chip(m, "removed", () => toggleRemove({ term: t, ...m }), "Keep this link")
+          : chip(m, "", () => toggleRemove({ term: t, ...m }), `Remove the link to ${targetName(m.target)}`)),
+        pending.map((m) => chip(m, "added", () => { mapDraft.adds.splice(mapDraft.adds.indexOf(m), 1); redraw(); }, "Don't add this link"))) : h("span", { class: "muted small" }, "None yet")),
+      h("td", {}, suggestions));
+  };
+  const count = mapDraft.adds.length + mapDraft.removes.length;
+  const save = async () => {
+    const plan = mappingPlan(V, mapDraft.adds, mapDraft.removes);
+    if (!plan.changes.length) { mapDraft = { module: moduleId, adds: [], removes: [] }; return redraw(); }
+    const n = plan.terms.length;
+    const kept = mapDraft;
+    mapDraft = { module: moduleId, adds: [], removes: [] }; // commitAll draws the view again
+    if (!(await commitAll(plan.changes, `Map ${plural(n, "term")} of ${title} to ${src.title}`, `Saved the links of ${plural(n, "term")}.`))) { mapDraft = kept; redraw(); }
+  };
+  const unmapped = terms.filter((t) => !matchesOf(V, t).length && !mapFound.has(`${src.id} ${t}`));
+  $("#ed-content").replaceChildren(...[...head,
+    h("p", { class: "ed-sub" }, "Link each term to the same thing in another vocabulary, so data described with both can be joined. ",
+      h("a", { href: `#module=${encodeURIComponent(moduleId)}` }, "Back")),
+    h("div", { class: "ed-map-bar" },
+      h("label", {}, "Compare with ", h("select", { onchange: (e) => go(`mapping=${moduleId}&with=${encodeURIComponent(e.target.value)}`) },
+        sources.map((x) => h("option", { value: x.id, selected: x.id === src.id }, x.title)))),
+      src.outside && !ro && unmapped.length ? h("button", { class: "ed-btn", type: "button", onclick: () => findOutside(unmapped) },
+        `Find all terms without links (${unmapped.length})`) : null,
+      h("span", { class: "ed-hint" }, src.outside ? `Finding sends the terms' names to ${src.title}.` : `${src.title} is kept in the project; nothing is sent anywhere.`)),
+    h("p", { class: "small muted" }, "Same: the same thing. Close: near enough for most uses. Broader: the other is more general."),
+    count && !ro ? h("div", { class: "ed-actions ed-map-save" },
+      h("button", { class: "ed-btn primary", type: "button", onclick: save }, `Save ${plural(count, "change")}`),
+      h("button", { class: "ed-btn", type: "button", onclick: () => { mapDraft = { module: moduleId, adds: [], removes: [] }; redraw(); } }, "Undo")) : null,
+    h("table", { class: "ed-table ed-map" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Term"), h("th", {}, "Links"), h("th", {}, `In ${src.title}`))),
+      h("tbody", {}, terms.map(row)))].filter(Boolean));
+}
+
 // -- the board: terms by status -----------------------------------------------------------------------
 
 const STATUS_HELP = { draft: "Still being worked on.", approved: "Agreed and ready to use.", deprecated: "No longer to be used.", withdrawn: "Taken back; it was never right." };
@@ -1242,10 +1418,12 @@ function actions() {
   add(`${title}: overview and stage`, () => go(`module=${module}`));
   add(`${title}: table of all terms`, () => go(`table=${module}`));
   add(`${title}: board by status`, () => go(`board=${module}`));
+  add(`${title}: map to another vocabulary`, () => go(`mapping=${module}`));
   add(`${title}: find and replace…`, () => askReplace(module), "", canWrite);
   add(`${title}: download for Excel`, () => download(`${module}.xlsx`, writeXlsx(exportSheet(V, [module]), columnHelp(S)), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
   add(`${title}: import a spreadsheet…`, () => { go(`module=${module}`); setTimeout(() => $("#ed-content .ed-sheet input[type=file]")?.click(), 50); }, "", canWrite);
   add(`${title}: ontology`, () => go(`onto=${module}`), "", hasOntology(module));
+  add(`${title}: graph of the classes`, () => go(`graph=${module}`), "", hasOntology(module));
   add("New class", () => go(`newclass=${module}`), "", canWrite && hasOntology(module));
   add("New property", () => go(`newproperty=${module}`), "", canWrite && hasOntology(module));
   add("Your changes", showChanges, "", !!B);
@@ -1301,7 +1479,7 @@ function openPalette() {
     const q = input.value.trim().toLowerCase();
     const acts = actions().filter((a) => !q || q.split(/\s+/).every((w) => a.title.toLowerCase().includes(w)));
     const terms = q ? V.search(q, 8).map((i) => ({ title: V.label(i), sub: `term · ${moduleTitle(V.terms.get(i).module)}`, run: () => go(`term=${encodeURIComponent(V.terms.get(i).id)}`) })) : [];
-    const items = q ? O.search(q, { limit: 5 }).map((i) => ({ title: O.name(i), sub: `${what(O.items.get(i).kind)} · ${moduleTitle(O.items.get(i).module)}`, run: () => go(itemHref(i).slice(1)) })) : [];
+    const items = q ? O.search(q, { limit: 5, external: false }).map((i) => ({ title: O.name(i), sub: `${what(O.items.get(i).kind)} · ${moduleTitle(O.items.get(i).module)}`, run: () => go(itemHref(i).slice(1)) })) : [];
     hits = [...terms, ...items, ...acts].slice(0, 14);
     active = Math.min(active, Math.max(hits.length - 1, 0));
     listEl.replaceChildren(...hits.map((x, n) => h("li", { role: "option", class: n === active ? "active" : null, "aria-selected": String(n === active),
@@ -1343,13 +1521,13 @@ const SOURCES = {
   term: { placeholder: "Type to find a term", find: (q) => V.search(q, 12), label: (i) => V.label(i),
     sub: (i) => moduleTitle(V.terms.get(i)?.module), href: (i) => (V.terms.has(i) ? `#term=${encodeURIComponent(V.terms.get(i).id)}` : null) },
   class: { placeholder: "Type to find a class", find: (q) => O.search(q, { kinds: ["class"], limit: 12 }), label: (i) => O.name(i),
-    sub: (i) => moduleTitle(O.items.get(i)?.module), href: itemHref, expand: (t) => O.expand(t) },
+    sub: (i) => (O.items.has(i) ? moduleTitle(O.items.get(i).module) : O.externalTitle(i)), href: itemHref, expand: (t) => O.expand(t) },
   property: { placeholder: "Type to find a property", find: (q) => O.search(q, { kinds: ["object", "datatype", "annotation", "property"], limit: 12 }),
-    label: (i) => O.name(i), sub: (i) => KIND_NAMES[O.items.get(i)?.kind] || "", href: itemHref, expand: (t) => O.expand(t) },
+    label: (i) => O.name(i), sub: (i) => (O.items.has(i) ? KIND_NAMES[O.items.get(i).kind] : O.externalTitle(i)), href: itemHref, expand: (t) => O.expand(t) },
   // The value of a rule: a class, or a kind of value (text, number, date, ...).
   value: { placeholder: "Type a class, or text, number, date…", label: (i) => O.name(i), href: itemHref, expand: (t) => O.expand(t),
     find: (q) => [...S.datatypeChoices.filter(([, n]) => n.includes(q.trim().toLowerCase())).map(([v]) => v), ...O.search(q, { kinds: ["class"], limit: 10 })],
-    sub: (i) => (O.items.has(i) ? moduleTitle(O.items.get(i).module) : O.isDatatype(i) ? "kind of value" : "") },
+    sub: (i) => (O.items.has(i) ? moduleTitle(O.items.get(i).module) : O.isDatatype(i) ? "kind of value" : O.externalTitle(i)) },
 };
 
 function setSide(s) {
@@ -1359,7 +1537,7 @@ function setSide(s) {
   $("#ed-tab-terms").setAttribute("aria-selected", String(s === "terms"));
   $("#ed-tab-onto").setAttribute("aria-selected", String(s === "ontology"));
   for (const id of ["ed-new", "ed-table", "ed-board"]) $("#" + id).hidden = s !== "terms";
-  for (const id of ["ed-new-class", "ed-new-property"]) $("#" + id).hidden = s !== "ontology";
+  for (const id of ["ed-new-class", "ed-new-property", "ed-graph"]) $("#" + id).hidden = s !== "ontology";
   $("#ed-search").placeholder = s === "terms" ? "Find a term…" : "Find a class or property…";
   $("#ed-search").setAttribute("aria-label", $("#ed-search").placeholder.replace("…", ""));
 }
@@ -1411,9 +1589,49 @@ function renderOntoWelcome(moduleId) {
     h("p", { class: "ed-sub" }, n || p ? `${n} classes and ${p} properties. Pick one on the left, or add a new one.`
       : "No classes or properties yet. A class describes a kind of thing that data can be about; a property, what that data says about it."),
     h("p", {}, "The terms say what words mean. The ontology says how the data is shaped: which kinds of things there are (classes), how they link and which values they have (properties), and the rules they follow, such as \"every shipment has exactly one shipper\". A class usually models a term: open the term and choose ", h("em", {}, "Model as a class"), "."),
-    canWrite ? h("div", { class: "ed-actions" },
-      h("a", { class: "ed-btn primary", href: `#newclass=${encodeURIComponent(moduleId)}` }, "+ New class"),
-      h("a", { class: "ed-btn", href: `#newproperty=${encodeURIComponent(moduleId)}` }, "+ New property")) : null));
+    h("div", { class: "ed-actions" },
+      canWrite ? h("a", { class: "ed-btn primary", href: `#newclass=${encodeURIComponent(moduleId)}` }, "+ New class") : null,
+      canWrite ? h("a", { class: "ed-btn", href: `#newproperty=${encodeURIComponent(moduleId)}` }, "+ New property") : null,
+      n ? h("a", { class: "ed-btn", href: `#graph=${encodeURIComponent(moduleId)}` }, "Show as a graph") : null)));
+}
+
+/** The module's classes as a graph (read-only): click a class to open it. Problems are marked. */
+function renderGraph(moduleId) {
+  renderTree();
+  editor = null;
+  const model = graphModel(O, moduleId);
+  const title = moduleTitle(moduleId);
+  if (!model.nodes.length) {
+    return $("#ed-content").replaceChildren(h("h1", {}, `${title}: graph`),
+      h("p", { class: "ed-sub" }, "No classes yet, so there is nothing to draw. ", h("a", { href: `#onto=${encodeURIComponent(moduleId)}` }, "Back")));
+  }
+  const open = (v, n) => {
+    if (O.items.has(v)) go(itemHref(v).slice(1));
+    else if (n.kind === "external") window.open(v, "_blank", "noopener");
+  };
+  const svg = drawGraph(model, layout(model), { open });
+  const problems = model.nodes.filter((n) => n.kind === "own" && n.problem);
+  const words = graphInWords(model);
+  $("#ed-content").replaceChildren(...[
+    h("h1", {}, `${title}: graph`),
+    h("p", { class: "ed-sub" }, "Click a class to open it. Drag to move the view; scroll to zoom. ",
+      h("a", { href: `#onto=${encodeURIComponent(moduleId)}` }, "Back")),
+    h("ul", { class: "ed-graph-key small" },
+      h("li", {}, h("span", { class: "key own" }), "A class of this module"),
+      h("li", {}, h("span", { class: "key other" }), "Of another module"),
+      O.external && O.external.size ? h("li", {}, h("span", { class: "key external" }), "Of an external ontology") : null,
+      h("li", {}, h("span", { class: "key sub" }), "is a kind of"),
+      h("li", {}, h("span", { class: "key rel" }), "a relationship or rule"),
+      h("li", {}, h("span", { class: "key error" }), "can never have members"),
+      h("li", {}, h("span", { class: "key warning" }), "no definition yet")),
+    h("div", { class: "ed-graph-box" }, svg),
+    problems.length ? h("section", {}, h("h2", {}, "Problems"),
+      h("ul", {}, problems.map((n) => h("li", { class: n.problem.level === "error" ? "bad" : null },
+        h("a", { href: itemHref(n.id) }, n.label), ": ", n.problem.text)))) : null,
+    model.loose.length ? h("p", { class: "small muted" }, "Not drawn, because they don't say which classes they link: ",
+      model.loose.map((v, i) => [i ? ", " : "", h("a", { href: itemHref(v) }, O.name(v))]), ".") : null,
+    h("details", { class: "ed-graph-words" }, h("summary", {}, "The same in words"),
+      h("ul", {}, words.map((w) => h("li", {}, h("a", { href: itemHref(w.id) }, w.label), w.text ? ` ${w.text}.` : " (no links yet)"))))].filter(Boolean));
 }
 
 async function openItem(v) {

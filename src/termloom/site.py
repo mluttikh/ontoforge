@@ -216,7 +216,11 @@ class SiteBuilder:
                 definition=self._text(node, SKOS.definition),
                 status=status_of(self.g, node),
             )
-        return Ref(label=self.p.label(node), url=str(node), iri=str(node))
+        definition = ""
+        if isinstance(node, URIRef) and self.cfg.external_for(str(node)):  # an external ontology's class: its comment
+            texts = [o for p in (SKOS.definition, RDFS.comment) for o in self.p.external.objects(node, p) if isinstance(o, Literal)]
+            definition = next((str(o) for o in texts if o.language in (self.lang, None)), "")[:300]
+        return Ref(label=self.p.label(node), url=str(node), iri=str(node), definition=definition)
 
     def _text(self, node, prop, lang: str | None = None) -> str:
         lang = lang or self.lang

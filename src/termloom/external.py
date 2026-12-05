@@ -1,0 +1,261 @@
+"""Ontologies and vocabularies used read-only: schema.org, PROV, a partner's thesaurus, ...
+
+`termloom external add` keeps a compact copy in ``external/<prefix>.ttl``: the classes, properties and
+concepts in the namespace, with their names, definitions, and the links between them (broader class,
+domain and range, broader concept). termloom never changes or publishes these files. They let forms
+offer the classes to build on, show names instead of identifiers, map terms to the vocabulary, and
+check that what you refer to exists.
+"""
+
+from __future__ import annotations
+
+import re
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+from rdflib import Graph, Literal, URIRef
+from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS
+
+from .config import CONFIG_FILE, EXTERNAL_DIR, Config, ConfigError, External
+
+SCHEMA = "https://schema.org/"
+SCHEMA_HTTP = "http://schema.org/"
+
+# Well-known ontologies: prefix -> (title, namespace, where to download it).
+PRESETS: dict[str, tuple[str, str, str]] = {
+    "schema": ("Schema.org", SCHEMA, "https://schema.org/version/latest/schemaorg-current-https.ttl"),
+    "prov": ("PROV-O", "http://www.w3.org/ns/prov#", "https://www.w3.org/ns/prov-o.ttl"),
+    "org": ("Organization ontology", "http://www.w3.org/ns/org#", "https://www.w3.org/ns/org.ttl"),
+    "dcat": ("DCAT", "http://www.w3.org/ns/dcat#", "https://www.w3.org/ns/dcat3.ttl"),
+    "foaf": ("FOAF", "http://xmlns.com/foaf/0.1/", "http://xmlns.com/foaf/spec/index.rdf"),
+    "locn": ("ISA Core Location", "http://www.w3.org/ns/locn#", "https://www.w3.org/ns/locn.ttl"),
+}
+
+KINDS = {OWL.Class: "class", RDFS.Class: "class", OWL.ObjectProperty: "object", OWL.DatatypeProperty: "datatype",
+         OWL.AnnotationProperty: "annotation", RDF.Property: "property", SKOS.Concept: "concept"}
+NAMES = (SKOS.prefLabel, RDFS.label)
+TEXTS = (SKOS.prefLabel, RDFS.label, SKOS.altLabel, SKOS.definition, RDFS.comment)
+# Other ways ontologies write a definition (PROV-O, OBO, Dublin Core); kept as skos:definition.
+DEFINITIONS = (URIRef("http://www.w3.org/ns/prov#definition"), URIRef("http://purl.obolibrary.org/obo/IAO_0000115"),
+               DCTERMS.description)
+LINKS = (RDFS.subClassOf, RDFS.subPropertyOf, RDFS.domain, RDFS.range, OWL.inverseOf, SKOS.broader, SKOS.inScheme,
+         URIRef(SCHEMA + "domainIncludes"), URIRef(SCHEMA + "rangeIncludes"), DCTERMS.isReplacedBy,
+         URIRef(SCHEMA + "supersededBy"))
+
+
+class ExternalError(Exception):
+    pass
+
+
+def _fetch(source: str) -> tuple[bytes, str]:
+    if re.match(r"https?://", source):
+        req = urllib.request.Request(source, headers={
+            "Accept": "text/turtle, application/rdf+xml;q=0.9, application/ld+json;q=0.8, */*;q=0.1",
+            "User-Agent": "termloom"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r.read(), r.headers.get("Content-Type", "")
+        except OSError as exc:
+            raise ExternalError(f"Could not download {source}: {exc}") from exc
+    path = Path(source)
+    if not path.is_file():
+        raise ExternalError(f"No such file: {source}")
+    return path.read_bytes(), ""
+
+
+def _format(source: str, content_type: str, data: bytes) -> str:
+    ct = content_type.split(";")[0].strip()
+    by_type = {"text/turtle": "turtle", "application/rdf+xml": "xml", "application/ld+json": "json-ld",
+               "application/n-triples": "nt", "application/x-turtle": "turtle"}
+    if ct in by_type:
+        return by_type[ct]
+    ext = Path(source.split("?")[0]).suffix.lower()
+    by_ext = {".ttl": "turtle", ".rdf": "xml", ".owl": "xml", ".xml": "xml", ".jsonld": "json-ld", ".nt": "nt"}
+    if ext in by_ext:
+        return by_ext[ext]
+    return "xml" if data.lstrip()[:1] == b"<" else "turtle"
+
+
+def compact(g: Graph, namespace: str, languages: list[str]) -> Graph:
+    """The part of `g` termloom uses: typed resources in `namespace`, their names, definitions and links.
+    Schema.org's older http:// identifiers are read as https://, as schema.org itself now writes them."""
+    out = Graph()
+    alts = (namespace, SCHEMA_HTTP) if namespace == SCHEMA else (namespace,)
+
+    def fix(n):
+        return URIRef(SCHEMA + str(n)[len(SCHEMA_HTTP):]) if namespace == SCHEMA and isinstance(n, URIRef) \
+            and str(n).startswith(SCHEMA_HTTP) else n
+
+    for s, _, t in g.triples((None, RDF.type, None)):
+        if not isinstance(s, URIRef) or not str(s).startswith(alts) or t not in KINDS:
+            continue
+        out.add((fix(s), RDF.type, t))
+        for p in TEXTS + DEFINITIONS:
+            for o in g.objects(s, p):
+                if isinstance(o, Literal) and (o.language in languages or not o.language):
+                    out.add((fix(s), SKOS.definition if p in DEFINITIONS else p,
+                             Literal(re.sub(r"\s+", " ", str(o)).strip(), lang=o.language)))
+        for p in LINKS:
+            for o in g.objects(s, p):
+                if isinstance(o, URIRef):
+                    out.add((fix(s), p, fix(o)))
+        if (s, OWL.deprecated, Literal(True)) in g:
+            out.add((fix(s), OWL.deprecated, Literal(True)))
+    return out
+
+
+def add(config: Config, name: str, source: str = "", prefix: str = "", namespace: str = "", title: str = "") -> tuple[External, int]:
+    """Download (or read) an ontology, keep its compact copy, and list it in ontology.yaml. Returns the entry
+    and the number of classes, properties and concepts kept."""
+    if name in PRESETS:
+        p_title, p_ns, p_source = PRESETS[name]
+        prefix, namespace, title, source = prefix or name, namespace or p_ns, title or p_title, source or p_source
+    else:
+        source = source or name
+        if not prefix or not namespace:
+            raise ExternalError(f"'{name}' isn't a known ontology ({', '.join(PRESETS)}). For another one, give "
+                                "--prefix and --namespace, and the file or web address.")
+    if not re.fullmatch(r"[A-Za-z][\w.-]*", prefix):
+        raise ExternalError(f"'{prefix}' can't be a prefix: use letters, digits, '-', '_' or '.'.")
+    if prefix in (config.prefix, config.ontology_prefix):
+        raise ExternalError(f"'{prefix}' is this project's own prefix.")
+    data, content_type = _fetch(source)
+    g = Graph()
+    try:
+        g.parse(data=data, format=_format(source, content_type, data))
+    except Exception as exc:  # rdflib raises several kinds
+        raise ExternalError(f"Could not read {source} as RDF: {exc}") from exc
+    small = compact(g, namespace, config.languages)
+    n = len(set(small.subjects(RDF.type, None)))
+    if not n:
+        raise ExternalError(f"{source} has no classes, properties or terms in {namespace}. Is the namespace right?")
+    entry = External(prefix=prefix, namespace=namespace, title=title or prefix,
+                     source=source if re.match(r"https?://", source) else "")
+    from .fmt import prefixes_for
+    from .turtle import serialize
+
+    small.bind(prefix, namespace)
+    path = config.root / entry.file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    config.external = [e for e in config.external if e.prefix != prefix] + [entry]
+    path.write_text(serialize(small, prefixes_for(config, small), config.languages), encoding="utf-8")
+    _write_config(config, entry)
+    return entry, n
+
+
+def _write_config(config: Config, entry: External) -> None:
+    """Add or replace the entry in ontology.yaml's 'external' list, keeping the rest of the file."""
+    path = config.root / CONFIG_FILE
+    text = path.read_text(encoding="utf-8").rstrip("\n")
+    block = (f"  - prefix: {entry.prefix}\n    namespace: \"{entry.namespace}\"\n    title: \"{entry.title}\"\n"
+             + (f"    source: \"{entry.source}\"\n" if entry.source else ""))
+    lines = text.split("\n")
+    if not any(re.match(r"external:\s*(\[\])?\s*$", line) for line in lines):
+        path.write_text(text + "\n\n# Ontologies and vocabularies used read-only (termloom external add).\nexternal:\n"
+                        + block, encoding="utf-8")
+        return
+    start = next(i for i, line in enumerate(lines) if re.match(r"external:", line))
+    lines[start] = "external:"
+    end = start + 1
+    while end < len(lines) and (lines[end].startswith((" ", "\t")) or not lines[end].strip()):
+        end += 1
+    while end > start + 1 and not lines[end - 1].strip():
+        end -= 1
+    # Entries: "  - prefix: x" up to the next "  - ".
+    entries, current = [], []
+    for line in lines[start + 1:end]:
+        if line.startswith("  - ") and current:
+            entries.append(current)
+            current = []
+        current.append(line)
+    if current:
+        entries.append(current)
+    entries = [e for e in entries if not re.match(rf"\s*-\s*prefix:\s*['\"]?{re.escape(entry.prefix)}['\"]?\s*$", e[0])]
+    new = [line for e in entries for line in e] + block.rstrip("\n").split("\n")
+    path.write_text("\n".join(lines[:start + 1] + new + lines[end:]) + "\n", encoding="utf-8")
+
+
+def remove(config: Config, prefix: str) -> None:
+    if not any(e.prefix == prefix for e in config.external):
+        raise ConfigError(f"There is no external ontology '{prefix}'.")
+    path = config.root / CONFIG_FILE
+    lines = path.read_text(encoding="utf-8").split("\n")
+    out, skipping = [], False
+    for line in lines:
+        if re.match(rf"\s*-\s*prefix:\s*['\"]?{re.escape(prefix)}['\"]?\s*$", line):
+            skipping = True
+            continue
+        if skipping and line.startswith("    ") and not line.lstrip().startswith("- "):
+            continue
+        skipping = False
+        out.append(line)
+    path.write_text("\n".join(out), encoding="utf-8")
+    (config.root / f"{EXTERNAL_DIR}/{prefix}.ttl").unlink(missing_ok=True)
+
+
+# -- what the rest of termloom needs to know ---------------------------------------------------------
+
+
+def files(config: Config) -> list[Path]:
+    return [(config.root / e.file).resolve() for e in config.external]
+
+
+@dataclass
+class Item:
+    iri: str
+    kind: str
+    label: str
+    definition: str
+    parents: list[str]
+    domain: list[str]
+    range: list[str]
+    source: str  # the external's prefix
+
+
+def items(config: Config, g: Graph) -> list[Item]:
+    """Every class, property and concept of the external ontologies (`g`: their files together)."""
+    lang = config.default_language
+    out = []
+
+    def text(s, preds) -> str:
+        for p in preds:
+            values = [o for o in g.objects(s, p) if isinstance(o, Literal)]
+            for wanted in (lang, None):
+                hit = sorted(str(o) for o in values if (o.language or None) == wanted)
+                if hit:
+                    return hit[0]
+            if values:
+                return sorted(str(o) for o in values)[0]
+        return ""
+
+    for s in sorted(set(g.subjects(RDF.type, None)), key=str):
+        if not isinstance(s, URIRef):
+            continue
+        e = config.external_for(str(s))
+        if e is None:
+            continue
+        types = [KINDS[t] for t in g.objects(s, RDF.type) if t in KINDS]
+        if not types:
+            continue
+        kind = "class" if "class" in types else "concept" if "concept" in types else next(
+            (k for k in ("object", "datatype", "annotation") if k in types), types[0])
+        iris = lambda *ps: sorted({str(o) for p in ps for o in g.objects(s, p) if isinstance(o, URIRef)})  # noqa: E731
+        out.append(Item(
+            iri=str(s), kind=kind, label=text(s, NAMES) or str(s)[len(e.namespace):],
+            definition=text(s, (SKOS.definition, RDFS.comment)),
+            parents=iris(RDFS.subClassOf, RDFS.subPropertyOf, SKOS.broader),
+            domain=iris(RDFS.domain, URIRef(SCHEMA + "domainIncludes")),
+            range=iris(RDFS.range, URIRef(SCHEMA + "rangeIncludes")), source=e.prefix))
+    return out
+
+
+def editor_data(config: Config, g: Graph) -> dict:
+    """external.json for the editor: short keys, definitions cut to a few sentences."""
+    def short(text: str) -> str:
+        text = re.sub(r"<[^>]+>|\[\[([^\]]+)\]\]|\\n", lambda m: m.group(1) or " ", text)
+        return text if len(text) <= 240 else text[:237].rsplit(" ", 1)[0] + "…"
+
+    return {"items": [{k: v for k, v in {"i": it.iri, "k": it.kind, "l": it.label, "d": short(it.definition),
+                                          "p": it.parents, "dm": it.domain, "r": it.range, "s": it.source}.items() if v}
+                      for it in items(config, g)]}

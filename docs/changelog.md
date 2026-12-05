@@ -7,6 +7,18 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Added
 
+- **External ontologies, read-only.** `termloom external add schema` (or `prov`, `org`, `dcat`,
+  `foaf`, `locn`, or any file or web address) keeps a compact copy in `external/` and lists it under
+  `external` in `ontology.yaml`. The editor's class pickers offer its classes, the website shows their
+  names, and `validate` warns about references to classes it doesn't have (`unknown-external`). See
+  [Build on other ontologies](guides/engineers/external.md).
+- **A graph of a module's classes** in the editor: classes, *is a kind of*, relationships and rules,
+  with problems marked. Click a class to open it. See [Use the editor](guides/stewards/editor.md#the-graph).
+- **Mapping and lookups.** *Map to another vocabulary* lists a module's terms next to similar names
+  in an external ontology, to mark as the same, a close or a broader match, and save at once. *Look up*
+  on a term's form suggests a definition and a link. Wikidata and Skosmos vocabularies can be searched
+  too, but only if the project switches them on (new setting `lookups`), because they receive the
+  term's name. See [Link terms to other vocabularies](guides/stewards/editor.md#link-terms-to-other-vocabularies).
 - **Spreadsheet round trip.** Export a module's terms to Excel or CSV (`termloom export-sheet`, the
   editor, or the website's module page), change them, and import the file again (`termloom
   import-sheet`, or *Import a spreadsheet…* in the editor). Only changed cells change the terms;

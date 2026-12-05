@@ -84,6 +84,9 @@ RULES: dict[str, tuple[str, str, str]] = {
                              "Rename one, or merge them."),
     "concept-as-class": ("warning", "A resource is both a term (`skos:Concept`) and a class or property.",
                          "Keep them apart: `termloom add-class --term <id>` makes a class that is linked to the term."),
+    "unknown-external": ("warning", "A class or property refers to a class or property of an external ontology "
+                         "(`external` in `ontology.yaml`) that it doesn't have, often a typo.",
+                         "Check the name, for example in the editor, which offers the external ontology's classes."),
     "class-namespace": ("warning", "A class or property has an identifier under `base_iri` but outside the "
                         "ontology's namespace (`ontology.iri`).", "Give it an identifier in the ontology's namespace."),
     "ontology-header": ("warning", "A file contains an `owl:Ontology` header.",
@@ -434,6 +437,14 @@ def _owl_checks(project: LoadedProject, add) -> None:
     prop_preds = (OWL.onProperty, RDFS.subPropertyOf, OWL.inverseOf, OWL.equivalentProperty)
     reported: set = set()
 
+    ext_known = {s for s in project.external.subjects() if isinstance(s, URIRef)}
+
+    def external_missing(owner, o) -> None:
+        e = cfg.external_for(str(o)) if isinstance(o, URIRef) else None
+        if e is not None and o not in ext_known and (owner, o) not in reported:
+            reported.add((owner, o))
+            add("warning", "unknown-external", owner, f"refers to {project.curie(o)}, which {e.title} doesn't have.")
+
     def missing(owner, o, what):
         if (owner, o) not in reported:
             reported.add((owner, o))
@@ -447,6 +458,11 @@ def _owl_checks(project: LoadedProject, add) -> None:
         owner = _named_owner(g, s)
         if owner is None:
             continue
+        if p in class_preds + (RDFS.range, OWL.onProperty, RDFS.subPropertyOf, OWL.inverseOf, OWL.equivalentProperty):
+            external_missing(owner, o)
+        elif p in list_preds and isinstance(o, BNode):
+            for m in Collection(g, o):
+                external_missing(owner, m)
         if p in class_preds and in_namespace(cfg, o) and o not in own_classes:
             missing(owner, o, "class")
         elif p == RDFS.range and in_namespace(cfg, o) and o not in own_classes:

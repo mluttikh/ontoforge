@@ -140,6 +140,35 @@ def cmd_import_sheet(args) -> int:
     return 0
 
 
+def cmd_external(args) -> int:
+    from . import external
+
+    cfg = _config(args)
+    if args.action == "list":
+        if not cfg.external:
+            print("No external ontologies. Add one with: termloom external add schema "
+                  f"(known: {', '.join(external.PRESETS)})")
+        for e in cfg.external:
+            print(f"{e.prefix:<10} {e.title}  <{e.namespace}>  {e.file}")
+        return 0
+    if not args.name:
+        print("Name the ontology, for example: termloom external add schema", file=sys.stderr)
+        return 2
+    if args.action == "remove":
+        external.remove(cfg, args.name)
+        print(f"Removed {args.name}.")
+        return 0
+    try:
+        entry, n = external.add(cfg, args.name, source=args.source or "", prefix=args.prefix or "",
+                                namespace=args.namespace or "", title=args.title or "")
+    except external.ExternalError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print(f"Added {entry.title} as '{entry.prefix}': {n} classes, properties and terms in {entry.file}.")
+    print("The editor now offers them, and the website shows their names. Commit the file and ontology.yaml.")
+    return 0
+
+
 def cmd_fmt(args) -> int:
     from .fmt import format_files
 
@@ -714,6 +743,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--module", help="the module of new terms, for a sheet without a 'module' column")
     s.add_argument("--dry-run", action="store_true", help="only list what would change")
     s.set_defaults(func=cmd_import_sheet)
+
+    s = sub.add_parser("external", help="use another ontology or vocabulary read-only (schema.org, PROV, ...)")
+    s.add_argument("action", choices=["add", "remove", "list"])
+    s.add_argument("name", nargs="?", help="a known ontology (schema, prov, org, dcat, foaf, locn), or a file or "
+                                           "web address (then give --prefix and --namespace); for remove: its prefix")
+    s.add_argument("--prefix", help="its short name, such as gist")
+    s.add_argument("--namespace", help="the start of its identifiers, such as https://w3id.org/semanticarts/ns/ontology/gist/")
+    s.add_argument("--title", help="its name, shown in the editor")
+    s.add_argument("--source", help="download from here instead (for a known ontology)")
+    s.set_defaults(func=cmd_external)
 
     s = sub.add_parser("fmt", help="format Turtle files canonically")
     s.add_argument("paths", nargs="*", help="files to format (default: all of the project's .ttl files)")

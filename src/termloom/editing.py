@@ -18,7 +18,7 @@ from .namespaces import STATUSES
 
 EDITOR_DIR = Path(__file__).parent / "editor"
 SITE_STATIC = Path(__file__).parent / "templates" / "site" / "static"
-EDITOR_FILES = ["index.html", "app.js", "ui.js", "model.js", "ontology.js", "backends.js", "turtle.js", "sheet.js", "bulk.js", "editor.css"]
+EDITOR_FILES = ["index.html", "app.js", "ui.js", "model.js", "ontology.js", "backends.js", "turtle.js", "sheet.js", "bulk.js", "graph.js", "lookup.js", "editor.css"]
 
 
 def settings(config: Config, mode: str, readiness: dict | None = None) -> dict:
@@ -52,6 +52,9 @@ def settings(config: Config, mode: str, readiness: dict | None = None) -> dict:
         "stages": STAGES,
         "siteUrl": public_url(config),
         "feedbackEndpoint": config.feedback.endpoint if config.feedback.enabled else "",
+        "external": [{"prefix": e.prefix, "namespace": e.namespace, "title": e.title} for e in config.external],
+        # Outside services: off unless the project switched them on (lookups in ontology.yaml).
+        "lookups": {"wikidata": config.lookups.wikidata, "vocabularies": config.lookups.vocabularies},
         "github": {"repo": gh.repo, "branch": gh.branch, "path": gh.path.strip("/"), "apiUrl": gh.api_url,
                    "webUrl": gh.web_url} if gh.enabled else None,
     }
@@ -73,6 +76,21 @@ def snapshot(config: Config) -> dict:
     return {"files": {p.relative_to(config.root).as_posix(): p.read_text(encoding="utf-8") for p in module_files(config)}}
 
 
+def external_data(config: Config) -> dict:
+    """The external ontologies' classes, properties and terms (external.json)."""
+    from rdflib import Graph
+
+    from .external import editor_data
+    from .turtle import parse_turtle
+
+    g = Graph()
+    for e in config.external:
+        path = config.root / e.file
+        if path.is_file():
+            g += parse_turtle(path.read_text(encoding="utf-8"), str(path))
+    return editor_data(config, g)
+
+
 def write_editor(config: Config, out: Path, readiness: dict | None = None) -> None:
     """Put the editor at <site>/edit/, for editing on GitHub from the published website."""
     out.mkdir(parents=True, exist_ok=True)
@@ -81,6 +99,8 @@ def write_editor(config: Config, out: Path, readiness: dict | None = None) -> No
     (out / "settings.json").write_text(json.dumps(settings(config, "github", readiness), ensure_ascii=False),
                                        encoding="utf-8")
     (out / "snapshot.json").write_text(json.dumps(snapshot(config), ensure_ascii=False), encoding="utf-8")
+    (out / "external.json").write_text(json.dumps(external_data(config), ensure_ascii=False, separators=(",", ":")),
+                                       encoding="utf-8")
 
 
 def blob_sha(data: bytes) -> str:
@@ -270,6 +290,8 @@ def make_handler(editor: LocalEditor, port: int):
                     self.send_json(settings(editor.cfg, "local", readiness(load_project(editor.cfg))))
                 elif p == "/edit/snapshot.json":
                     self.send_json(snapshot(editor.cfg))
+                elif p == "/edit/external.json":
+                    self.send_json(external_data(editor.cfg))
                 elif p == "/edit/api/file":
                     self.send_json(editor.read(parse_qs(url.query).get("path", [""])[0]))
                 elif p == "/edit/api/original":

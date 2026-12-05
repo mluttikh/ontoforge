@@ -118,6 +118,19 @@ export class Ontology {
 
   get ns() { return this.s.ontologyNs; }
 
+  /** The classes, properties and terms of the external ontologies (external.json), used read-only. */
+  setExternal(data) {
+    this.external = new Map((data && data.items || []).map((x) => [x.i, {
+      iri: x.i, kind: x.k, label: x.l, definition: x.d || "", parents: x.p || [], domain: x.dm || [], range: x.r || [], source: x.s,
+    }]));
+  }
+
+  /** The title of the external ontology an IRI is from, or "". */
+  externalTitle(v) {
+    const e = this.external && this.external.get(v);
+    return e ? ((this.s.external || []).find((x) => x.prefix === e.source) || {}).title || e.source : "";
+  }
+
   reindex() {
     const all = [];
     for (const f of this.V.files.values()) all.push(...f.triples);
@@ -158,6 +171,7 @@ export class Ontology {
     if (item) return item.labels[this.s.defaultLanguage] || item.labels[""] || Object.values(item.labels)[0] || item.id;
     if (this.V.terms.has(v)) return this.V.label(v);
     if (this.s.datatypeNames[v]) return this.s.datatypeNames[v];
+    if (this.external && this.external.has(v)) return this.external.get(v).label;
     const label = this.g.objects(iri(v), RDFS("label")).find((o) => o.t === "lit");
     if (label) return label.v;
     // prefix:name with the longest namespace that fits, else the whole IRI
@@ -191,18 +205,26 @@ export class Ontology {
     return this.sorted(this.classes().filter((c) => c.term === v).map((c) => c.iri));
   }
 
-  search(query, { kinds = null, limit = 30 } = {}) {
+  /** Own classes and properties matching `query`, then those of the external ontologies (`external`). */
+  search(query, { kinds = null, limit = 30, external = true } = {}) {
     const q = query.trim().toLowerCase();
     if (!q) return [];
+    const score = (names) => Math.min(...names.map((n) => {
+      const s = n.toLowerCase();
+      return s === q ? 0 : s.startsWith(q) ? 1 : s.includes(q) ? 2 : 9;
+    }));
     const hits = [];
     for (const i of this.items.values()) {
       if (kinds && !kinds.includes(i.kind)) continue;
-      const names = [...Object.values(i.labels), i.id];
-      const best = Math.min(...names.map((n) => {
-        const s = n.toLowerCase();
-        return s === q ? 0 : s.startsWith(q) ? 1 : s.includes(q) ? 2 : 9;
-      }));
+      const best = score([...Object.values(i.labels), i.id]);
       if (best < 9) hits.push([best, i.iri]);
+    }
+    if (external && this.external) {
+      for (const e of this.external.values()) {
+        if (kinds ? !kinds.includes(e.kind) : e.kind === "concept") continue;
+        const best = score([e.label, e.iri.split(/[/#]/).pop()]);
+        if (best < 9) hits.push([best + 10, e.iri]); // after the ontology's own
+      }
     }
     hits.sort((a, b) => a[0] - b[0] || compareStrings(this.name(a[1]), this.name(b[1])));
     return hits.slice(0, limit).map((h) => h[1]);

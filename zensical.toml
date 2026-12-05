@@ -44,6 +44,7 @@ nav = [
       "guides/engineers/large-modules.md",
       "guides/engineers/tidy.md",
       "guides/engineers/ontology.md",
+      "guides/engineers/external.md",
       "guides/engineers/competency-questions.md",
     ] },
     { "GitHub administrators" = [

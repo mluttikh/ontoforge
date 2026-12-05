@@ -123,4 +123,11 @@ modules:
     path: vocab/warehousing
     stage: taxonomy
     steward: "@mluttikh"
+
+# Ontologies and vocabularies used read-only (termloom external add).
+external:
+  - prefix: prov
+    namespace: "http://www.w3.org/ns/prov#"
+    title: "PROV-O"
+    source: "https://www.w3.org/ns/prov-o.ttl"
 ```

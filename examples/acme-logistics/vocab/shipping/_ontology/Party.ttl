@@ -4,6 +4,7 @@
 @prefix admsstatus: <http://purl.org/adms/status/> .
 @prefix dcterms: <http://purl.org/dc/terms/> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 
@@ -13,6 +14,7 @@ acmeo:Party
         "Partij"@nl ;
     skos:definition "A person or organisation that plays a role in a shipment."@en,
         "Een persoon of organisatie met een rol in een zending."@nl ;
+    rdfs:subClassOf prov:Agent ;
     adms:status admsstatus:Completed ;
     dcterms:subject acme:party ;
     rdfs:isDefinedBy acme:shipping .
