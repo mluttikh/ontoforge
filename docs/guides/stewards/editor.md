@@ -129,6 +129,13 @@ on. Two tools help find them.
   *Broader*, or remove a link with ×. Save once for all of them. For outside services, *Find* looks
   up one term, and *Find all terms without links* looks up the rest.
 
+### AI drafts
+
+If the project switched on [AI suggestions](../engineers/ai.md), the editor on your computer
+(`termloom edit`) offers *Draft a definition*, *Suggest other names*, *Suggest a broader term* and
+*Draft translations* on a term's form. A draft is marked *AI draft*: *Use* fills it in, and you check
+it before saving. Feedback drafted by AI is tagged *AI* under *Open feedback*.
+
 ## Many terms at once
 
 These are each saved as one change, so reviewers see them together.

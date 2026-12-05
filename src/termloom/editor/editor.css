@@ -212,3 +212,9 @@ body.ed { min-height: 100vh; display: flex; flex-direction: column; }
 .ed-map-kinds { display: inline-flex; gap: 4px; margin-left: 6px; }
 .ed-btn.small { font-size: 0.75rem; padding: 1px 6px; }
 .ed-map-save { position: sticky; top: 0; background: var(--card); padding: 8px 0; z-index: 1; }
+
+/* AI drafts: always labelled as such. */
+.ed-ai { margin: -6px 0 10px; }
+.ed-ai-results ul { margin: 4px 0 0; padding-left: 18px; }
+.ed-ai-results li { margin: 4px 0; }
+.ed-tag.ai { background: #efe7fb; color: #5b2a9e; border-color: #d9c6f5; }

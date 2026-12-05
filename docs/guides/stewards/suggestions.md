@@ -22,6 +22,10 @@ When a suggested change or a proposed new term is good, you don't retype it: add
 Only people with write access to the repository can accept; when someone else adds the label, the
 workflow says so in the issue and changes nothing.
 
+Suggestions drafted by AI (`termloom suggest --issues`, see [AI suggestions](../engineers/ai.md))
+arrive the same way, labelled `ai-suggestion` and marked as such. Check their facts before you
+accept them. Their pull request says they were drafted by AI.
+
 ## What can be applied
 
 | Suggestion | What termloom does |

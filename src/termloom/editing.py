@@ -55,6 +55,9 @@ def settings(config: Config, mode: str, readiness: dict | None = None) -> dict:
         "external": [{"prefix": e.prefix, "namespace": e.namespace, "title": e.title} for e in config.external],
         # Outside services: off unless the project switched them on (lookups in ontology.yaml).
         "lookups": {"wikidata": config.lookups.wikidata, "vocabularies": config.lookups.vocabularies},
+        # AI drafts, only on this computer (termloom edit): the key stays in the server's environment.
+        "ai": {"model": config.ai.model_name, "provider": config.ai.provider}
+        if config.ai.enabled and mode == "local" else None,
         "github": {"repo": gh.repo, "branch": gh.branch, "path": gh.path.strip("/"), "apiUrl": gh.api_url,
                    "webUrl": gh.web_url} if gh.enabled else None,
     }
@@ -247,6 +250,43 @@ class LocalEditor:
         return out
 
 
+def suggest(config: Config, data: dict, assistant=None) -> dict:
+    """AI drafts for a term as it is on the form (`turtle`: its file as it would be saved)."""
+    from rdflib import URIRef
+
+    from . import ai
+    from .project import load_project
+    from .turtle import parse_turtle
+
+    task, term = str(data.get("task", "")), URIRef(str(data.get("iri", "")))
+    if task not in ("definition", "synonyms", "translations", "broader"):
+        raise EditError(400, f"Unknown task '{task}'.")
+    project = load_project(config)
+    if data.get("turtle"):
+        try:
+            draft = parse_turtle(str(data["turtle"]))
+        except Exception as exc:  # the form makes valid Turtle, so this is unusual
+            raise EditError(400, f"The form can't be read: {exc}") from exc
+        project.data.remove((term, None, None))
+        for t in draft.triples((term, None, None)):
+            project.data.add(t)
+    try:
+        assistant = assistant or ai.Assistant(config.ai)
+        if task == "definition":
+            drafts = ai.definitions(project, assistant, [term])
+        elif task == "synonyms":
+            drafts = ai.synonyms(project, assistant, term)
+        elif task == "translations":
+            drafts = ai.translations(project, assistant, [term])
+        else:
+            drafts = ai.broader(project, assistant, term)
+    except ai.AIError as exc:
+        raise EditError(502, str(exc)) from exc
+    return {"model": assistant.model, "drafts": [
+        {"kind": d.kind, "value": d.value, "values": d.values, "lang": d.lang, "label": d.label, "why": d.why,
+         **({"iri": config.base_iri + d.value} if d.kind == "broader" else {})} for d in drafts]}
+
+
 def make_handler(editor: LocalEditor, port: int):
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
@@ -323,6 +363,14 @@ def make_handler(editor: LocalEditor, port: int):
         def do_POST(self):
             if not self.guard(True):
                 return
+            if urlparse(self.path).path == "/edit/api/suggest":
+                try:
+                    data = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+                    return self.send_json(suggest(editor.cfg, data))
+                except EditError as e:
+                    return self.send_json({"message": str(e)}, e.status)
+                except (ValueError, KeyError, TypeError) as e:
+                    return self.send_json({"message": f"Bad request: {e}"}, 400)
             if urlparse(self.path).path != "/edit/api/commit":
                 return self.send_json({"message": "Not found"}, 404)
             try:

@@ -64,6 +64,7 @@ class Suggestion:
     author: str = ""  # GitHub login, "" when sent from the website
     author_id: int = 0
     website_name: str = ""
+    ai: str = ""  # the model, when an AI drafted it (termloom suggest --issues)
 
 
 @dataclass
@@ -119,8 +120,10 @@ def parse_suggestion(project: LoadedProject, issue: dict) -> Suggestion:
     sections = parse_sections(body)
     user = issue.get("user") or {}
     from_website = WEBSITE_MARKER in body
-    s = Suggestion(issue=int(issue["number"]), kind="", term=None)
-    if not from_website and not str(user.get("login", "")).endswith("[bot]"):
+    from .ai import is_ai
+
+    s = Suggestion(issue=int(issue["number"]), kind="", term=None, ai=is_ai(body))
+    if not from_website and not str(user.get("login", "")).endswith("[bot]") and not s.ai:
         s.author, s.author_id = user.get("login", ""), int(user.get("id") or 0)
     m = re.search(r"_Sent from the website by (.+?), without a GitHub account", body)
     s.website_name = _one_line(m.group(1)) if m else ""
@@ -351,6 +354,8 @@ def _repo_path(config: Config, path: Path) -> str:
 
 
 def _credit(s: Suggestion) -> str:
+    if s.ai:
+        return f"AI ({s.ai})"
     if s.author:
         return f"@{s.author}"
     return f"{s.website_name} (through the website)" if s.website_name else "someone through the website"
@@ -358,6 +363,8 @@ def _credit(s: Suggestion) -> str:
 
 def _commit_message(s: Suggestion, plan: Plan) -> str:
     msg = f"{plan.title} (#{s.issue})\n\nSuggested in #{s.issue}"
+    if s.ai:
+        return msg + f" by AI ({s.ai}), and accepted by a person."
     msg += f" by {s.website_name}, through the website." if s.website_name and not s.author else "."
     if s.author and s.author_id:
         msg += f"\n\nCo-authored-by: {s.author} <{s.author_id}+{s.author}@users.noreply.github.com>"
@@ -368,6 +375,9 @@ def _pr_body(s: Suggestion, plan: Plan, by: str) -> str:
     lines = [f"<!-- termloom:suggestion {s.issue} -->",
              f"Made from the suggestion in #{s.issue} by {_credit(s)}"
              + (f", accepted by @{by}." if by else "."), "", *plan.details]
+    if s.ai:
+        lines += ["", "**Drafted by AI.** Check the facts and the wording before merging; change them on this "
+                  "branch or in the editor if needed."]
     if s.why.strip():
         lines += ["", "**Why** (from the suggestion)", "", quote_user_text(s.why)]
     lines += ["", "Review it like any other change: the checks and the preview follow below. To adjust it, "

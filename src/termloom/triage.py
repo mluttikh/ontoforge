@@ -77,6 +77,13 @@ def triage(project: LoadedProject, body: str, title: str = "") -> TriageResult:
             module = cfg.module_for_path(file)
         label = project.label(node)
         steward = module.steward if module else ""
+        from .ai import is_ai
+
+        if is_ai(body):
+            who = f", maintained by {steward}" if steward else ""
+            text = (f"An AI suggestion for **{label}**" + (f" in the *{module.title}* module{who}" if module else "")
+                    + ". A person decides: add the label `accepted` to turn it into a pull request, or close it.")
+            return TriageResult(True, str(node), label, module.id if module else "", steward, text)
         parts = [f"Thanks for your feedback on **{label}**."]
         if module:
             parts.append(f"It belongs to the *{module.title}* module" + (f", maintained by {steward}." if steward else "."))

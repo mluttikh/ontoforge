@@ -7,6 +7,14 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Added
 
+- **AI suggestions, off by default.** With `ai` in `ontology.yaml` (Anthropic, or any
+  OpenAI-compatible server, including one in your own network), `termloom suggest` drafts
+  definitions, other names, translations, broader terms, possible duplicates, new terms from a
+  document, and competency questions. Every answer is checked against the vocabulary. `--issues`
+  opens them as feedback issues labelled `ai-suggestion`, which stewards accept like any suggestion
+  (the pull request says it was drafted by AI); the new **AI suggestions** workflow does this on
+  GitHub. In `termloom edit`, a term's form offers the same drafts, marked as such. The key is never in
+  the files. See [AI suggestions](guides/engineers/ai.md).
 - **External ontologies, read-only.** `termloom external add schema` (or `prov`, `org`, `dcat`,
   `foaf`, `locn`, or any file or web address) keeps a compact copy in `external/` and lists it under
   `external` in `ontology.yaml`. The editor's class pickers offer its classes, the website shows their

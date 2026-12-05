@@ -1,0 +1,85 @@
+# AI suggestions
+
+An AI model can draft the dull parts of vocabulary work: definitions for terms that have none,
+other names, translations, a place in the hierarchy, terms that may be duplicates, new terms found in
+a document, and competency questions. termloom treats these as suggestions, like those from
+people. They are marked as made by AI and go through the normal review, and a person decides. Nothing
+is merged on its own.
+
+## Switch it on
+
+AI is **off** unless the project switches it on, because the AI service receives the terms it is
+asked about: their names and definitions, and those of their broader and narrower terms. Choose the
+provider in `ontology.yaml`:
+
+```yaml
+ai:
+  provider: anthropic          # or openai: any OpenAI-compatible server
+  model: claude-opus-5-5       # the default for anthropic
+  key: ANTHROPIC_API_KEY       # the name of the environment variable with the key
+```
+
+- **anthropic** uses Anthropic's Claude models. Install termloom with the SDK:
+  `pip install 'termloom[ai]'`. On your own computer, `ant auth login` signs in without a key;
+  otherwise set the key in the variable named by `key`.
+- **openai** works with any server that speaks the OpenAI chat API: OpenAI, Azure OpenAI, or a model
+  in your own network with Ollama or vLLM (`url: http://localhost:11434/v1`). The terms then never
+  leave your organisation. Set `model` too.
+
+The key is never in `ontology.yaml`, only the name of the variable that holds it. termloom refuses a
+setting that looks like a key.
+
+## On the command line
+
+```bash
+termloom suggest definition "Last-mile delivery"   # one term
+termloom suggest definition --module shipping      # every term in the module without one
+termloom suggest synonyms Pallet
+termloom suggest translations --module shipping --lang nl
+termloom suggest broader "Euro pallet"
+termloom suggest duplicates --module shipping
+termloom suggest terms --module shipping --from tender.md
+termloom suggest questions --module shipping --write
+```
+
+Each prints its suggestions and changes nothing. `--limit` (default 20) caps how many terms or
+suggestions it asks for. Then:
+
+- **`--issues`** opens each suggestion as a feedback issue, labelled `ai-suggestion`, in the same form
+  as suggestions from the website. Stewards see them in the editor (tagged *AI*) and on GitHub. Adding
+  the label `accepted` turns one into a pull request, as for
+  [any suggestion](../stewards/suggestions.md). The pull request says it was drafted by AI, and nobody is
+  credited as its author.
+- **`--write`** (questions only) adds the questions to `questions/<module>.yaml`, without a query yet,
+  under a comment saying they were drafted by AI. Review them in the pull request like any change.
+
+termloom checks every answer against the vocabulary before showing it:
+
+- a broader term must exist and must not create a loop;
+- a synonym must not be another term's name;
+- a new term must not already be in the module.
+
+Possible duplicates are picked first by shared words in names and definitions. The AI judges only
+those pairs, so the whole vocabulary isn't sent. A document for `terms` may be text, Markdown or HTML,
+up to 300,000 characters. Split a longer one; termloom never cuts it off silently.
+
+## On GitHub
+
+The workflow **AI suggestions** (`.github/workflows/ai-suggestions.yml`) runs `termloom suggest
+--issues` from the *Actions* tab. Choose a task and a module or term. It needs `ai` in
+`ontology.yaml` and the key as a repository secret, named as in `ai.key`. Projects made before this
+workflow existed can copy it from a new project (`termloom init`).
+
+## In the editor on your computer
+
+With `ai` switched on, `termloom edit` adds *Draft a definition*, *Suggest other names*, *Suggest a
+broader term* and *Draft translations* to a term's form, also while you create a new one. Each draft
+is shown as an *AI draft* with *Use* and *Dismiss*. *Use* fills the field; you still check and save
+it. The editor on the website doesn't offer this, because it would need the key in the browser.
+There, AI suggestions arrive as feedback issues.
+
+## Good to know
+
+- Check facts, not just wording. A fluent definition can still be wrong for your organisation.
+- The drafts follow the module's own style: termloom sends a few existing definitions as examples.
+- The service may decline a question. termloom then says so and changes nothing.

@@ -394,6 +394,27 @@ termloom tidy [--module MODULE] [--dry-run] [--check]
 | `--dry-run` | Only show what would change. |
 | `--check` | Like --dry-run, but fail if anything would change; for CI. |
 
+## suggest
+
+Ask AI for drafts (definitions, synonyms, translations, broader terms, duplicates, new terms from a document, competency questions) to review; needs ai in ontology.yaml.
+
+```
+termloom suggest [--module MODULE] [--from SOURCE] [--lang LANG] [--limit LIMIT] \
+    [--issues] [--write] {definition,synonyms,translations,broader,duplicates,terms,questions} \
+    [term]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `task` | One of: `definition`, `synonyms`, `translations`, `broader`, `duplicates`, `terms`, `questions`. |
+| `term` | The term (name or id); without it, every term of --module that lacks it. |
+| `--module` `MODULE` | The module (for duplicates, terms, questions, and without a term) |
+| `--from` `SOURCE` | Terms: the document to find new terms in (text, Markdown, HTML) |
+| `--lang` `LANG` | Translations: into this language (repeatable; default: all) Can be given more than once. |
+| `--limit` `LIMIT` | At most this many terms or suggestions (default 20) Default: `20`. |
+| `--issues` | Open each as a feedback issue, marked as made by AI. |
+| `--write` | Questions: add them to questions/&lt;module&gt;.yaml. |
+
 ## doctor
 
 Check the repository's GitHub settings and explain what to change.

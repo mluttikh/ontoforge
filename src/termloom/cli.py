@@ -646,6 +646,99 @@ def cmd_suggestion(args) -> int:
     return 0
 
 
+def cmd_suggest(args) -> int:
+    from rdflib.namespace import SKOS
+
+    from . import ai
+    from .project import load_project
+    from .suggestions import SuggestionError, find_term
+
+    cfg = _config(args)
+    project = load_project(cfg)
+    ctx = ai.Context(project)
+    module_tasks = ("duplicates", "terms", "questions")
+    try:
+        assistant = ai.Assistant(cfg.ai)
+        if args.task in module_tasks or not args.term:
+            module_id = args.module or (cfg.modules[0].id if len(cfg.modules) == 1 else "")
+            if module_id not in {m.id for m in cfg.modules}:
+                print("Name the module with --module" + (f" ({', '.join(m.id for m in cfg.modules)})."
+                                                         if cfg.modules else "."), file=sys.stderr)
+                return 2
+        if args.task in ("definition", "translations", "synonyms", "broader") and not args.term:
+            # Every term of the module that lacks it (at most --limit).
+            def lacks(c) -> bool:
+                if args.task == "definition":
+                    return not ctx.text(c, SKOS.definition)
+                if args.task == "translations":
+                    return any(not ctx.text(c, SKOS.prefLabel, lang) for lang in (args.lang or cfg.languages))
+                if args.task == "synonyms":
+                    return not ctx.texts(c, SKOS.altLabel)
+                return not ctx.broader(c)
+            terms = [c for c in ctx.in_module(module_id) if lacks(c)][:args.limit]
+            if not terms:
+                print(f"Every term in {module_id} has one already.")
+                return 0
+        else:
+            terms = [find_term(project, args.term)] if args.term else []
+        if args.task == "definition":
+            drafts = ai.definitions(project, assistant, terms)
+        elif args.task == "translations":
+            drafts = ai.translations(project, assistant, terms, args.lang or None)
+        elif args.task == "synonyms":
+            drafts = [d for t in terms for d in ai.synonyms(project, assistant, t)]
+        elif args.task == "broader":
+            drafts = [d for t in terms for d in ai.broader(project, assistant, t)]
+        elif args.task == "duplicates":
+            drafts = ai.duplicates(project, assistant, module_id, args.limit)
+        elif args.task == "terms":
+            if not args.source:
+                print("Give the document to find terms in: --from report.md", file=sys.stderr)
+                return 2
+            drafts = ai.new_terms(project, assistant, module_id, ai.read_document(Path(args.source)), args.limit)
+        else:
+            drafts = ai.questions(project, assistant, module_id, args.limit)
+    except (ai.AIError, SuggestionError, OSError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    if not drafts:
+        print("No suggestions.")
+        return 0
+    print(f"Suggested by AI ({assistant.model}). Check them before using any.\n")
+    for d in drafts:
+        print(f"- {d.sentence(ctx)}")
+        if d.why:
+            print(f"    {d.why}")
+        if d.quote:
+            print(f"    From the document: \"{d.quote}\"")
+    if args.task == "questions" and args.write:
+        path = ai.write_questions(project, module_id, drafts, assistant.model)
+        print(f"\nAdded to {path.relative_to(cfg.root)}, without queries. Keep the good ones and commit.")
+    elif args.issues:
+        from .github_api import GitHubAPI, GitHubError
+
+        if args.task == "questions":
+            print("Questions go into the questions file: use --write instead.", file=sys.stderr)
+            return 2
+        try:
+            from .github_api import ensure_label
+
+            api = GitHubAPI.from_env(cfg)
+            ensure_label(api, ai.AI_LABEL, "8250DF", "Drafted by AI (termloom suggest); a person decides")
+            by = os.environ.get("TERMLOOM_ASKED_BY", "")
+            print()
+            for d in drafts:
+                made = api.request("POST", "issues", ai.issue(ctx, d, assistant.model, by))
+                print(f"Opened #{made['number']}: {made['title']}")
+        except GitHubError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+    else:
+        print("\nNothing was changed. Add --issues to open them as feedback issues for review"
+              + (", or --write to add them to the questions file." if args.task == "questions" else "."))
+    return 0
+
+
 def cmd_doctor(args) -> int:
     from .doctor import FAIL, Doctor, login, render
 
@@ -852,6 +945,20 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--dry-run", action="store_true", help="only show what would change")
     s.add_argument("--check", action="store_true", help="like --dry-run, but fail if anything would change; for CI")
     s.set_defaults(func=cmd_tidy)
+
+    s = sub.add_parser("suggest", help="ask AI for drafts (definitions, synonyms, translations, broader terms, "
+                                       "duplicates, new terms from a document, competency questions) to review; "
+                                       "needs ai in ontology.yaml")
+    s.add_argument("task", choices=["definition", "synonyms", "translations", "broader", "duplicates", "terms",
+                                    "questions"])
+    s.add_argument("term", nargs="?", help="the term (name or id); without it, every term of --module that lacks it")
+    s.add_argument("--module", help="the module (for duplicates, terms, questions, and without a term)")
+    s.add_argument("--from", dest="source", help="terms: the document to find new terms in (text, Markdown, HTML)")
+    s.add_argument("--lang", action="append", help="translations: into this language (repeatable; default: all)")
+    s.add_argument("--limit", type=int, default=20, help="at most this many terms or suggestions (default 20)")
+    s.add_argument("--issues", action="store_true", help="open each as a feedback issue, marked as made by AI")
+    s.add_argument("--write", action="store_true", help="questions: add them to questions/<module>.yaml")
+    s.set_defaults(func=cmd_suggest)
 
     s = sub.add_parser("doctor", help="check the repository's GitHub settings and explain what to change")
     s.set_defaults(func=cmd_doctor)

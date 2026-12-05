@@ -15,6 +15,17 @@ When a maintainer adds the label "accepted" to a suggested change or a proposed 
 - **Permissions:** `contents: write`, `issues: write`, `pull-requests: write`, `actions: write`
 - **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
 
+## AI suggestions
+
+File: `ai-suggestions.yml`
+
+Asks AI for drafts and opens each as a feedback issue labelled "ai-suggestion", for a person to check. A steward adds the label "accepted" to one to turn it into a pull request, as for any suggestion. Nothing happens unless the project switched AI on (ai in ontology.yaml) and the key is a repository secret (Settings > Secrets and variables > Actions), named as in ai.key (default ANTHROPIC_API_KEY). Run it from the Actions tab: "AI suggestions" > "Run workflow".
+
+- **Runs on:** `workflow_dispatch`
+- **Permissions:** `contents: read`, `issues: write`
+- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
+- **Secrets:** `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`
+
 ## Feedback triage
 
 File: `feedback-triage.yml`

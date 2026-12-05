@@ -12,11 +12,14 @@ dependencies = [
     "pyyaml>=6.0",
 ]
 
+[project.optional-dependencies]
+ai = ["anthropic>=2.17"]  # AI suggestions with Anthropic's models (termloom suggest); see ai in ontology.yaml
+
 [project.scripts]
 termloom = "termloom.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "anthropic>=2.17"]
 docs = ["zensical==0.1.5"]
 
 [build-system]

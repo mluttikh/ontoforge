@@ -1,0 +1,73 @@
+name: AI suggestions
+
+# Asks AI for drafts and opens each as a feedback issue labelled "ai-suggestion", for a person to check.
+# A steward adds the label "accepted" to one to turn it into a pull request, as for any suggestion.
+# Nothing happens unless the project switched AI on (ai in ontology.yaml) and the key is a repository
+# secret (Settings > Secrets and variables > Actions), named as in ai.key (default ANTHROPIC_API_KEY).
+# Run it from the Actions tab: "AI suggestions" > "Run workflow".
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "What to draft"
+        type: choice
+        options: [definition, synonyms, translations, broader, duplicates]
+        default: definition
+      module:
+        description: "Module id (for every term of the module that lacks it)"
+        required: false
+      term:
+        description: "Or one term (name or id)"
+        required: false
+      limit:
+        description: "At most this many"
+        default: "10"
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ai-suggestions
+
+env:
+  # Company settings, as repository or organisation variables (Settings > Secrets and variables >
+  # Actions > Variables); see README.md:
+  #   TERMLOOM_SPEC          what to install, e.g. "termloom==0.2.0" from an internal mirror
+  #   PIP_INDEX_URL          internal package index (Artifactory, Nexus, ...)
+  #   TERMLOOM_RUNS_ON       runner as JSON, e.g. ["self-hosted", "linux"]
+  #   TERMLOOM_SETUP_PYTHON  "false" on runners that already have Python 3.11+
+  TERMLOOM_SPEC: ${{ vars.TERMLOOM_SPEC || 'termloom @ git+https://github.com/mluttikh/termloom' }}
+  PIP_INDEX: ${{ vars.PIP_INDEX_URL }}
+
+jobs:
+  suggest:
+    runs-on: ${{ fromJSON(vars.TERMLOOM_RUNS_ON || '"ubuntu-latest"') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        if: vars.TERMLOOM_SETUP_PYTHON != 'false'
+        with:
+          python-version: "3.12"
+      - name: Install termloom
+        run: |
+          python3 -m venv "$RUNNER_TEMP/termloom"
+          if [ -n "$PIP_INDEX" ]; then export PIP_INDEX_URL="$PIP_INDEX"; fi
+          "$RUNNER_TEMP/termloom/bin/python" -m pip install --quiet "$TERMLOOM_SPEC" "anthropic>=2.17"
+          echo "$RUNNER_TEMP/termloom/bin" >> "$GITHUB_PATH"
+      - name: Draft and open issues
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TERMLOOM_ASKED_BY: ${{ github.actor }}
+          # The key: add a secret with the name of ai.key in ontology.yaml.
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          TASK: ${{ inputs.task }}
+          MODULE: ${{ inputs.module }}
+          TERM: ${{ inputs.term }}
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          args=(suggest "$TASK" --issues --limit "$LIMIT")
+          if [ -n "$TERM" ]; then args+=("$TERM"); fi
+          if [ -n "$MODULE" ]; then args+=(--module "$MODULE"); fi
+          termloom "${args[@]}"

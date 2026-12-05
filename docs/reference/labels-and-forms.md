@@ -14,6 +14,7 @@
 | `change` | Suggested change to a term. |
 | `new-term` | Proposed new term. |
 | `accepted` | A maintainer accepted this suggestion; a pull request makes the change. |
+| `ai-suggestion` | Drafted by AI (termloom suggest); a person decides. |
 | `review` | A reviewer's verdict on a term, in a review campaign. |
 | `review-campaign` | Tracks a review campaign. |
 | `module:<id>` | Feedback about that module; added by the triage workflow. |

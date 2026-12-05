@@ -25,7 +25,7 @@ export function feedbackItem(issue) {
   const names = (issue.labels || []).map((l) => (typeof l === "string" ? l : l.name));
   const kind = ["review", "change", "new-term", "comment"].find((k) => names.includes(k)) || "comment";
   return { number: issue.number, title: issue.title, url: issue.html_url, kind, iri: feedbackTarget(issue.body),
-    created: issue.created_at, comments: issue.comments || 0 };
+    created: issue.created_at, comments: issue.comments || 0, ai: names.includes("ai-suggestion") };
 }
 
 export class ConflictError extends Error {}

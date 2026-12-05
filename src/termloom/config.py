@@ -67,6 +67,14 @@ SETTINGS: list[tuple[str, str, str]] = [
     ("lookups.vocabularies", "[]", "Other vocabularies to look terms up in, through their Skosmos REST API: "
      "`{title, url, vocab, lang}` with `url` like `https://finto.fi/rest/v1/` and `vocab` like `yso`. Also off "
      "until listed."),
+    ("ai.provider", '""', "Which AI service drafts suggestions (`termloom suggest`, and *Suggest* in `termloom edit`): "
+     "`anthropic`, or `openai` for any server with an OpenAI-compatible API (OpenAI, Azure OpenAI, Ollama, ...). Off "
+     "when empty: the service receives the terms it is asked about. See [AI suggestions](../guides/engineers/ai.md)."),
+    ("ai.model", "`claude-opus-5-5` for anthropic", "The model to use. Required for `openai`."),
+    ("ai.url", '""', "For `openai`: the server's API address, such as `https://api.openai.com/v1` (the default) or "
+     "`http://localhost:11434/v1` for Ollama."),
+    ("ai.key", "`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`", "The name of the environment variable that holds the API key "
+     "(on GitHub: a repository secret). Never the key itself. For anthropic, `ant auth login` also works."),
     ("modules[].id", "(required)", "The module's identifier; also the last part of its scheme's IRI."),
     ("modules[].title", "the id", "The module's name, shown on the website."),
     ("modules[].path", "vocab/<id>", "Folder with the module's term files."),
@@ -223,6 +231,28 @@ class Lookups:
 
 
 @dataclass
+class AIConfig:
+    """The AI service that drafts suggestions. Off unless `provider` is set."""
+
+    provider: str = ""  # "anthropic" or "openai" (any OpenAI-compatible server)
+    model: str = ""
+    url: str = ""
+    key: str = ""  # the NAME of the environment variable with the key
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.provider)
+
+    @property
+    def model_name(self) -> str:
+        return self.model or ("claude-opus-5-5" if self.provider == "anthropic" else "")
+
+    @property
+    def key_variable(self) -> str:
+        return self.key or ("ANTHROPIC_API_KEY" if self.provider == "anthropic" else "OPENAI_API_KEY")
+
+
+@dataclass
 class Config:
     root: Path
     title: str
@@ -240,6 +270,7 @@ class Config:
     ontology: OntologyConfig = field(default_factory=OntologyConfig)
     external: list[External] = field(default_factory=list)
     lookups: Lookups = field(default_factory=Lookups)
+    ai: AIConfig = field(default_factory=AIConfig)
 
     @property
     def ontology_ns(self) -> str:
@@ -380,6 +411,16 @@ def load_config(root: Path | None = None) -> Config:
             raise ConfigError("every entry of 'lookups.vocabularies' needs an https 'url' (a Skosmos REST API) and a 'vocab'")
         vocabularies.append({"title": str(v.get("title") or v["vocab"]), "url": str(v["url"]).rstrip("/") + "/",
                              "vocab": str(v["vocab"]), "lang": str(v.get("lang") or "")})
+    ai = raw.get("ai") or {}
+    ai_config = AIConfig(provider=str(ai.get("provider") or "").lower(), model=str(ai.get("model") or ""),
+                         url=str(ai.get("url") or ""), key=str(ai.get("key") or ""))
+    if ai_config.provider not in ("", "anthropic", "openai"):
+        raise ConfigError(f"ai.provider must be 'anthropic' or 'openai', not '{ai_config.provider}'")
+    if ai_config.key and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", ai_config.key):
+        raise ConfigError("ai.key is the name of an environment variable that holds the key, such as "
+                          "ANTHROPIC_API_KEY; never put the key itself in ontology.yaml")
+    if ai_config.provider == "openai" and not ai_config.model:
+        raise ConfigError("ai.model is required for the 'openai' provider")
     return Config(
         root=root,
         title=str(raw["title"]),
@@ -401,4 +442,5 @@ def load_config(root: Path | None = None) -> Config:
         ontology=ontology,
         external=external,
         lookups=Lookups(wikidata=bool(lk.get("wikidata", False)), vocabularies=vocabularies),
+        ai=ai_config,
     )

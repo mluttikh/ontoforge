@@ -211,7 +211,7 @@ function feedbackSection(iriValue) {
   return h("section", { class: "ed-section ed-feedback" },
     h("h3", {}, `Open feedback (${list.length})`),
     h("ul", {}, list.map((f) => h("li", {},
-      h("span", { class: "ed-tag" }, FEEDBACK_KINDS[f.kind] || "Feedback"), " ",
+      h("span", { class: "ed-tag" }, FEEDBACK_KINDS[f.kind] || "Feedback"), f.ai ? [" ", h("span", { class: "ed-tag ai", title: "Drafted by AI; not checked by a person yet" }, "AI")] : null, " ",
       h("a", { href: f.url, target: "_blank", rel: "noopener" }, f.title.replace(/^\[[^\]]*\]\s*/, "")),
       h("span", { class: "muted small" }, ` · ${day(f.created)}${f.comments ? ` · ${f.comments} ${f.comments === 1 ? "reply" : "replies"}` : ""}`)))),
     h("p", { class: "small muted" }, "Change the form to act on it, then answer on GitHub. Submitted changes that mention “Closes #n” close it when they are accepted."));
@@ -564,7 +564,9 @@ function renderForm() {
     h("section", { class: "ed-section" }, h("h2", {}, "Name and meaning"),
       field("Name", "The preferred name, as people in the domain say it.", text("labels", lang), "label"),
       field("Other names", "Synonyms, abbreviations or spellings people also use. Press Enter after each.", chips(form, lang, ro), "synonyms"),
+      ro ? null : aiBox(form, "synonyms"),
       field("Definition", "One or two sentences: what kind of thing it is, and what makes it different.", text("definitions", lang, { long: true }), "definition"),
+      ro ? null : aiBox(form, "definition"),
       ro ? null : lookupBox(form),
       h("div", { class: "ed-grid2" },
         field("Example", "", text("examples", lang, { long: true, rows: 2 })),
@@ -574,8 +576,10 @@ function renderForm() {
         h("select", { disabled: ro, name: "module", onchange: (e) => { form.module = e.target.value; markDirty(); } },
           S.modules.map((m) => h("option", { value: m.id, selected: m.id === form.module }, m.title))), "module") : null,
       show.broader ? field("Broader term", "The more general term this one is a kind or part of. Leave empty for a top term.", picker(form, "broader", { ro }), "broader") : null,
+      show.broader && !ro ? aiBox(form, "broader") : null,
       show.related ? field("Related terms", "Terms in other branches that are closely connected.", picker(form, "related", { ro }), "related") : null) : null,
     others.length ? h("section", { class: "ed-section" }, h("h2", {}, "Other languages"),
+      ro ? null : aiBox(form, "translations"),
       others.map((l) => h("div", { class: "ed-lang" }, h("h3", {}, langName(l)),
         h("div", { class: "ed-grid2" }, field("Name", "", text("labels", l)), field("Other names", "", chips(form, l, ro))),
         field("Definition", "", text("definitions", l, { long: true, rows: 2 }))))) : null,
@@ -603,6 +607,73 @@ function renderForm() {
   hint.textContent = statusHelp[form.status] || "";
   updateFormState();
   renderTree();
+}
+
+/** On a term's form (termloom edit with ai in ontology.yaml): drafts by AI, to use or ignore. Nothing changes
+ * until the person clicks Use, and then only the form: they still check and save it. */
+const AI_TASKS = {
+  definition: { button: "Draft a definition", busy: "Drafting a definition…" },
+  synonyms: { button: "Suggest other names", busy: "Looking for other names…" },
+  broader: { button: "Suggest a broader term", busy: "Looking for a broader term…" },
+  translations: { button: "Draft translations", busy: "Drafting translations…" },
+};
+
+function aiBox(form, task) {
+  if (!S.ai || !B || B.kind !== "local") return null;
+  const lang = S.defaultLanguage;
+  const state = ((editor.ai ||= {})[task] ||= { busy: false, drafts: null, error: "", model: "" });
+  const out = h("div", { class: "ed-ai-results", "aria-live": "polite" });
+  const use = (d) => {
+    if (d.kind === "definition") form.definitions[d.lang || lang] = d.value;
+    else if (d.kind === "synonyms") {
+      const list = (form.synonyms[d.lang || lang] ||= []);
+      for (const v of d.values) if (!list.some((x) => x.toLowerCase() === v.toLowerCase())) list.push(v);
+    } else if (d.kind === "broader") { if (!form.broader.includes(d.iri)) form.broader.push(d.iri); }
+    else if (d.kind === "translation") {
+      form.labels[d.lang] = d.label;
+      if (d.value) form.definitions[d.lang] = d.value;
+    }
+    state.drafts = state.drafts.filter((x) => x !== d);
+    if (!state.drafts.length) state.drafts = null; // all used: nothing more to show
+    markDirty(); renderForm(); toast("Filled in. Check it before you save.");
+  };
+  const describe = (d) => d.kind === "definition" ? d.value
+    : d.kind === "synonyms" ? d.values.join("; ")
+    : d.kind === "broader" ? `Is a kind of ${V.label(d.iri)}`
+    : `${langName(d.lang)}: ${d.label}${d.value ? ` · ${d.value}` : ""}`;
+  const draw = () => {
+    if (state.busy) return out.replaceChildren(h("p", { class: "muted small" }, AI_TASKS[task].busy));
+    if (state.error) return out.replaceChildren(h("p", { class: "bad small" }, state.error));
+    if (!state.drafts) return out.replaceChildren();
+    if (!state.drafts.length) return out.replaceChildren(h("p", { class: "muted small" }, "No suggestion."));
+    out.replaceChildren(h("ul", {}, state.drafts.map((d) => h("li", {},
+      h("span", { class: "ed-tag ai", title: `Drafted by ${state.model}` }, "AI draft"), " ", describe(d),
+      d.why ? h("span", { class: "muted small" }, ` (${d.why})`) : null, " ",
+      h("button", { class: "ed-btn link", type: "button", onclick: () => use(d) }, "Use"),
+      h("button", { class: "ed-btn link", type: "button", onclick: () => { state.drafts = state.drafts.filter((x) => x !== d); if (!state.drafts.length) state.drafts = null; draw(); } }, "Dismiss")))));
+  };
+  const run = async () => {
+    if (!(form.labels[lang] || "").trim()) { state.error = "Fill in the name first."; return draw(); }
+    state.busy = true; state.error = ""; draw();
+    const mine = editor;
+    try {
+      const turtle = V.write(V.applyForm(editor.file.triples, { ...form, iri: form.iri || S.baseIri + (editor.id || "new-term") }), editor.file.prefixes);
+      const r = await fetch("api/suggest", { method: "POST", headers: { "Content-Type": "application/json", "X-Termloom": "1" },
+        body: JSON.stringify({ task, iri: form.iri || S.baseIri + (editor.id || "new-term"), turtle }) });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.message || `The editor answered ${r.status}`);
+      state.drafts = data.drafts;
+      state.model = data.model;
+    } catch (e) {
+      state.error = e.message;
+    }
+    state.busy = false;
+    if (editor === mine) draw();
+  };
+  draw();
+  return h("div", { class: "ed-ai" },
+    h("button", { class: "ed-btn link", type: "button", onclick: run, title: `Asks ${S.ai.model}; sends this term and its neighbours` }, AI_TASKS[task].button),
+    out);
 }
 
 /** On a term's form: look the name up elsewhere, for a definition to start from and a link to the same thing. */
@@ -643,7 +714,7 @@ function lookupBox(form) {
     if (!name.trim()) { state.error = "Fill in the name first."; return draw(); }
     const src = source();
     state.error = "";
-    if (src.kind === "local") { state.results = suggestLocal(O, src.prefix, [name, ...(form.otherNames[lang] || [])], { limit: 8 }); return draw(); }
+    if (src.kind === "local") { state.results = suggestLocal(O, src.prefix, [name, ...(form.synonyms[lang] || [])], { limit: 8 }); return draw(); }
     state.busy = true; draw();
     try { state.results = await lookupOutside(src, name, lang); }
     catch (e) { state.results = null; state.error = `Could not reach ${src.title}: ${e.message}`; }
