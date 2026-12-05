@@ -292,6 +292,8 @@ export class Ontology {
     const status = this.V.statusByIri[(g.objects(s, STATUS).find(isNamed) || {}).v] || "";
     const form = {
       iri: v, kind, typeIri, module: moduleId, home: moduleId, labelPredicate,
+      // Whether the file says which module it belongs to; a file that doesn't is not changed to say so.
+      moduleLink: g.objects(s, MODULE_LINK).some((o) => o.v === this.s.baseIri + moduleId),
       labels, otherNames, definitions: texts(SKOS("definition"))[0], comments: texts(COMMENT)[0],
       status, deprecated: g.objects(s, DEPRECATED).some(isTrue), replacedBy: one(REPLACED_BY), term: one(CONCEPT_LINK),
       superclasses: named(RDFS("subClassOf")).sort(compareStrings), equivalent: named(OWL("equivalentClass")), disjoint: named(OWL("disjointWith")),
@@ -399,7 +401,7 @@ export class Ontology {
     if (form.status) add(STATUS, iri(this.s.statuses[form.status] || form.status));
     if (form.status === "deprecated" || form.deprecated) add(DEPRECATED, lit("true", "", BOOLEAN));
     if (form.replacedBy) add(REPLACED_BY, iri(form.replacedBy));
-    if (form.module) add(MODULE_LINK, iri(this.s.baseIri + form.module));
+    if (form.module && (form.isNew || form.moduleLink !== false || form.module !== form.home)) add(MODULE_LINK, iri(this.s.baseIri + form.module));
     if (form.term) add(CONCEPT_LINK, iri(form.term));
     if (isClass) {
       for (const c of form.superclasses) add(RDFS("subClassOf"), iri(c));

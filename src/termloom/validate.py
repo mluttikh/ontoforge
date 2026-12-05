@@ -217,9 +217,12 @@ def _shacl(project: LoadedProject, add) -> None:
         return
     from pyshacl import validate as shacl_validate
 
+    from .turtle import keep_literals
+
     _, report, _ = shacl_validate(
         project.data, shacl_graph=project.shapes, inference="none", allow_warnings=True, advanced=True
     )
+    keep_literals()  # pyshacl switches rdflib back to rewriting literals
     seen = set()
     for result in report.subjects(RDF.type, SH.ValidationResult):
         focus = report.value(result, SH.focusNode)

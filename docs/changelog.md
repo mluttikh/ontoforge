@@ -7,6 +7,15 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Added
 
+- **Files from other tools survive the editor.** A set of files in the shapes Protégé, thesaurus
+  tools, SKOS-XL, OBO and schema.org-style RDFS write is tested on every change: the editor reads
+  them, writes them as `termloom fmt` does, and saving a term, class or property changes only what
+  was changed. The editor now reads `@base` (Protégé writes it). The term form keeps what it has no
+  field for (a second name in one language, `owl:deprecated false`, a top-term link to another
+  scheme), and saving a class that doesn't say which module it belongs to no longer adds
+  `rdfs:isDefinedBy`.
+- A guide for [usability tests](contributing/usability-tests.md) with five new people, with tasks,
+  the System Usability Scale and `scripts/sus.py` to score it.
 - **The editor** moves terms to another module (a *Module* field on the form), deletes terms that were
   never approved, and undoes saved changes (*Undo* in *Your changes*). A move, a deletion and an undo
   are each one commit. See [Use the editor](guides/stewards/editor.md).
@@ -60,3 +69,5 @@ termloom is in early development. It has no releases yet: install it from the `m
   `_ontology/`). See [Classes and properties](concepts/file-structure.md#classes-and-properties).
 - `termloom diff` outside a Git repository explains what to do instead of showing a traceback.
 - Every command option has a help text.
+- `termloom fmt` and the editor keep literals as they are written: `"2024-11-20T10:15:00Z"` is no
+  longer rewritten to `…+00:00`, nor `"01"^^xsd:integer` to `1`.

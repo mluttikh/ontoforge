@@ -1,0 +1,26 @@
+# OBO-style annotations (as ROBOT and the ODK write them): IAO definitions, oboInOwl synonyms and
+# cross-references, and an annotated axiom on a definition.
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix obo: <http://purl.obolibrary.org/obo/> .
+@prefix oboInOwl: <http://www.geneontology.org/formats/oboInOwl#> .
+@prefix to: <https://example.org/test/ontology/> .
+
+to:Warehouse a owl:Class ;
+    rdfs:label "warehouse"@en ;
+    obo:IAO_0000115 "A building for storing goods."@en ;
+    oboInOwl:hasExactSynonym "storehouse"@en ;
+    oboInOwl:hasRelatedSynonym "depot"@en ;
+    oboInOwl:hasDbXref "Wikidata:Q1497364" ;
+    oboInOwl:inSubset to:core_subset ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty obo:BFO_0000050 ; owl:someValuesFrom to:Site ] .
+
+to:Site a owl:Class ;
+    rdfs:label "site"@en .
+
+[ a owl:Axiom ;
+  owl:annotatedSource to:Warehouse ;
+  owl:annotatedProperty obo:IAO_0000115 ;
+  owl:annotatedTarget "A building for storing goods."@en ;
+  oboInOwl:hasDbXref "ISBN:978-0-00-000000-0" ] .

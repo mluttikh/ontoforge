@@ -1,0 +1,21 @@
+# SKOS-XL: labels are resources of their own, with their own data.
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix skosxl: <http://www.w3.org/2008/05/skos-xl#> .
+@prefix dct: <http://purl.org/dc/terms/> .
+@prefix t: <https://example.org/test/> .
+
+t:pallet a skos:Concept ;
+    skos:prefLabel "Pallet"@en ;
+    skosxl:prefLabel t:pallet-label-en ;
+    skosxl:altLabel t:pallet-label-skid ;
+    skos:definition "A flat structure that supports goods while they are lifted."@en ;
+    skos:inScheme t:fleet ;
+    skos:topConceptOf t:fleet .
+
+t:pallet-label-en a skosxl:Label ;
+    skosxl:literalForm "Pallet"@en ;
+    dct:source "ISO 445" .
+
+t:pallet-label-skid a skosxl:Label ;
+    skosxl:literalForm "Skid"@en ;
+    dct:description "Mainly American usage."@en .

@@ -47,4 +47,4 @@ git clone https://github.com/mluttikh/termloom && cd termloom
 uv sync && uv run pytest
 ```
 
-See [Contributing](../contributing.md).
+See [Contributing](../contributing/index.md).

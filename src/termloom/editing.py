@@ -18,7 +18,7 @@ from .namespaces import STATUSES
 
 EDITOR_DIR = Path(__file__).parent / "editor"
 SITE_STATIC = Path(__file__).parent / "templates" / "site" / "static"
-EDITOR_FILES = ["index.html", "app.js", "model.js", "ontology.js", "backends.js", "turtle.js", "editor.css"]
+EDITOR_FILES = ["index.html", "app.js", "ui.js", "model.js", "ontology.js", "backends.js", "turtle.js", "editor.css"]
 
 
 def settings(config: Config, mode: str) -> dict:

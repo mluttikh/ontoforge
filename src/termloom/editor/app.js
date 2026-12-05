@@ -7,8 +7,8 @@ import { Vocabulary, LINK_KINDS, slugify } from "./model.js";
 import { Ontology, KIND_NAMES, CHARACTERISTICS, classId, propertyId } from "./ontology.js";
 import { NS } from "./turtle.js";
 import { LocalBackend, GitHubBackend, ConflictError } from "./backends.js";
+import { $, h, clone, toast, notice } from "./ui.js";
 
-const $ = (sel) => document.querySelector(sel);
 const TOKEN_KEY = "termloom-editor-token";
 
 let S; // settings
@@ -23,39 +23,7 @@ let module = "";
 let editor = null; // the open form: { form, original, file, id, dirty }
 let suppressHash = false;
 let baseNotice = { text: "", error: false }; // what to show when no message is pending (e.g. "viewing only")
-
-// -- small helpers ------------------------------------------------------------------------------
-
-function h(tag, attrs = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (v === false || v === null || v === undefined) continue;
-    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else if (k === "class") el.className = v;
-    else if (k === "dataset") Object.assign(el.dataset, v);
-    else if (k in el && typeof v !== "string") el[k] = v;
-    else el.setAttribute(k, v === true ? "" : v);
-  }
-  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) el.append(c.nodeType ? c : String(c));
-  return el;
-}
-const clone = (x) => JSON.parse(JSON.stringify(x));
 const langName = (l) => (S.languageNames || {})[l] || l;
-
-function toast(text) {
-  const t = $("#ed-toast");
-  t.textContent = text;
-  t.hidden = false;
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { t.hidden = true; }, 3000);
-}
-
-function notice(text, error = false) {
-  const n = $("#ed-notice");
-  n.replaceChildren(...(Array.isArray(text) ? text : [text || ""]));
-  n.className = "ed-notice" + (error ? " error" : "");
-  n.hidden = !text;
-}
 
 function termUrl(id) {
   return S.siteUrl ? `${S.siteUrl}c/${id}.html` : `../c/${id}.html`;

@@ -179,25 +179,47 @@ export class Vocabulary {
 
   // -- the edit form ---------------------------------------------------------------------------
 
-  /** Form values for term `iriValue` from the triples of its file. */
+  /** Form values for term `iriValue` from the triples of its file. What the form can't show (a second name in
+   * one language, `owl:deprecated false`, a top-term link to another scheme, ...) is in `form.kept` and saved
+   * as it was. */
   toForm(iriValue, triples, moduleId) {
     const mine = triples.filter(([s]) => s.v === iriValue);
+    const scheme = this.s.baseIri + moduleId;
     const form = {
       iri: iriValue, module: moduleId, home: moduleId, labels: {}, synonyms: {}, definitions: {}, scopeNotes: {}, examples: {},
-      broader: [], related: [], status: "", replacedBy: "", links: [],
+      broader: [], related: [], status: "", replacedBy: "", links: [], top: false, placed: false, kept: [],
     };
-    for (const [, p, o] of mine) {
+    const keep = (t) => form.kept.push(t);
+    for (const t of mine) {
+      const [, p, o] = t;
       const lang = o.lang || "";
-      for (const [field, pred] of Object.entries(TEXT_FIELDS)) {
-        if (p.v === pred && o.t === "lit") form[field][lang] = o.v;
-      }
-      if (p.v === SKOS("altLabel") && o.t === "lit") (form.synonyms[lang] ||= []).push(o.v);
-      if (p.v === SKOS("broader") && o.t === "iri") form.broader.push(o.v);
-      if (p.v === SKOS("related") && o.t === "iri") form.related.push(o.v);
-      if (p.v === STATUS && o.t === "iri") form.status = this.statusByIri[o.v] || o.v;
-      if (p.v === REPLACED_BY && o.t === "iri") form.replacedBy = o.v;
-      if (p.v in LINK_KINDS && o.t === "iri") form.links.push({ kind: p.v, url: o.v });
+      const field = Object.keys(TEXT_FIELDS).find((f) => TEXT_FIELDS[f] === p.v);
+      if (field) {
+        if (o.t === "lit" && !o.dt && !(lang in form[field])) form[field][lang] = o.v;
+        else keep(t);
+      } else if (p.v === SKOS("altLabel")) {
+        if (o.t === "lit" && !o.dt) (form.synonyms[lang] ||= []).push(o.v);
+        else keep(t);
+      } else if (p.v === SKOS("broader") || p.v === SKOS("related")) {
+        if (o.t === "iri") form[p.v === SKOS("broader") ? "broader" : "related"].push(o.v);
+        else keep(t);
+      } else if (p.v === SKOS("topConceptOf")) {
+        if (o.v === scheme) form.top = true;
+        else keep(t);
+      } else if (p.v === STATUS) {
+        if (o.t === "iri" && !form.status) form.status = this.statusByIri[o.v] || o.v;
+        else keep(t);
+      } else if (p.v === REPLACED_BY) {
+        if (o.t === "iri" && !form.replacedBy) form.replacedBy = o.v;
+        else keep(t);
+      } else if (p.v in LINK_KINDS) {
+        if (o.t === "iri") form.links.push({ kind: p.v, url: o.v });
+        else keep(t);
+      } else if (p.v === DEPRECATED) keep(t); // see applyForm
     }
+    // owl:deprecated true belongs to the status deprecated; otherwise (or false) it is kept as it is.
+    if (form.status === "deprecated") form.kept = form.kept.filter(([, p, o]) => !(p.v === DEPRECATED && o.v === "true" && o.dt === BOOLEAN));
+    form.placed = form.top || form.broader.length > 0;
     for (const list of Object.values(form.synonyms)) list.sort(compareStrings);
     return form;
   }
@@ -206,7 +228,7 @@ export class Vocabulary {
   newForm(moduleId, broader = []) {
     return {
       iri: "", isNew: true, module: moduleId, labels: {}, synonyms: {}, definitions: {}, scopeNotes: {}, examples: {},
-      broader, related: [], status: "draft", replacedBy: "", links: [],
+      broader, related: [], status: "draft", replacedBy: "", links: [], top: false, placed: false, kept: [],
     };
   }
 
@@ -231,12 +253,18 @@ export class Vocabulary {
       for (const v of values) if (v.trim()) add(SKOS("altLabel"), lit(v.trim(), lang));
     }
     for (const b of form.broader) add(SKOS("broader"), iri(b));
-    if (!form.broader.length) add(SKOS("topConceptOf"), iri(scheme));
+    // A term without a broader term is a top term, unless it had no place at all (a file written elsewhere).
+    if (!form.broader.length && (form.isNew || form.placed !== false || oldScheme)) add(SKOS("topConceptOf"), iri(scheme));
     for (const r of form.related) add(SKOS("related"), iri(r));
     if (form.status) add(STATUS, iri(this.s.statuses[form.status] || form.status));
     if (form.status === "deprecated") add(DEPRECATED, lit("true", "", BOOLEAN));
     if (form.replacedBy) add(REPLACED_BY, iri(form.replacedBy));
     for (const { kind, url } of form.links) if (url.trim()) add(kind, iri(url.trim()));
+    for (const t of form.kept || []) {
+      if (form.status === "deprecated" && t[1].v === DEPRECATED) continue; // the status decides now
+      if (oldScheme && t[1].v === SKOS("topConceptOf") && t[2].v === scheme) continue;
+      out.push(t);
+    }
     return out;
   }
 

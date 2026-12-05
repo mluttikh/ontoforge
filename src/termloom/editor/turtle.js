@@ -32,12 +32,40 @@ export class TurtleError extends Error {}
 
 // -- parsing ----------------------------------------------------------------------------------------
 
+/** `ref` resolved against `base` (RFC 3986, section 5.2), without normalising either, as rdflib does. */
+export function resolveIri(ref, base) {
+  if (!base || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(ref)) return ref;
+  const m = /^([A-Za-z][A-Za-z0-9+.-]*:)?(\/\/[^/?#]*)?([^?#]*)(\?[^#]*)?(#.*)?$/.exec(base);
+  const [, scheme = "", authority = "", path = "", query = ""] = m || [];
+  if (ref === "") return scheme + authority + path + query;
+  if (ref.startsWith("#")) return scheme + authority + path + query + ref;
+  if (ref.startsWith("//")) return scheme + removeDots(ref);
+  if (ref.startsWith("?")) return scheme + authority + path + ref;
+  const [refPath, rest = ""] = /^([^?#]*)(.*)$/.exec(ref).slice(1);
+  if (refPath.startsWith("/")) return scheme + authority + removeDots(refPath) + rest;
+  const dir = authority && !path ? "/" : path.slice(0, path.lastIndexOf("/") + 1);
+  return scheme + authority + removeDots(dir + refPath) + rest;
+}
+
+function removeDots(path) {
+  const out = [];
+  const parts = path.split("/");
+  parts.forEach((seg, k) => {
+    const last = k === parts.length - 1;
+    if (seg === ".") { if (last) out.push(""); return; }
+    if (seg === "..") { if (out.length > 1 || (out.length === 1 && out[0] !== "")) out.pop(); if (last) out.push(""); return; }
+    out.push(seg);
+  });
+  return out.join("/");
+}
+
 const ESCAPES = { t: "\t", b: "\b", n: "\n", r: "\r", f: "\f", '"': '"', "'": "'", "\\": "\\" };
 
 export function parse(text) {
   const prefixes = {};
   const triples = [];
   const labelled = new Map(); // _:label -> blank node
+  let base = "";
   let i = 0;
   const n = text.length;
 
@@ -60,7 +88,7 @@ export function parse(text) {
   function iriRef() {
     const end = text.indexOf(">", i);
     if (end < 0) fail("Unclosed <IRI>");
-    const v = unescapeUchar(text.slice(i + 1, end));
+    const v = resolveIri(unescapeUchar(text.slice(i + 1, end)), base);
     i = end + 1;
     return v;
   }
@@ -164,7 +192,7 @@ export function parse(text) {
         const s = m[0];
         if (/[eE]/.test(s)) return lit(s, "", XSD("double"));
         if (s.includes(".")) return lit(s, "", XSD("decimal"));
-        return lit(BigInt(s).toString(), "", XSD("integer"));
+        return lit(s, "", XSD("integer"));
       }
       const b = /^(true|false)(?![A-Za-z0-9_:-])/.exec(text.slice(i));
       if (b) { i += b[0].length; return lit(b[1], "", XSD("boolean")); }
@@ -187,7 +215,15 @@ export function parse(text) {
       if (dir[1] === "@prefix") expect(".");
       continue;
     }
-    if (/^(@base|BASE|base)\b/.test(text.slice(i))) fail("@base is not supported");
+    const baseDir = /^(@base|BASE|base)\b/.exec(text.slice(i));
+    if (baseDir) {
+      i += baseDir[0].length;
+      skip();
+      if (text[i] !== "<") fail("Expected <IRI>");
+      base = iriRef();
+      if (baseDir[1] === "@base") expect(".");
+      continue;
+    }
     const anonymous = text[i] === "[";
     const s = term(false);
     skip();

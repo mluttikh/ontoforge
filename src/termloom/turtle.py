@@ -16,12 +16,25 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+import rdflib
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS, XSD
 
 from .namespaces import ADMS, SH
 
 INDENT = "    "
+
+
+
+def keep_literals() -> None:
+    """Keep literals as they are written: rdflib would otherwise rewrite some of them while reading, such as
+    "2024-11-20T10:15:00Z" to "2024-11-20T10:15:00+00:00" or "01"^^xsd:integer to "1", so that formatting a
+    file changes its data. The browser editor (turtle.js) keeps them too. A global setting of rdflib, which
+    pyshacl switches back after validating, so it is set again before reading."""
+    rdflib.NORMALIZE_LITERALS = False
+
+
+keep_literals()
 
 PREDICATE_ORDER = [
     RDF.type,
@@ -245,6 +258,7 @@ def serialize(graph: Graph, prefixes: dict[str, str], languages: list[str] | Non
 
 
 def parse_turtle(text: str, source: str = "<string>") -> Graph:
+    keep_literals()
     g = Graph(bind_namespaces="none")
     g.parse(data=text, format="turtle", publicID=None)
     return g

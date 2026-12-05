@@ -1,0 +1,22 @@
+# RDFS in the style of schema.org: rdfs:Class and rdf:Property, schema:domainIncludes, superseded terms.
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix to: <https://example.org/test/ontology/> .
+
+to:Shipment a rdfs:Class ;
+    rdfs:label "Shipment" ;
+    rdfs:comment "Goods sent together from one place to another." ;
+    rdfs:subClassOf schema:Thing ;
+    schema:isPartOf <https://example.org/test/ontology> .
+
+to:weight a rdf:Property ;
+    rdfs:label "weight" ;
+    rdfs:comment "The weight of the shipment, in kilograms." ;
+    schema:domainIncludes to:Shipment ;
+    schema:rangeIncludes schema:Number , schema:QuantitativeValue ;
+    schema:supersededBy to:grossWeight .
+
+to:grossWeight a rdf:Property ;
+    rdfs:label "gross weight"@en ;
+    schema:domainIncludes to:Shipment .

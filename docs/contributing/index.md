@@ -40,5 +40,6 @@ so keep their output in the page in step.
 - Plain words and short sentences; say what to do, not only what is wrong.
 - [Diátaxis](https://diataxis.fr/): a tutorial teaches, a guide does one task, a concept explains, the
   reference describes. Don't mix them on one page; link instead.
-- A change that people notice comes with a line in the [changelog](changelog.md) and an update to the
+- Changes to the website or the editor get a [usability test](usability-tests.md) with five new people.
+- A change that people notice comes with a line in the [changelog](../changelog.md) and an update to the
   pages it affects.

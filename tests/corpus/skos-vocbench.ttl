@@ -1,0 +1,40 @@
+# SKOS as thesaurus tools export it: several languages, hidden labels, notations, every kind of note,
+# mappings, dates and creators, explicit narrower links and a broader link to another scheme.
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dct: <http://purl.org/dc/terms/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix t: <https://example.org/test/> .
+
+t:container a skos:Concept ;
+    skos:prefLabel "Container"@en , "Container"@nl , "Behälter"@de , "Conteneur"@fr ;
+    skos:altLabel "Shipping container"@en , "Zeecontainer"@nl ;
+    skos:hiddenLabel "contianer"@en ;
+    skos:notation "C-01"^^<https://example.org/test/codes> , "4711" ;
+    skos:definition "A large standardised box for transporting goods."@en ;
+    skos:scopeNote "Not for parcels."@en ;
+    skos:note "Imported from the 2019 thesaurus."@en ;
+    skos:changeNote "Definition shortened."@en ;
+    skos:historyNote "Introduced in 2015."@en ;
+    skos:editorialNote "Check the German label."@en ;
+    skos:example "A 40-foot high-cube container."@en ;
+    skos:inScheme t:fleet ;
+    skos:topConceptOf t:fleet ;
+    skos:narrower t:reefer ;
+    skos:exactMatch <http://www.wikidata.org/entity/Q178512> ;
+    skos:closeMatch <https://example.com/other#box> ;
+    dct:created "2015-03-01"^^xsd:date ;
+    dct:modified "2024-11-20T10:15:00Z"^^xsd:dateTime ;
+    dct:creator "Thesaurus team" ;
+    dct:source <https://www.iso.org/standard/59673.html> .
+
+t:reefer a skos:Concept ;
+    skos:prefLabel "Reefer"@en ;
+    skos:altLabel "Refrigerated container"@en ;
+    skos:definition """A container that keeps its contents cold.
+It needs a power supply."""@en ;
+    skos:inScheme t:fleet ;
+    skos:broader t:container ;
+    skos:broadMatch <http://www.wikidata.org/entity/Q178512> ;
+    skos:related t:truck ;
+    owl:deprecated false .

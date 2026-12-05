@@ -73,7 +73,7 @@ nav = [
     "reference/labels-and-forms.md",
   ] },
   { "Changelog" = "changelog.md" },
-  { "Contributing" = "contributing.md" },
+  { "Contributing" = ["contributing/index.md", "contributing/usability-tests.md"] },
 ]
 
 [project.theme]

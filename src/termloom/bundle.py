@@ -130,7 +130,12 @@ def read_edited(path: Path) -> Graph:
         if fmt == "xml" and text.lstrip().startswith("<?xml") and "<Ontology" in text[:2000]:
             raise BundleError("This is OWL/XML, which termloom can't read. In Protégé choose File > Save as > "
                               "'Turtle Syntax' (or 'RDF/XML Syntax').")
-        return parse_turtle(text, str(path)) if fmt == "turtle" else Graph().parse(data=text, format=fmt)
+        if fmt == "turtle":
+            return parse_turtle(text, str(path))
+        from .turtle import keep_literals
+
+        keep_literals()
+        return Graph().parse(data=text, format=fmt)
     except BundleError:
         raise
     except Exception as e:
