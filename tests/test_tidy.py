@@ -120,14 +120,14 @@ def test_a_term_described_in_two_files_is_brought_together(config):
     assert not {i.rule for i in validate(load_project(config))}
 
 
-def test_what_isnt_a_term_stays_where_it_is_and_is_reported(config):
-    """OWL classes have no home yet; when termloom supports them, tidy will place them too."""
+def test_what_has_no_home_stays_where_it_is_and_is_reported(config):
+    """A class under base_iri but outside the ontology's namespace has no home."""
     root = config.root
     combine(root, ["truck", "van"], "vehicles.ttl",
             extra=f"\n@prefix owl: <{OWL}> .\n<{T}Vehicle> a owl:Class .\n")
     p = plan(config)
     left = p.left[root / FLEET / "vehicles.ttl"]
-    assert len(left) == 1 and "not a term or a module" in left[0]
+    assert len(left) == 1 and "outside the ontology's namespace" in left[0]
     apply(config, p)
     rest = Graph().parse(root / FLEET / "vehicles.ttl")
     assert set(rest) == {(URIRef(T + "Vehicle"), RDF.type, OWL.Class)}
@@ -262,3 +262,32 @@ def test_a_term_in_a_module_level_folder_is_moved_out(config):
     (root / FLEET / "_ontology").mkdir()
     (root / FLEET / "truck.ttl").rename(root / FLEET / "_ontology" / "truck.ttl")
     assert [m.target.name for m in plan(config).moves] == ["truck.ttl"]
+
+
+ONTO = f"""@prefix owl: <{OWL}> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix t: <{T}> .
+@prefix to: <{T}ontology/> .
+"""
+
+
+def test_classes_and_properties_go_to_the_modules_ontology_folder(config):
+    root = config.root
+    (root / FLEET / "model.ttl").write_text(ONTO + """
+to:Vehicle a owl:Class ; rdfs:label "Vehicle"@en ; rdfs:isDefinedBy t:fleet .
+to:Truck a owl:Class ; rdfs:label "Truck"@en ; rdfs:isDefinedBy t:fleet ;
+    rdfs:subClassOf to:Vehicle, [ a owl:Restriction ; owl:onProperty to:hasDriver ; owl:someValuesFrom to:Vehicle ] .
+to:hasDriver a owl:ObjectProperty ; rdfs:label "has driver"@en ; rdfs:isDefinedBy t:fleet .
+[] a owl:AllDisjointClasses ; owl:members ( to:Vehicle to:Truck ) .
+to:Orphan a owl:Class ; rdfs:label "Orphan"@en .
+""")
+    p = plan(config)
+    apply(config, p)
+    assert files(root) == ["_ontology.ttl", "_ontology/Truck.ttl", "_ontology/Vehicle.ttl", "_ontology/hasDriver.ttl",
+                           "_scheme.ttl", "driver.ttl", "model.ttl", "truck.ttl", "van.ttl", "vehicle.ttl"]
+    assert "owl:someValuesFrom" in (root / FLEET / "_ontology/Truck.ttl").read_text()  # the restriction goes along
+    assert "AllDisjointClasses" in (root / FLEET / "_ontology.ttl").read_text()
+    rest = (root / FLEET / "model.ttl").read_text()
+    assert "Orphan" in rest and "Truck" not in rest  # no module: stays, and is reported
+    assert "no module (rdfs:isDefinedBy)" in p.left[root / FLEET / "model.ttl"][0]
+    assert plan(load_config(root)).empty

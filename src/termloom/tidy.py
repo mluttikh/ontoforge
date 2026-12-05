@@ -38,6 +38,10 @@ from .project import LoadedProject, is_shape_file, load_project
 from .turtle import serialize
 
 
+ONTOLOGY_DIR = "_ontology"  # <module>/_ontology/<Id>.ttl: one class or property each
+ONTOLOGY_FILE = "_ontology.ttl"  # <module>/_ontology.ttl: axioms about no single class
+
+
 class TidyError(Exception):
     pass
 
@@ -66,11 +70,24 @@ class TidyPlan:
 
 def home(config: Config, data: Graph, s) -> tuple[Path | None, str]:
     """The home file of subject `s` (relative to the project root), or None with the reason."""
+    from .config import ID_PATTERN
+    from .ontology import in_namespace, is_class, local_id, module_of, property_kind
+
     for m in config.modules:
         if s == URIRef(config.scheme_iri(m.id)):
             return Path(m.path) / SCHEME_FILE, ""
+    if (s, RDF.type, SKOS.Concept) not in data and (is_class(data, s) or property_kind(data, s)):
+        if not in_namespace(config, s):
+            return None, f"it is a class or property outside the ontology's namespace ({config.ontology_ns})"
+        rid = local_id(config, s)
+        if not ID_PATTERN.fullmatch(rid):
+            return None, "its identifier can't be a file name"
+        module = module_of(config, data, s)
+        if module is None:
+            return None, "it has no module (rdfs:isDefinedBy)"
+        return Path(module.path) / ONTOLOGY_DIR / f"{rid}.ttl", ""
     if (s, RDF.type, SKOS.Concept) not in data:
-        return None, "not a term or a module; termloom doesn't place these yet"
+        return None, "not a term, class, property or module; termloom doesn't place these"
     iri = str(s)
     if not iri.startswith(config.base_iri):
         return None, f"its identifier isn't under {config.base_iri}"
@@ -133,13 +150,44 @@ def plan(config: Config, modules: list[str] | None = None, project: LoadedProjec
     selected = [Path(config.module(m).path) for m in modules] if modules else None
     homes: dict = {}
 
+    def allowed(h: Path | None) -> bool:
+        return h is not None and (selected is None or any(m in h.parents for m in selected))
+
     def home_of(s) -> tuple[Path | None, str]:
         if s not in homes:
             h, why = home(config, project.data, s)
-            if h is not None and selected is not None and not any(m in h.parents for m in selected):
+            if h is not None and not allowed(h):
                 h, why = None, "its module wasn't selected"
             homes[s] = (h, why)
         return homes[s]
+
+    def axiom_home(g: Graph, b: BNode) -> Path | None:
+        """An axiom about no single resource (owl:AllDisjointClasses, ...) goes to the _ontology.ttl of the
+        module its classes and properties belong to, if they all belong to one."""
+        from .ontology import in_namespace, is_class, module_of, property_kind
+
+        top, seen = b, set()
+        while top not in seen:
+            seen.add(top)
+            up = [x for x in g.subjects(None, top) if isinstance(x, BNode)]
+            if not up:
+                break
+            top = up[0]
+        named, todo, visited = set(), [top], set()
+        while todo:
+            n = todo.pop()
+            if n in visited:
+                continue
+            visited.add(n)
+            for o in g.objects(n):
+                (todo.append(o) if isinstance(o, BNode) else named.add(o))
+        data = project.data
+        mods = {m.id: m for x in named if in_namespace(config, x) and (is_class(data, x) or property_kind(data, x))
+                and (m := module_of(config, data, x)) is not None}
+        if len(mods) != 1:
+            return None
+        h = Path(next(iter(mods.values())).path) / ONTOLOGY_FILE
+        return h if allowed(h) else None
 
     def module_level(path: Path) -> bool:  # _ontology.ttl, _ontology/...: not tidy's business yet
         module = config.module_for_path(path)
@@ -161,7 +209,7 @@ def plan(config: Config, modules: list[str] | None = None, project: LoadedProjec
                     result.problems.append(f"{path.relative_to(root)}: a blank node is shared by {names}, which "
                                            "belong in different files. Give each its own copy first.")
                     continue
-                dest = next(iter(dests), None)
+                dest = next(iter(dests), None) if dests else axiom_home(g, s)
             else:
                 dest, why = home_of(s)
                 entry = f"{project.describe(s)}: {why}"

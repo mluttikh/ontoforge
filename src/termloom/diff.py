@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from rdflib import BNode, Literal, URIRef
-from rdflib.namespace import RDF, SKOS
+from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS
 
 from .namespaces import STATUS_NAMES
 from .project import LoadedProject
@@ -23,7 +23,23 @@ FIELD_NAMES = {
     SKOS.topConceptOf: "top term of",
     SKOS.exactMatch: "exact match",
     SKOS.closeMatch: "close match",
+    RDFS.label: "name",
+    RDFS.comment: "comment",
+    RDFS.subClassOf: "superclass",
+    OWL.equivalentClass: "same as",
+    OWL.disjointWith: "disjoint with",
+    RDFS.domain: "domain",
+    RDFS.range: "range",
+    RDFS.subPropertyOf: "superproperty",
+    OWL.inverseOf: "inverse",
+    RDFS.isDefinedBy: "module",
+    DCTERMS.subject: "models the term",
+    RDF.type: "type",
 }
+
+
+class Expression(str):
+    """A class expression (an OWL restriction, a union, ...) in words, standing in for its blank node."""
 
 
 @dataclass
@@ -35,10 +51,17 @@ class SubjectChange:
 
 
 def _snapshot(project: LoadedProject) -> dict[URIRef, dict]:
+    """Every named resource's statements. Blank nodes (restrictions) are compared as words."""
+    from .ontology import describe
+
     snap: dict[URIRef, dict] = {}
+    lang = project.config.default_language
     for s, p, o in project.data:
-        if isinstance(s, URIRef) and not isinstance(o, BNode):
-            snap.setdefault(s, {}).setdefault(p, set()).add(o)
+        if not isinstance(s, URIRef):
+            continue
+        if isinstance(o, BNode):
+            o = Expression(describe(project.data, o, lang, name=project.label))
+        snap.setdefault(s, {}).setdefault(p, set()).add(o)
     return snap
 
 
@@ -86,6 +109,8 @@ class ChangeItem:
 
 
 def _show(project: LoadedProject, o) -> str:
+    if isinstance(o, Expression):
+        return str(o)
     if isinstance(o, Literal):
         return f"\"{o}\"" + (f" ({o.language})" if o.language else "")
     if o in STATUS_NAMES:
@@ -100,11 +125,17 @@ def _field_name(project: LoadedProject, p) -> str:
 
 
 def _entity(project: LoadedProject, s) -> str:
+    from .ontology import is_class, property_kind
+
     types = set(project.data.objects(s, RDF.type))
     if SKOS.ConceptScheme in types:
         return "module"
     if SKOS.Concept in types:
         return "term"
+    if is_class(project.data, s):
+        return "class"
+    if property_kind(project.data, s):
+        return "property"
     return "resource"
 
 
@@ -115,16 +146,23 @@ def describe_changes(base: LoadedProject, head: LoadedProject, changes: list[Sub
         item = ChangeItem(ch.kind, _entity(project, ch.subject), ch.subject,
                           project.label(ch.subject), project.curie(ch.subject))
         if ch.kind == "added":
-            item.parents = sorted(_show(head, o) for o in ch.added.get(SKOS.broader, set()))
-            defs = [o for o in ch.added.get(SKOS.definition, set()) if o.language in (None, head.config.default_language)]
+            parents = ch.added.get(SKOS.broader, set()) | {o for o in ch.added.get(RDFS.subClassOf, set())
+                                                           if isinstance(o, URIRef)}
+            item.parents = sorted(_show(head, o) for o in parents)
+            defs = [o for p in (SKOS.definition, RDFS.comment) for o in ch.added.get(p, set())
+                    if isinstance(o, Literal) and o.language in (None, head.config.default_language)]
             item.definition = str(defs[0]) if defs else ""
         elif ch.kind == "changed":
-            for p in sorted(set(ch.added) | set(ch.removed), key=lambda p: _field_name(head, p)):
-                item.fields.append(FieldChange(
-                    _field_name(head, p),
-                    sorted(_show(base, o) for o in ch.removed.get(p, set())),
-                    sorted(_show(head, o) for o in ch.added.get(p, set())),
-                ))
+            fields: dict[str, tuple[list, list]] = {}
+            for p in set(ch.added) | set(ch.removed):
+                for is_rule in (False, True):  # restrictions are rules, not superclasses
+                    old = [o for o in ch.removed.get(p, set()) if isinstance(o, Expression) == is_rule]
+                    new = [o for o in ch.added.get(p, set()) if isinstance(o, Expression) == is_rule]
+                    if old or new:
+                        name = "rule" if is_rule and p == RDFS.subClassOf else _field_name(head, p)
+                        fields[name] = (sorted(_show(base, o) for o in old), sorted(_show(head, o) for o in new))
+            for name in sorted(fields):
+                item.fields.append(FieldChange(name, *fields[name]))
         items.append(item)
     return items
 

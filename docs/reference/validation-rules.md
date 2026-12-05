@@ -26,7 +26,19 @@
 | `foreign-iri` | warning | A term's identifier doesn't start with the project's `base_iri`. | Use an identifier under `base_iri`, or check `base_iri` in `ontology.yaml`. |
 | `related-and-broader` | warning | Two terms are both related and in the same branch of the hierarchy, which SKOS doesn't allow. | Keep either the related link or the hierarchy. |
 | `split-definition` | warning | One term is described in more than one file. | Keep one file per term. |
-| `wrong-folder` | warning | A term is stored in one module's folder but belongs to another module. | Move the file, or correct `skos:inScheme`. |
+| `wrong-folder` | warning | A term, class or property is stored in one module's folder but belongs to another module. | Move the file (`termloom tidy` does), or correct `skos:inScheme` or `rdfs:isDefinedBy`. |
+| `class-name` | error | A class or property has no name (`rdfs:label`) in the default language. | Add an `rdfs:label`. |
+| `class-definition` | warning | A class or property has no definition (`skos:definition` or `rdfs:comment`). | Add a definition: for a class, what every member of it is. |
+| `class-module` | error | A class or property doesn't say which module it belongs to. | Add `rdfs:isDefinedBy` with the module's IRI (`termloom add-class` and `add-property` do). |
+| `unknown-class` | error | A class or property refers to a class of this ontology that doesn't exist (as superclass, domain, range or in a restriction). | Add the class with `termloom add-class`, or correct the reference. |
+| `unknown-property` | error | A class or property refers to a property of this ontology that doesn't exist. | Add the property with `termloom add-property`, or correct the reference. |
+| `unknown-term` | error | A class models a term (`dcterms:subject`) that doesn't exist. | Point to an existing term, or remove the link. |
+| `range-kind` | error | An object property has a datatype as its range, or a datatype property a class. | Change the kind of property, or the range. |
+| `class-loop` | error | Subclass links form a loop, so a class is (indirectly) a subclass of itself. | Remove one of the subclass links in the loop; for classes that mean the same, use `owl:equivalentClass`. |
+| `duplicate-class-name` | warning | Two classes, or two properties, in the same module have the same name. | Rename one, or merge them. |
+| `concept-as-class` | warning | A resource is both a term (`skos:Concept`) and a class or property. | Keep them apart: `termloom add-class --term &lt;id&gt;` makes a class that is linked to the term. |
+| `class-namespace` | warning | A class or property has an identifier under `base_iri` but outside the ontology's namespace (`ontology.iri`). | Give it an identifier in the ontology's namespace. |
+| `ontology-header` | warning | A file contains an `owl:Ontology` header. | Remove it: termloom makes the header from `ontology` in `ontology.yaml` when publishing. |
 
 ## The SHACL rules of a new project
 

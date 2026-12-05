@@ -163,3 +163,18 @@ def test_local_editor_refuses_a_new_file_differing_only_in_case(local_server, co
     status, result = call(local_server + "/edit/api/file", "PUT", {"path": path, "text": text, "sha": None}, {"X-Termloom": "1"})
     assert status == 409 and "differs only in upper/lower case" in result["message"]
     assert [p.name for p in (config.root / "vocab/fleet").iterdir() if p.name.lower() == "truck.ttl"] == ["truck.ttl"]
+
+
+def test_browser_formatter_matches_termloom_fmt_for_classes_and_properties(config):
+    """The editor doesn't edit classes yet, but it rewrites files with the same writer as everything else."""
+    from termloom.ontology import add_class, add_property
+
+    add_class(config, "fleet", term="truck")
+    add_class(config, "fleet", "Person", definition="A human being.", subclass_of=["schema:Person"])
+    add_property(config, "fleet", "has driver", domain=["Truck"], range="Person", definition="Who drives it.")
+    add_property(config, "fleet", "has weight", domain=["Truck"], range="number", definition="In kilograms.")
+    root = config.root
+    files = {str(p.relative_to(root)): p.read_text(encoding="utf-8") for p in (root / "vocab/fleet/_ontology").glob("*.ttl")}
+    result = run_js(config, files)["files"]
+    for path, text in files.items():
+        assert result[path]["text"] == format_text(config, text) == text, path

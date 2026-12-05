@@ -14,6 +14,7 @@ from rdflib import BNode, Graph, URIRef
 from rdflib.namespace import OWL, RDF, SKOS
 
 from .config import Config, Module
+from .ontology import is_class, module_of, property_kind
 from .fmt import prefixes_for
 from .project import IGNORED_DIRS
 from .turtle import parse_turtle, serialize
@@ -47,9 +48,15 @@ def check_output(config: Config, out: Path) -> None:
 
 
 def merge(config: Config, modules: list[str] | None = None) -> str:
+    """With classes or properties, the file gets the ontology's header too, so ontology tools show its IRI
+    (split leaves the header out again: it is made from ontology.yaml)."""
+    from .ontology import classes, header, properties
+
     g = Graph()
     for path in _files(config, _modules(config, modules)):
         g += parse_turtle(path.read_text(encoding="utf-8"), str(path))
+    if classes(config, g) or properties(config, g):
+        g += header(config)
     return serialize(g, prefixes_for(config, g), config.languages)
 
 
@@ -101,7 +108,9 @@ def _normalise(config: Config, g: Graph, result: SplitResult) -> Graph:
     for s in sorted(set(g.subjects(RDF.type, OWL.Ontology)), key=str):
         result.ignored.append(f"the ontology header {s}")
         g.remove((s, None, None))
-    for s in sorted({s for s in g.subjects() if isinstance(s, URIRef) and not str(s).startswith(base)}, key=str):
+    ns = config.ontology_ns
+    for s in sorted({s for s in g.subjects() if isinstance(s, URIRef) and not str(s).startswith((base, ns))},
+                    key=str):
         result.ignored.append(f"statements about {s}")
         g.remove((s, None, None))
     return g
@@ -151,8 +160,10 @@ def split(config: Config, edited: Graph | str, modules: list[str] | None = None,
                                        f"{path.relative_to(config.root)}); merge them by hand first.")
             owner[s] = path
 
-    # New subjects: terms go into their module (by skos:inScheme), a module's scheme into its scheme file.
+    # New subjects: terms go into their module (by skos:inScheme), a module's scheme into its scheme file,
+    # classes and properties into the module's _ontology/ (by rdfs:isDefinedBy).
     from .authoring import SCHEME_FILE
+    from .tidy import ONTOLOGY_FILE, home
 
     scheme_module = {URIRef(config.scheme_iri(m.id)): m for m in mods}
     other_schemes = {URIRef(config.scheme_iri(m.id)) for m in config.modules} - set(scheme_module)
@@ -161,6 +172,15 @@ def split(config: Config, edited: Graph | str, modules: list[str] | None = None,
         name = _curie(config, s)
         if s in scheme_module:
             path = config.root / scheme_module[s].path / SCHEME_FILE
+        elif (s, RDF.type, SKOS.Concept) not in edited and (is_class(edited, s) or property_kind(edited, s)):
+            target, why = home(config, edited, s)
+            if target is None:
+                result.problems.append(f"{name}: {why}.")
+                continue
+            if not any(Path(m.path) in target.parents for m in mods):
+                result.problems.append(f"{name} belongs to another module; merge and split that module too.")
+                continue
+            path = config.root / target
         elif (s, RDF.type, SKOS.Concept) in edited:
             schemes = set(edited.objects(s, SKOS.inScheme)) | set(edited.objects(s, SKOS.topConceptOf))
             targets = [scheme_module[x] for x in schemes if x in scheme_module]
@@ -175,16 +195,28 @@ def split(config: Config, edited: Graph | str, modules: list[str] | None = None,
                 continue
             path = config.root / targets[0].term_file(cid)
         else:
-            result.problems.append(f"{name} is neither a term (skos:Concept) nor a module's scheme, so it has no "
+            result.problems.append(f"{name} is neither a term, a class, a property nor a module, so it has no "
                                    "file to go into. Remove it, or add it to a file by hand.")
             continue
         new_files.setdefault(path, []).append(s)
     reachable = set()
     for s in set(owner) | {s for subs in new_files.values() for s in subs}:
         reachable |= {x for x in _closure(edited, s).subjects()}
-    for b in {s for s in edited.subjects() if isinstance(s, BNode)} - reachable:
-        result.problems.append(f"A blank node ({', '.join(sorted(edited.qname(p) for p in set(edited.predicates(b))))}) "
-                               "is not attached to any term.")
+    # Axioms about no single resource (owl:AllDisjointClasses, ...) go to their module's _ontology.ttl.
+    axioms: dict[Path, Graph] = {}
+    loose = {s for s in edited.subjects() if isinstance(s, BNode)} - reachable
+    tops = {b for b in loose if not any(isinstance(x, BNode) and x in loose for x in edited.subjects(None, b))}
+    for b in sorted(tops, key=str):
+        closure = _closure(edited, b)
+        named = {o for o in closure.objects() if isinstance(o, URIRef)
+                 and (is_class(edited, o) or property_kind(edited, o))}
+        modules_ = {m.id: m for o in named if (m := module_of(config, edited, o)) is not None and m in mods}
+        if len(modules_) != 1:
+            result.problems.append(f"A blank node ({', '.join(sorted(edited.qname(p) for p in set(edited.predicates(b))))}) "
+                                   "is not attached to any term, and its classes don't belong to one module.")
+            continue
+        target = config.root / next(iter(modules_.values())).path / ONTOLOGY_FILE
+        axioms.setdefault(target, Graph()).__iadd__(closure)
     for path, subjects in new_files.items():
         if path.exists() and path not in current:
             result.problems.append(f"{path.relative_to(config.root)} already exists but is not part of this merge.")
@@ -206,7 +238,7 @@ def split(config: Config, edited: Graph | str, modules: list[str] | None = None,
     # The new content of every file.
     writes: dict[Path, str] = {}
     for path, (old_text, named) in current.items():
-        g = Graph()
+        g = Graph() + axioms.pop(path, Graph())
         for s in named + new_files.get(path, []):
             g += _closure(edited, s)
         if len(g) == 0:
@@ -216,10 +248,12 @@ def split(config: Config, edited: Graph | str, modules: list[str] | None = None,
         if new_text != old_text:
             writes[path] = new_text
             result.changed.append(path)
+    for path in axioms:  # a module's first _ontology.ttl
+        new_files.setdefault(path, [])
     for path, subjects in new_files.items():
         if path in current:
             continue
-        g = Graph()
+        g = Graph() + axioms.get(path, Graph())
         for s in subjects:
             g += _closure(edited, s)
         writes[path] = serialize(g, prefixes_for(config, g), config.languages)

@@ -74,6 +74,53 @@ termloom add --module MODULE --label LABEL [--id ID] [--definition DEFINITION] [
 | `--status` `STATUS` | The term's status. One of: `draft`, `approved`, `deprecated`, `withdrawn`. Default: `draft`. |
 | `--overwrite` | Replace the term's file if it exists. |
 
+## add-class
+
+Add an OWL class to a module's ontology.
+
+Writes &lt;module&gt;/_ontology/&lt;Id&gt;.ttl. With --term the class models that term: it gets the term's names and definitions unless you give them, and a link to it.
+
+```
+termloom add-class --module MODULE [--label LABEL] [--term TERM] [--id ID] [--definition \
+    DEFINITION] [--subclass-of SUBCLASS_OF] [--status {draft,approved,deprecated,withdrawn}]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `--module` `MODULE` | Module the class belongs to. |
+| `--label` `LABEL` | The class's name, e.g. Pallet (default: the term's name) |
+| `--term` `TERM` | The term (id or name) the class models, e.g. pallet. |
+| `--id` `ID` | Identifier (default: made from the name, e.g. PalletJack) |
+| `--definition` `DEFINITION` | What every member of the class is. |
+| `--subclass-of` `SUBCLASS_OF` | A broader class: id, name, prefix:name or IRI. Can be given more than once. |
+| `--status` `STATUS` | The class's status. One of: `draft`, `approved`, `deprecated`, `withdrawn`. Default: `draft`. |
+
+## add-property
+
+Add an OWL property to a module's ontology.
+
+Writes &lt;module&gt;/_ontology/&lt;id&gt;.ttl. An object property links things (a truck has a driver); a datatype property holds a value (a pallet has a weight).
+
+```
+termloom add-property --module MODULE --label LABEL [--id ID] [--kind \
+    {object,datatype,annotation}] [--definition DEFINITION] [--domain DOMAIN] [--range RANGE] \
+    [--subproperty-of SUBPROPERTY_OF] [--inverse-of INVERSE_OF] [--status \
+    {draft,approved,deprecated,withdrawn}]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `--module` `MODULE` | Module the property belongs to. |
+| `--label` `LABEL` | The property's name, e.g. has driver. |
+| `--id` `ID` | Identifier (default: made from the name, e.g. hasDriver) |
+| `--kind` `KIND` | Default: datatype when the range is a datatype, else object. One of: `object`, `datatype`, `annotation`. |
+| `--definition` `DEFINITION` | What the property means. |
+| `--domain` `DOMAIN` | The class whose members have this property. Can be given more than once. |
+| `--range` `RANGE` | A class, or a datatype: text, number, whole number, yes/no, date, date and time, link, or xsd:... |
+| `--subproperty-of` `SUBPROPERTY_OF` | A broader property. Can be given more than once. |
+| `--inverse-of` `INVERSE_OF` | The property in the other direction (object properties) |
+| `--status` `STATUS` | The property's status. One of: `draft`, `approved`, `deprecated`, `withdrawn`. Default: `draft`. |
+
 ## import-csv
 
 Import terms from a spreadsheet (CSV)

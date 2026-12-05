@@ -41,6 +41,15 @@ Every project has one `ontology.yaml` in its root folder. Unknown keys are ignor
 | `feedback.endpoint` | `""` | Address of the feedback bot. When set, the website's buttons open a form on the page itself; when empty, they open GitHub's issue forms. |
 | `feedback.turnstile_site_key` | `""` | Optional Cloudflare Turnstile site key, for spam protection on the website's forms. |
 
+## Ontology (OWL classes and properties)
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `ontology.iri` | `&lt;base_iri&gt;ontology/` | Namespace of the ontology's classes and properties: a class's IRI is this + its id, e.g. `…/def/ontology/Pallet`. Must end with `/` or `#`. Choose it before adding the first class. |
+| `ontology.prefix` | `&lt;prefix&gt;o` | Short name for `ontology.iri`, such as `acmeo` in `acmeo:Pallet`. |
+| `ontology.title` | `&lt;title&gt; ontology` | The ontology's name, in the generated `owl:Ontology` header. |
+| `ontology.imports` | `[]` | IRIs of other ontologies this one imports (`owl:imports`), such as `https://www.w3.org/ns/org`. |
+
 ## Modules
 
 `modules` is a list; each module has these keys.

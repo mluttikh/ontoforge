@@ -1,0 +1,182 @@
+"""OWL classes and properties: adding them, checking them, and the round trip through ontology tools."""
+
+import pytest
+from rdflib import Graph, Literal, URIRef
+from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS
+
+from termloom.bundle import merge, split
+from termloom.cli import main
+from termloom.config import ConfigError, load_config
+from termloom.ontology import OntologyError, add_class, add_property, class_id, describe, property_id
+from termloom.project import load_project
+from termloom.validate import validate
+
+T = "https://example.org/test/"
+OT = T + "ontology/"
+ONTO = "vocab/fleet/_ontology"
+
+
+def issues(config):
+    return {(i.rule, i.severity) for i in validate(load_project(config))}
+
+
+@pytest.fixture
+def model(config):
+    """Vehicle and Truck model the terms; a driver; a weight."""
+    add_class(config, "fleet", term="vehicle")
+    add_class(config, "fleet", term="truck", subclass_of=["Vehicle"])
+    add_class(config, "fleet", "Person", definition="A human being.", subclass_of=["schema:Person"])
+    add_property(config, "fleet", "has driver", definition="Who drives it.", domain=["Vehicle"], range="Person")
+    add_property(config, "fleet", "has weight", definition="In kilograms.", domain=["Vehicle"], range="number")
+    return config
+
+
+def test_ids_follow_owl_conventions():
+    assert class_id("Pallet jack") == "PalletJack" and class_id("café") == "Cafe"
+    assert property_id("has weight") == "hasWeight" and property_id("Weight in kg") == "weightInKg"
+
+
+def test_classes_and_properties_get_their_own_files(model):
+    from rdflib.namespace import XSD
+
+    root = model.root
+    assert sorted(p.name for p in (root / ONTO).iterdir()) == [
+        "Person.ttl", "Truck.ttl", "Vehicle.ttl", "hasDriver.ttl", "hasWeight.ttl"]
+    g = Graph().parse(root / ONTO / "Truck.ttl")
+    truck = URIRef(OT + "Truck")
+    assert (truck, RDF.type, OWL.Class) in g and (truck, RDFS.subClassOf, URIRef(OT + "Vehicle")) in g
+    assert (truck, DCTERMS.subject, URIRef(T + "truck")) in g  # models the term, doesn't replace it
+    assert (truck, RDFS.isDefinedBy, URIRef(T + "fleet")) in g
+    assert (truck, RDFS.label, Literal("Vrachtwagen", lang="nl")) in g  # names and definitions come from the term
+    assert any(str(o).startswith("A large motor vehicle") for o in g.objects(truck, SKOS.definition))
+    assert (URIRef(OT + "Person"), RDFS.subClassOf, URIRef("https://schema.org/Person")) in Graph().parse(
+        root / ONTO / "Person.ttl")
+    weight = Graph().parse(root / ONTO / "hasWeight.ttl")
+    assert (URIRef(OT + "hasWeight"), RDF.type, OWL.DatatypeProperty) in weight
+    assert (URIRef(OT + "hasWeight"), RDFS.range, XSD.decimal) in weight
+    assert (URIRef(OT + "hasDriver"), RDF.type, OWL.ObjectProperty) in Graph().parse(root / ONTO / "hasDriver.ttl")
+    assert not issues(model)
+    assert main(["-C", str(root), "fmt", "--check"]) == 0
+
+
+@pytest.mark.parametrize("call, message", [
+    (lambda c: add_class(c, "fleet", "Vehicle"), "already a class or property 'Vehicle'"),
+    (lambda c: add_class(c, "fleet", "vehicle", id="vehicle"), "differs only in upper/lower case"),
+    (lambda c: add_class(c, "fleet", "Bus", subclass_of=["Spaceship"]), "Cannot find a class called 'Spaceship'"),
+    (lambda c: add_property(c, "fleet", "weight", kind="object", range="number"), "is a datatype"),
+    (lambda c: add_property(c, "fleet", "load", kind="datatype", range="Vehicle"), "is a class"),
+    (lambda c: add_property(c, "fleet", "size", range="number", inverse_of="has driver"), "Only object properties"),
+])
+def test_mistakes_are_refused(model, call, message):
+    with pytest.raises(OntologyError, match=message):
+        call(model)
+
+
+def test_the_ontology_namespace_is_configurable(config):
+    path = config.root / "ontology.yaml"
+    path.write_text(path.read_text() + "\nontology:\n  iri: https://example.org/onto#\n  prefix: ex\n")
+    cfg = load_config(config.root)
+    assert cfg.class_iri("Truck") == "https://example.org/onto#Truck" and cfg.ontology_iri == "https://example.org/onto"
+    add_class(cfg, "fleet", "Truck")
+    assert "ex:Truck" in (cfg.root / ONTO / "Truck.ttl").read_text()
+    path.write_text(path.read_text().replace("https://example.org/onto#", T))
+    with pytest.raises(ConfigError, match="must differ from base_iri"):
+        load_config(config.root)
+
+
+def test_validation_explains_ontology_mistakes(model):
+    from rdflib.namespace import XSD
+
+    root = model.root
+    (root / ONTO / "Broken.ttl").write_text(f"""
+@prefix owl: <{OWL}> . @prefix rdfs: <{RDFS}> . @prefix dcterms: <{DCTERMS}> .
+@prefix xsd: <{XSD}> . @prefix skos: <{SKOS}> . @prefix t: <{T}> . @prefix to: <{OT}> .
+to:Wagon a owl:Class ; rdfs:subClassOf to:Cart, [ a owl:Restriction ; owl:onProperty to:pulls ;
+    owl:someValuesFrom to:Cart ] ; dcterms:subject t:nothing .
+to:Cart a owl:Class ; rdfs:label "Cart"@en ; rdfs:subClassOf to:Wagon ; rdfs:isDefinedBy t:fleet .
+to:hasName a owl:ObjectProperty ; rdfs:label "has name"@en ; rdfs:range xsd:string ; rdfs:isDefinedBy t:fleet .
+to:carries a owl:DatatypeProperty ; rdfs:label "carries"@en ; rdfs:range to:Cart ; rdfs:isDefinedBy t:fleet .
+to:Lorry a owl:Class ; rdfs:label "Truck"@en ; rdfs:isDefinedBy t:fleet ; skos:definition "x"@en .
+t:Shed a owl:Class .
+<{OT[:-1]}> a owl:Ontology .
+""")
+    found = issues(model)
+    for rule in ("class-name", "class-module", "class-loop", "unknown-term", "unknown-property", "range-kind"):
+        assert (rule, "error") in found, rule
+    for rule in ("class-definition", "duplicate-class-name", "class-namespace", "ontology-header"):
+        assert (rule, "warning") in found, rule
+    messages = [i.message for i in validate(load_project(model))]
+    assert any("refers to a property that does not exist: to:pulls" in m for m in messages)
+    assert any("holds a value (a datatype property), but its range Cart is a class" in m for m in messages)
+
+
+def test_a_term_that_is_also_a_class_is_flagged(config):
+    path = config.root / "vocab/fleet/truck.ttl"
+    path.write_text(path.read_text().replace("a skos:Concept", "a skos:Concept, owl:Class").replace(
+        "@prefix", f"@prefix owl: <{OWL}> .\n@prefix", 1))
+    assert ("concept-as-class", "warning") in issues(config)
+
+
+def test_restrictions_are_put_in_words():
+    g = Graph().parse(data=f"""@prefix owl: <{OWL}> . @prefix rdfs: <{RDFS}> . @prefix to: <{OT}> .
+to:hasWheel rdfs:label "has wheel"@en . to:Wheel rdfs:label "Wheel"@en . to:Truck rdfs:label "Truck"@en .
+to:Van rdfs:label "Van"@en .
+to:X rdfs:subClassOf
+  [ owl:onProperty to:hasWheel ; owl:someValuesFrom to:Wheel ],
+  [ owl:onProperty to:hasWheel ; owl:minQualifiedCardinality 4 ; owl:onClass to:Wheel ],
+  [ owl:unionOf ( to:Truck to:Van ) ],
+  [ owl:onProperty to:hasWheel ; owl:allValuesFrom [ owl:complementOf to:Truck ] ] .
+""", format="turtle")
+    texts = sorted(describe(g, o, "en") for o in g.objects(URIRef(OT + "X"), RDFS.subClassOf))
+    assert texts == ["Truck or Van", "has wheel: at least 4 Wheel", "has wheel: at least one Wheel",
+                     "has wheel: only (not Truck)"]
+
+
+def test_the_ontology_goes_through_protege_and_back(model):
+    root = model.root
+    (root / "vocab/fleet/_ontology.ttl").write_text(
+        f"@prefix owl: <{OWL}> . @prefix to: <{OT}> .\n[] a owl:AllDisjointClasses ; owl:members ( to:Truck to:Person ) .\n")
+    assert main(["-C", str(root), "fmt"]) == 0
+    text = merge(model, ["fleet"])
+    assert "owl:Ontology" in text  # the header, made from ontology.yaml
+    assert split(model, text, ["fleet"], dry_run=True).changed == []  # unchanged round trip
+
+    # Edited in Protégé: a new class with a restriction, the usual declarations, and a header.
+    edited = Graph().parse(data=text, format="turtle")
+    bus = URIRef(OT + "Bus")
+    edited.add((bus, RDF.type, OWL.Class))
+    edited.add((bus, RDFS.label, Literal("Bus", lang="en")))
+    edited.add((bus, SKOS.definition, Literal("A vehicle for many passengers.", lang="en")))
+    edited.add((bus, RDFS.subClassOf, URIRef(OT + "Vehicle")))
+    edited.add((bus, RDFS.isDefinedBy, URIRef(T + "fleet")))
+    edited.add((SKOS.prefLabel, RDF.type, OWL.AnnotationProperty))
+    result = split(model, edited, ["fleet"])
+    assert not result.problems
+    assert [p.relative_to(root).as_posix() for p in result.added] == [f"{ONTO}/Bus.ttl"]
+    assert (root / "vocab/fleet/_ontology.ttl").exists() and not result.changed
+    assert not issues(model)
+
+
+def test_the_change_summary_names_classes_and_puts_rules_in_words(model):
+    from termloom.diff import compute_changes, render_markdown
+    from termloom.project import load_texts
+
+    base = load_project(model)
+    root = model.root
+    texts = {p: p.read_text() for p in root.rglob("*.ttl")}
+    truck = root / ONTO / "Truck.ttl"
+    texts[truck] = texts[truck].replace(
+        "rdfs:subClassOf to:Vehicle", "rdfs:subClassOf to:Vehicle, [ a owl:Restriction ; owl:onProperty to:hasDriver ; "
+        "owl:someValuesFrom to:Person ]")
+    add_class(model, "fleet", "Bus", definition="A vehicle for many passengers.", subclass_of=["Vehicle"])
+    texts[root / ONTO / "Bus.ttl"] = (root / ONTO / "Bus.ttl").read_text()
+    head = load_texts(model, texts)
+    text = render_markdown(base, head, compute_changes(base, head))
+    assert "- New class **Bus** (`to:Bus`) under *Vehicle*" in text
+    assert "added rule: has driver: at least one Person" in text
+
+
+def test_class_ids_that_differ_only_in_case_are_an_error(model):
+    path = model.root / ONTO / "Truck.ttl"
+    (model.root / ONTO / "extra.ttl").write_text(path.read_text().replace("to:Truck", "to:TRUCK"))
+    assert ("case-clash", "error") in issues(model)

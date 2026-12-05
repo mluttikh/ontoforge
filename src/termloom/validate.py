@@ -7,8 +7,8 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from rdflib import Graph, Literal, URIRef
-from rdflib.namespace import RDF, SKOS
+from rdflib import BNode, Graph, Literal, URIRef
+from rdflib.namespace import RDF, SKOS, XSD
 
 from .namespaces import SH
 from .project import LoadedProject
@@ -55,8 +55,34 @@ RULES: dict[str, tuple[str, str, str]] = {
     "related-and-broader": ("warning", "Two terms are both related and in the same branch of the hierarchy, which "
                             "SKOS doesn't allow.", "Keep either the related link or the hierarchy."),
     "split-definition": ("warning", "One term is described in more than one file.", "Keep one file per term."),
-    "wrong-folder": ("warning", "A term is stored in one module's folder but belongs to another module.",
-                     "Move the file, or correct `skos:inScheme`."),
+    "wrong-folder": ("warning", "A term, class or property is stored in one module's folder but belongs to another "
+                     "module.", "Move the file (`termloom tidy` does), or correct `skos:inScheme` or `rdfs:isDefinedBy`."),
+    "class-name": ("error", "A class or property has no name (`rdfs:label`) in the default language.",
+                   "Add an `rdfs:label`."),
+    "class-definition": ("warning", "A class or property has no definition (`skos:definition` or `rdfs:comment`).",
+                         "Add a definition: for a class, what every member of it is."),
+    "class-module": ("error", "A class or property doesn't say which module it belongs to.",
+                     "Add `rdfs:isDefinedBy` with the module's IRI (`termloom add-class` and `add-property` do)."),
+    "unknown-class": ("error", "A class or property refers to a class of this ontology that doesn't exist (as "
+                      "superclass, domain, range or in a restriction).",
+                      "Add the class with `termloom add-class`, or correct the reference."),
+    "unknown-property": ("error", "A class or property refers to a property of this ontology that doesn't exist.",
+                         "Add the property with `termloom add-property`, or correct the reference."),
+    "unknown-term": ("error", "A class models a term (`dcterms:subject`) that doesn't exist.",
+                     "Point to an existing term, or remove the link."),
+    "range-kind": ("error", "An object property has a datatype as its range, or a datatype property a class.",
+                   "Change the kind of property, or the range."),
+    "class-loop": ("error", "Subclass links form a loop, so a class is (indirectly) a subclass of itself.",
+                   "Remove one of the subclass links in the loop; for classes that mean the same, use "
+                   "`owl:equivalentClass`."),
+    "duplicate-class-name": ("warning", "Two classes, or two properties, in the same module have the same name.",
+                             "Rename one, or merge them."),
+    "concept-as-class": ("warning", "A resource is both a term (`skos:Concept`) and a class or property.",
+                         "Keep them apart: `termloom add-class --term <id>` makes a class that is linked to the term."),
+    "class-namespace": ("warning", "A class or property has an identifier under `base_iri` but outside the "
+                        "ontology's namespace (`ontology.iri`).", "Give it an identifier in the ontology's namespace."),
+    "ontology-header": ("warning", "A file contains an `owl:Ontology` header.",
+                        "Remove it: termloom makes the header from `ontology` in `ontology.yaml` when publishing."),
 }
 
 
@@ -97,6 +123,7 @@ def validate(project: LoadedProject) -> list[Issue]:
     _shacl(project, add)
     _skos_checks(project, add)
     _structure_checks(project, add)
+    _owl_checks(project, add)
     _case_checks(project, issues, rel)
     _layout_checks(project, issues, rel)
     from .reviews import load_campaigns
@@ -123,11 +150,16 @@ def _case_checks(project: LoadedProject, issues: list, rel) -> None:
     with both Pallet.ttl and pallet.ttl silently loses one of them."""
     base = project.config.base_iri
     reported: set = set()
-    by_id: dict[str, list] = defaultdict(list)
+    from .ontology import classes, local_id, properties
+
+    by_id: dict[tuple, list] = defaultdict(list)  # per namespace: terms, and the ontology's classes and properties
     for c in project.concepts():
         s = str(c)
         if s.startswith(base):
-            by_id[s[len(base):].casefold()].append(c)
+            by_id[("term", s[len(base):].casefold())].append(c)
+    cfg, g = project.config, project.data
+    for r in {*classes(cfg, g), *properties(cfg, g)}:
+        by_id[("ontology", local_id(cfg, r).casefold())].append(r)
     for group in by_id.values():
         if len(group) > 1:
             group = sorted(group, key=str)
@@ -319,6 +351,134 @@ def _structure_checks(project: LoadedProject, add) -> None:
         if (URIRef(cfg.scheme_iri(m.id)), RDF.type, SKOS.ConceptScheme) not in project.data:
             issue_text = f"Module '{m.id}' has no concept scheme file. Run 'termloom add-module {m.id}' or create {m.path}/_scheme.ttl."
             add("error", "missing-scheme", None, issue_text)
+
+
+# -- OWL classes and properties ---------------------------------------------------
+def _named_owner(g, node):
+    """The named subject a blank node belongs to (through restrictions and lists), or None."""
+    seen = set()
+    while isinstance(node, BNode) and node not in seen:
+        seen.add(node)
+        node = next(iter(g.subjects(None, node)), None)
+    return node
+
+
+def _owl_checks(project: LoadedProject, add) -> None:
+    from rdflib.collection import Collection
+    from rdflib.namespace import OWL, RDFS
+
+    from .ontology import (CONCEPT_LINK, MODULE_LINK, PROPERTY_KINDS, classes, in_namespace, is_class, properties,
+                           property_kind)
+
+    cfg, g = project.config, project.data
+    lang = cfg.default_language
+    own_classes, own_props = set(classes(cfg, g)), set(properties(cfg, g))
+    schemes = {URIRef(cfg.scheme_iri(m.id)): m for m in cfg.modules}
+
+    def has_text(s, *preds) -> bool:
+        return any(isinstance(o, Literal) and o.language in (lang, None) for p in preds for o in g.objects(s, p))
+
+    for s in sorted(own_classes | own_props, key=str):
+        what = "class" if s in own_classes else "property"
+        if not has_text(s, RDFS.label):
+            add("error", "class-name", s, f"is a {what} without a name (rdfs:label) in '{lang}'.")
+        if not has_text(s, SKOS.definition, RDFS.comment):
+            add("warning", "class-definition", s, f"is a {what} without a definition yet.")
+        mods = [schemes[o] for o in g.objects(s, MODULE_LINK) if o in schemes]
+        if len(mods) != 1:
+            example = f", e.g. {project.curie(next(iter(schemes)))}" if schemes else ""
+            add("error", "class-module", s, f"is a {what} that needs exactly one module: rdfs:isDefinedBy with the "
+                f"module's IRI{example}.")
+        files = project.subject_files.get(s, [])
+        if len(files) > 1:
+            names = ", ".join(sorted(str(f.relative_to(cfg.root)) for f in files))
+            add("warning", "split-definition", s, f"is described in more than one file ({names}).")
+        if files and len(mods) == 1:
+            folder = cfg.module_for_path(files[0])
+            if folder is not None and folder != mods[0]:
+                add("warning", "wrong-folder", s, f"is stored in the '{folder.title}' folder but belongs to "
+                    f"'{mods[0].title}'.")
+    # Links to classes, properties and terms that don't exist.
+    class_preds = (RDFS.subClassOf, OWL.equivalentClass, OWL.disjointWith, OWL.someValuesFrom, OWL.allValuesFrom,
+                   OWL.onClass, OWL.complementOf, RDFS.domain)
+    list_preds = (OWL.unionOf, OWL.intersectionOf, OWL.disjointUnionOf)
+    prop_preds = (OWL.onProperty, RDFS.subPropertyOf, OWL.inverseOf, OWL.equivalentProperty)
+    reported: set = set()
+
+    def missing(owner, o, what):
+        if (owner, o) not in reported:
+            reported.add((owner, o))
+            text = f"refers to a {what} that does not exist: {project.curie(o)}."
+            if what == "class":
+                add("error", "unknown-class", owner, text)
+            else:
+                add("error", "unknown-property", owner, text)
+
+    for s, p, o in g:
+        owner = _named_owner(g, s)
+        if owner is None:
+            continue
+        if p in class_preds and in_namespace(cfg, o) and o not in own_classes:
+            missing(owner, o, "class")
+        elif p == RDFS.range and in_namespace(cfg, o) and o not in own_classes:
+            missing(owner, o, "class")
+        elif p in prop_preds and in_namespace(cfg, o) and o not in own_props:
+            missing(owner, o, "property")
+        elif p in list_preds and isinstance(o, BNode):
+            for m in Collection(g, o):
+                if in_namespace(cfg, m) and m not in own_classes:
+                    missing(owner, m, "class")
+        elif p == CONCEPT_LINK and is_class(g, s) and isinstance(o, URIRef) and not in_namespace(cfg, o) \
+                and str(o).startswith(cfg.base_iri) and (o, RDF.type, SKOS.Concept) not in g:
+            add("error", "unknown-term", owner, f"models a term that does not exist: {project.curie(o)}.")
+    # A property's range must fit its kind.
+    for s in sorted(own_props, key=str):
+        kind = property_kind(g, s)
+        for r in g.objects(s, RDFS.range):
+            datatype = str(r).startswith(str(XSD)) or r == RDF.langString or (r, RDF.type, RDFS.Datatype) in g
+            if kind == "object" and datatype:
+                add("error", "range-kind", s, f"links to things (an object property), but its range "
+                    f"{project.curie(r)} is a datatype. Make it a datatype property, or choose a class.")
+            elif kind == "datatype" and (r in own_classes or is_class(g, r)):
+                add("error", "range-kind", s, f"holds a value (a datatype property), but its range "
+                    f"{project.label(r)} is a class. Make it an object property, or choose a datatype.")
+    # Loops in the class hierarchy.
+    parents = {c: [o for o in g.objects(c, RDFS.subClassOf) if o in own_classes] for c in own_classes}
+    done: set = set()
+    for start in sorted(own_classes, key=str):
+        path, node = [], start
+        while node is not None and node not in done:
+            if node in path:
+                loop = path[path.index(node):]
+                if start == min(loop, key=str):
+                    names = " → ".join(project.label(x) for x in [*loop, node])
+                    add("error", "class-loop", start, f"is part of a loop of subclasses: {names}.")
+                break
+            path.append(node)
+            node = parents[node][0] if parents.get(node) else None
+        done.add(start)
+    # Same name twice in a module.
+    seen: dict = {}
+    for s in sorted(own_classes | own_props, key=str):
+        name = next((str(o).strip().casefold() for o in g.objects(s, RDFS.label)
+                     if isinstance(o, Literal) and o.language in (lang, None)), "")
+        key = (tuple(sorted(map(str, g.objects(s, MODULE_LINK)))), s in own_classes, name)
+        if name and key in seen:
+            add("warning", "duplicate-class-name", s, f"has the same name as {project.curie(seen[key])} in the same "
+                "module.")
+        seen.setdefault(key, s)
+    # Things termloom keeps apart, or makes itself.
+    for s in sorted({s for t in (OWL.Class, RDFS.Class, *PROPERTY_KINDS) for s in g.subjects(RDF.type, t)
+                     if isinstance(s, URIRef)}, key=str):
+        if (s, RDF.type, SKOS.Concept) in g:
+            add("warning", "concept-as-class", s, "is both a term (skos:Concept) and a class or property. Keep them "
+                "apart: add a class with 'termloom add-class --term <id>', which links it to the term.")
+        elif str(s).startswith(cfg.base_iri) and not in_namespace(cfg, s):
+            add("warning", "class-namespace", s, f"is a class or property outside the ontology's namespace "
+                f"({cfg.ontology_ns}), where termloom keeps them apart from the terms.")
+    for s in sorted(set(g.subjects(RDF.type, OWL.Ontology)), key=str):
+        add("warning", "ontology-header", s, "is an ontology header (owl:Ontology) in the files. termloom makes the "
+            "header from 'ontology' in ontology.yaml when publishing; set the title and imports there and remove it.")
 
 
 # -- reporting ------------------------------------------------------------------

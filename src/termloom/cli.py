@@ -58,6 +58,28 @@ def cmd_add(args) -> int:
     return 0
 
 
+def cmd_add_class(args) -> int:
+    from .ontology import add_class
+
+    cfg = _config(args)
+    path = add_class(cfg, args.module, args.label or "", id=args.id or "", definition=args.definition or "",
+                     subclass_of=args.subclass_of or [], term=args.term or "", status=args.status)
+    print(f"Added {path.relative_to(cfg.root)}")
+    return 0
+
+
+def cmd_add_property(args) -> int:
+    from .ontology import add_property
+
+    cfg = _config(args)
+    path = add_property(cfg, args.module, args.label, id=args.id or "", kind=args.kind or "",
+                        definition=args.definition or "", domain=args.domain or [], range=args.range or "",
+                        subproperty_of=args.subproperty_of or [], inverse_of=args.inverse_of or "",
+                        status=args.status)
+    print(f"Added {path.relative_to(cfg.root)}")
+    return 0
+
+
 def cmd_import_csv(args) -> int:
     from .authoring import import_csv
 
@@ -523,6 +545,37 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--overwrite", action="store_true", help="replace the term's file if it exists")
     s.set_defaults(func=cmd_add)
 
+    s = sub.add_parser("add-class", help="add an OWL class to a module's ontology",
+                       description="Writes <module>/_ontology/<Id>.ttl. With --term the class models that term: "
+                                   "it gets the term's names and definitions unless you give them, and a link to it.")
+    s.add_argument("--module", required=True, help="module the class belongs to")
+    s.add_argument("--label", help="the class's name, e.g. Pallet (default: the term's name)")
+    s.add_argument("--term", help="the term (id or name) the class models, e.g. pallet")
+    s.add_argument("--id", help="identifier (default: made from the name, e.g. PalletJack)")
+    s.add_argument("--definition", help="what every member of the class is")
+    s.add_argument("--subclass-of", action="append", help="a broader class: id, name, prefix:name or IRI")
+    s.add_argument("--status", default="draft", choices=["draft", "approved", "deprecated", "withdrawn"],
+                   help="the class's status")
+    s.set_defaults(func=cmd_add_class)
+
+    s = sub.add_parser("add-property", help="add an OWL property to a module's ontology",
+                       description="Writes <module>/_ontology/<id>.ttl. An object property links things (a truck "
+                                   "has a driver); a datatype property holds a value (a pallet has a weight).")
+    s.add_argument("--module", required=True, help="module the property belongs to")
+    s.add_argument("--label", required=True, help="the property's name, e.g. has driver")
+    s.add_argument("--id", help="identifier (default: made from the name, e.g. hasDriver)")
+    s.add_argument("--kind", choices=["object", "datatype", "annotation"],
+                   help="default: datatype when the range is a datatype, else object")
+    s.add_argument("--definition", help="what the property means")
+    s.add_argument("--domain", action="append", help="the class whose members have this property")
+    s.add_argument("--range", help="a class, or a datatype: text, number, whole number, yes/no, date, "
+                                   "date and time, link, or xsd:...")
+    s.add_argument("--subproperty-of", action="append", help="a broader property")
+    s.add_argument("--inverse-of", help="the property in the other direction (object properties)")
+    s.add_argument("--status", default="draft", choices=["draft", "approved", "deprecated", "withdrawn"],
+                   help="the property's status")
+    s.set_defaults(func=cmd_add_property)
+
     s = sub.add_parser("import-csv", help="import terms from a spreadsheet (CSV)")
     s.add_argument("file", help="CSV file with a header row; see the spreadsheet guide for the columns")
     s.add_argument("--module", help="module for rows without a 'module' column")
@@ -654,7 +707,9 @@ def main(argv: list[str] | None = None) -> int:
         from .authoring import AuthoringError
         from .bundle import BundleError
 
-        if isinstance(exc, (AuthoringError, BundleError)):
+        from .ontology import OntologyError
+
+        if isinstance(exc, (AuthoringError, BundleError, OntologyError)):
             print(f"Error: {exc}", file=sys.stderr)
             return 2
         raise

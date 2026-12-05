@@ -43,6 +43,13 @@ SETTINGS: list[tuple[str, str, str]] = [
     ("site.publishing", "branch", "`branch`: the `gh-pages` branch holds the website and a preview of every pull "
      "request. `actions`: GitHub's own Pages deployment, official website only, for organisations whose rules "
      "don't let workflows update any branch."),
+    ("ontology.iri", "<base_iri>ontology/", "Namespace of the ontology's classes and properties: a class's IRI is "
+     "this + its id, e.g. `…/def/ontology/Pallet`. Must end with `/` or `#`. Choose it before adding the first "
+     "class."),
+    ("ontology.prefix", "<prefix>o", "Short name for `ontology.iri`, such as `acmeo` in `acmeo:Pallet`."),
+    ("ontology.title", "<title> ontology", "The ontology's name, in the generated `owl:Ontology` header."),
+    ("ontology.imports", "[]", "IRIs of other ontologies this one imports (`owl:imports`), such as "
+     "`https://www.w3.org/ns/org`."),
     ("feedback.endpoint", '""', "Address of the feedback bot. When set, the website's buttons open a form on the "
      "page itself; when empty, they open GitHub's issue forms."),
     ("feedback.turnstile_site_key", '""', "Optional Cloudflare Turnstile site key, for spam protection on the "
@@ -165,6 +172,14 @@ class FeedbackConfig:
 
 
 @dataclass
+class OntologyConfig:
+    iri: str = ""  # namespace of classes and properties; "" = <base_iri>ontology/
+    prefix: str = ""  # "" = <prefix>o
+    title: str = ""
+    imports: list[str] = field(default_factory=list)
+
+
+@dataclass
 class Config:
     root: Path
     title: str
@@ -179,6 +194,24 @@ class Config:
     site_url: str = ""
     site_publishing: str = "branch"  # branch: gh-pages branch with previews; actions: official site only
     feedback: FeedbackConfig = field(default_factory=FeedbackConfig)
+    ontology: OntologyConfig = field(default_factory=OntologyConfig)
+
+    @property
+    def ontology_ns(self) -> str:
+        """Namespace of the ontology's classes and properties."""
+        return self.ontology.iri or self.base_iri + "ontology/"
+
+    @property
+    def ontology_prefix(self) -> str:
+        return self.ontology.prefix or self.prefix + "o"
+
+    @property
+    def ontology_iri(self) -> str:
+        """The IRI of the ontology itself (its owl:Ontology header): the namespace without its last / or #."""
+        return self.ontology_ns[:-1]
+
+    def class_iri(self, resource_id: str) -> str:
+        return self.ontology_ns + resource_id
 
     @property
     def default_language(self) -> str:
@@ -212,6 +245,7 @@ class Config:
         merged = dict(STANDARD_PREFIXES)
         merged.update(self.prefixes)
         merged[self.prefix] = self.base_iri
+        merged.setdefault(self.ontology_prefix, self.ontology_ns)
         return merged
 
 
@@ -273,6 +307,14 @@ def load_config(root: Path | None = None) -> Config:
     gh = raw.get("github") or {}
     site = raw.get("site") or {}
     fb = raw.get("feedback") or {}
+    onto = raw.get("ontology") or {}
+    ontology = OntologyConfig(iri=str(onto.get("iri", "") or ""), prefix=str(onto.get("prefix", "") or ""),
+                              title=str(onto.get("title", "") or ""),
+                              imports=[str(x) for x in onto.get("imports") or []])
+    if ontology.iri and not ontology.iri.endswith(("/", "#")):
+        raise ConfigError("ontology.iri must end with '/' or '#'")
+    if (ontology.iri or base_iri + "ontology/") == base_iri:
+        raise ConfigError("ontology.iri must differ from base_iri, so classes and terms can't get the same IRI")
     return Config(
         root=root,
         title=str(raw["title"]),
@@ -290,4 +332,5 @@ def load_config(root: Path | None = None) -> Config:
         site_publishing=_publishing(site.get("publishing", "branch")),
         feedback=FeedbackConfig(endpoint=str(fb.get("endpoint", "") or ""),
                                 turnstile_site_key=str(fb.get("turnstile_site_key", "") or "")),
+        ontology=ontology,
     )
