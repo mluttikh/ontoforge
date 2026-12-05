@@ -10,6 +10,14 @@ termloom is in early development. It has no releases yet: install it from the `m
 - **The editor** moves terms to another module (a *Module* field on the form), deletes terms that were
   never approved, and undoes saved changes (*Undo* in *Your changes*). A move, a deletion and an undo
   are each one commit. See [Use the editor](guides/stewards/editor.md).
+- The editor edits the ontology: an **Ontology** tab per module with forms for classes (name,
+  definition, the term it models, broader classes, disjoint classes and rules, one line per rule)
+  and properties (relationship or value, used for, value, at most one value, other direction).
+  *Model as a class* on a term starts a class from it. See
+  [Use the editor](guides/stewards/editor.md#classes-and-properties).
+- New validation rule `unsatisfiable-class`: classes that can never have members, with the reason
+  (disjoint broader classes, contradicting counts, also inherited ones, *only* against *at least
+  one*, ranges). The editor runs the same check while you type.
 - The editor reads and writes blank nodes (OWL restrictions, lists), byte for byte as `termloom fmt`
   does, so terms in hand-written files with blank nodes are no longer read-only.
 - **OWL classes and properties** next to the terms: `termloom add-class` (`--term` makes a class that

@@ -108,6 +108,7 @@ export class Vocabulary {
         });
       }
     }
+    if (this.ontology) this.ontology.reindex();
     this.children = new Map();
     for (const t of this.terms.values()) {
       for (const b of t.broader) {
@@ -243,7 +244,10 @@ export class Vocabulary {
   termsIn(text) {
     if (!text) return new Set();
     try {
-      return new Set(parse(text).triples.filter(([, p, o]) => p.v === RDF_TYPE && o.v === SKOS("Concept")).map(([s]) => s.v));
+      // Terms, and the ontology's classes and properties.
+      const ns = this.s.ontologyNs;
+      return new Set(parse(text).triples.filter(([s, p, o]) => p.v === RDF_TYPE && (o.v === SKOS("Concept") || (ns && s.t === "iri" && s.v.startsWith(ns))))
+        .map(([s]) => s.v));
     } catch (e) {
       return new Set();
     }
@@ -287,8 +291,9 @@ export class Vocabulary {
     }
     const refs = this.referencesTo(t.iri).filter((r) => r.subject !== this.s.baseIri + t.module);
     if (refs.length) {
-      const names = [...new Set(refs.map((r) => (this.terms.has(r.subject) ? this.label(r.subject) : r.subject)))];
-      return { ok: false, reason: `Other terms refer to "${this.label(t.iri)}": ${names.slice(0, 5).join(", ")}${names.length > 5 ? ", …" : ""}. Change those first.` };
+      const names = [...new Set(refs.map((r) => (this.terms.has(r.subject) ? this.label(r.subject)
+        : this.ontology && this.ontology.items.has(r.subject) ? this.ontology.name(r.subject) : r.subject)))];
+      return { ok: false, reason: `Other terms or classes refer to "${this.label(t.iri)}": ${names.slice(0, 5).join(", ")}${names.length > 5 ? ", …" : ""}. Change those first.` };
     }
     return { ok: true, reason: "" };
   }

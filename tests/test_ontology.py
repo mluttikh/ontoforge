@@ -218,3 +218,69 @@ def test_feedback_on_a_class_reaches_its_steward(model):
     result = triage(load_project(model), f"### Term\n\nTruck ({OT}Truck)\n\n### Your comment\n\nAnd vans?")
     assert result.found and result.concept == OT + "Truck" and result.module == "fleet"
     assert result.assignee == "fleet-owner"
+
+
+CONTRADICTIONS = {
+    # file content (after the prefixes) -> what the message must say
+    "to:Truck rdfs:subClassOf to:Person .": "Truck (to:Truck): can never have members: it is a kind of Person and of Vehicle, which never overlap.",
+    "to:Truck owl:disjointWith to:Vehicle .": "it is a kind of Vehicle, and also declared never to overlap with it.",
+    ("to:Vehicle rdfs:subClassOf [ owl:onProperty to:hasDriver ; owl:maxCardinality 1 ] .\n"
+     "to:Truck rdfs:subClassOf [ owl:onProperty to:hasDriver ; owl:minQualifiedCardinality 2 ; owl:onClass to:Person ] ."):
+        "has driver must have at least 2 Person, and at most 1 (from Vehicle).",
+    ("to:hasDriver a owl:FunctionalProperty .\n"
+     "to:Truck rdfs:subClassOf [ owl:onProperty to:hasDriver ; owl:minCardinality 2 ] ."):
+        "has driver must have at least 2, but has driver has only one value.",
+    ("to:Truck rdfs:subClassOf [ owl:onProperty to:hasDriver ; owl:allValuesFrom to:Person ],"
+     " [ owl:onProperty to:hasDriver ; owl:someValuesFrom to:Vehicle ] ."):
+        "every has driver must be a Person, but it must have at least one Vehicle, and those never overlap.",
+    "to:Truck rdfs:subClassOf [ owl:onProperty to:hasDriver ; owl:someValuesFrom to:Truck ] .":
+        "it must have at least one Truck as has driver, but the values of has driver are always a Person",
+}
+
+
+@pytest.mark.parametrize("content", list(CONTRADICTIONS))
+def test_classes_that_can_never_have_members_are_explained(model, content):
+    root = model.root
+    (root / "vocab/fleet/_ontology.ttl").write_text(
+        f"@prefix owl: <{OWL}> . @prefix to: <{OT}> .\n[] a owl:AllDisjointClasses ; owl:members ( to:Vehicle to:Person ) .\n")
+    (root / ONTO / "extra.ttl").write_text(f"@prefix owl: <{OWL}> . @prefix rdfs: <{RDFS}> . @prefix to: <{OT}> .\n{content}\n")
+    problems = [i for i in validate(load_project(model)) if i.rule == "unsatisfiable-class"]
+    assert len(problems) == 1, [p.message for p in problems]  # Truck only, not again for its subclasses
+    assert CONTRADICTIONS[content] in problems[0].message
+    assert problems[0].severity == "error"
+
+
+def test_rules_that_fit_together_are_fine(model):
+    (model.root / ONTO / "extra.ttl").write_text(f"""@prefix owl: <{OWL}> . @prefix rdfs: <{RDFS}> . @prefix to: <{OT}> .
+to:Vehicle rdfs:subClassOf [ owl:onProperty to:hasDriver ; owl:maxCardinality 2 ] .
+to:Truck rdfs:subClassOf [ owl:onProperty to:hasDriver ; owl:qualifiedCardinality 1 ; owl:onClass to:Person ],
+    [ owl:onProperty to:hasDriver ; owl:allValuesFrom to:Person ], [ owl:onProperty to:hasDriver ; owl:someValuesFrom to:Person ] .
+""")
+    assert not [i for i in validate(load_project(model)) if i.rule == "unsatisfiable-class"]
+
+
+@pytest.mark.parametrize("content", list(CONTRADICTIONS))
+def test_the_editor_finds_the_same_problems(model, content):
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    from termloom.consistency import find
+    from termloom.editing import settings, snapshot
+
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    root = model.root
+    (root / "vocab/fleet/_ontology.ttl").write_text(
+        f"@prefix owl: <{OWL}> . @prefix to: <{OT}> .\n[] a owl:AllDisjointClasses ; owl:members ( to:Vehicle to:Person ) .\n")
+    (root / ONTO / "extra.ttl").write_text(f"@prefix owl: <{OWL}> . @prefix rdfs: <{RDFS}> . @prefix to: <{OT}> .\n{content}\n")
+    project = load_project(model)
+    from termloom.ontology import classes
+
+    python = [{"cls": str(p.cls), "text": p.text} for p in find(project.data, sorted(classes(model, project.data), key=str),
+                                                                 project.label)]
+    payload = {"settings": settings(model, "local"), "files": snapshot(model)["files"]}
+    script = Path(__file__).parent / "js" / "consistency_parity.mjs"
+    r = subprocess.run(["node", str(script)], input=json.dumps(payload), capture_output=True, text=True, check=True)
+    assert json.loads(r.stdout) == python and python

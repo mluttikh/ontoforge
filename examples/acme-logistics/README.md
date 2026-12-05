@@ -31,7 +31,9 @@ termloom edit                   # open the editor; changes are saved to the file
 **The editor.** `termloom edit` opens an editor in your browser: the terms of each module as a tree,
 a form per term (name, synonyms, definition, place in the hierarchy, translations, status, links) and
 a table to change many terms at once. It also moves terms to another module, deletes terms that were
-never approved, and undoes saved changes. It writes the same files as `termloom fmt`.
+never approved, and undoes saved changes. The **Ontology** tab has forms for classes (with their rules)
+and properties, and checks while you type that every class can still have members. It writes the
+same files as `termloom fmt`.
 
 The website has the same editor at `<site>/edit/`, for people without Python or Git: they sign in
 with GitHub, each save is stored on their own branch, and *Submit for review* opens a pull request,

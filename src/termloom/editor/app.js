@@ -1,8 +1,11 @@
-// The termloom editor: browse a module's terms, edit one in a form or many in a table, and save.
+// The termloom editor: browse a module's terms, edit one in a form or many in a table, and save; the same
+// for the classes and properties of the module's ontology.
 // Locally (`termloom edit`) saves go to the project's files; on the website they become commits on a
 // personal branch, and "Submit for review" opens a pull request.
 
 import { Vocabulary, LINK_KINDS, slugify } from "./model.js";
+import { Ontology, KIND_NAMES, classId, propertyId } from "./ontology.js";
+import { NS } from "./turtle.js";
 import { LocalBackend, GitHubBackend, ConflictError } from "./backends.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -10,6 +13,8 @@ const TOKEN_KEY = "termloom-editor-token";
 
 let S; // settings
 let V; // vocabulary
+let O; // its ontology
+let side = "terms"; // what the sidebar shows: terms or ontology
 let B = null; // backend, null while not signed in
 let canWrite = false;
 let changed = new Map(); // path -> status, files changed in this session
@@ -62,6 +67,7 @@ async function main() {
   S = await (await fetch("settings.json", { cache: "no-store" })).json();
   const snapshot = await (await fetch("snapshot.json", { cache: "no-store" })).json();
   V = new Vocabulary(S, snapshot.files);
+  O = new Ontology(V);
   snapshotFiles = new Map(Object.entries(snapshot.files));
   document.title = `Editor · ${S.title}`;
   $("#ed-title").textContent = `${S.title} · Editor`;
@@ -74,6 +80,10 @@ async function main() {
   $("#ed-search").addEventListener("input", renderTree);
   $("#ed-new").addEventListener("click", () => go(`new=${module}`));
   $("#ed-table").addEventListener("click", () => go(`table=${module}`));
+  $("#ed-new-class").addEventListener("click", () => go(`newclass=${module}`));
+  $("#ed-new-property").addEventListener("click", () => go(`newproperty=${module}`));
+  $("#ed-tab-terms").addEventListener("click", () => go(`module=${module}`));
+  $("#ed-tab-onto").addEventListener("click", () => go(`onto=${module}`));
   $("#ed-changes").addEventListener("click", showChanges);
   window.addEventListener("hashchange", route);
   window.addEventListener("beforeunload", (e) => { if (isDirty()) { e.preventDefault(); e.returnValue = ""; } });
@@ -176,11 +186,28 @@ function route() {
       h("button", { class: "ed-btn", type: "button", onclick: () => { editor.dirty = false; notice(""); go(hash); } }, "Discard changes")]);
     return;
   }
-  if (hash !== lastHash) notice(baseNotice.text, baseNotice.error);
+  if (hash !== lastHash) {
+    notice(baseNotice.text, baseNotice.error);
+    window.scrollTo(0, 0); // a new page starts at the top
+    $("#ed-content").scrollTop = 0;
+  }
   lastHash = hash;
   const params = Object.fromEntries(hash.split("&").filter(Boolean).map((kv) => kv.split("=").map(decodeURIComponent)));
   editor = null;
+  const onto = ["class", "newclass", "newproperty", "onto"].some((k) => params[k] !== undefined);
+  if (onto || params.term || params.new || params.table || params.module) setSide(onto ? "ontology" : "terms");
   if (params.module) setModule(params.module);
+  if (params.onto) { setModule(params.onto); return renderOntoWelcome(params.onto); }
+  if (params.class) {
+    const item = O.items.get(S.ontologyNs + params.class) || O.items.get(params.class);
+    if (item && item.module) setModule(item.module);
+    return item ? openItem(item.iri) : renderMessage("Not found", `There is no class or property "${params.class}".`);
+  }
+  if (params.newclass) {
+    setModule(params.newclass);
+    return openNewItem(params.newclass, "class", { parent: params.under ? S.ontologyNs + params.under : "", term: params.term ? S.baseIri + params.term : "" });
+  }
+  if (params.newproperty) { setModule(params.newproperty); return openNewItem(params.newproperty, "object", { domain: params.domain ? S.ontologyNs + params.domain : "" }); }
   if (params.term) {
     const t = V.terms.get(S.baseIri + params.term) || V.terms.get(params.term);
     if (t && t.module) setModule(t.module);
@@ -204,6 +231,7 @@ function setModule(id) {
 const collapsed = new Set();
 
 function renderTree() {
+  if (side === "ontology") return renderOntoTree();
   const box = $("#ed-tree");
   const q = $("#ed-search").value;
   const current = editor && editor.form.iri;
@@ -255,7 +283,7 @@ function renderWelcome() {
       ? "Pick a term on the left, or add a new one. Your changes are saved on your own branch; nothing changes in the official vocabulary until you submit them for review and a maintainer accepts them."
       : "Pick a term on the left, or add a new one. Changes are saved straight into the project's files."),
     h("div", { class: "cards" }, S.modules.map((m) => h("a", { class: "card", href: `#module=${m.id}` },
-      h("h3", {}, m.title), h("p", { class: "muted" }, `${counts[m.id] || 0} terms${m.steward ? ` · steward ${m.steward}` : ""}`))))));
+      h("h3", {}, m.title), h("p", { class: "muted" }, `${counts[m.id] || 0} terms${O.classes(m.id).length ? `, ${O.classes(m.id).length} classes` : ""}${m.steward ? ` · steward ${m.steward}` : ""}`))))));
 }
 
 function renderSignIn() {
@@ -400,6 +428,7 @@ function renderForm() {
       h("p", { class: "ed-hint" }), replaced,
       field("Links", "Web pages or terms in other vocabularies about the same thing.", linkRows, "links"),
       ro ? null : h("button", { class: "ed-btn", type: "button", onclick: () => { form.links.push({ kind: Object.keys(LINK_KINDS)[0], url: "" }); drawLinks(); markDirty(); } }, "+ Add link")),
+    form.isNew ? null : ontologySection(form, ro),
     sourceBox,
     problems,
     ro ? h("p", { class: "muted" }, B ? "You can't change this term here." : ["Viewing only. ", h("a", { href: "#signin" }, "Sign in"), " to make changes."])
@@ -414,9 +443,18 @@ function renderForm() {
   renderTree();
 }
 
+/** On a term's form: the classes that model it, and a button to add one. */
+function ontologySection(form, ro) {
+  const classes = O.classesOfTerm(form.iri);
+  return h("section", { class: "ed-section" }, h("h2", {}, "In the ontology"),
+    h("p", { class: "ed-hint" }, classes.length ? "Classes that put this term into data:" : "No class models this term yet. Make it a class when data needs to describe such things: their properties and rules."),
+    classes.length ? h("ul", { class: "ed-classes" }, classes.map((c) => h("li", {}, h("a", { href: itemHref(c) }, O.name(c)), h("span", { class: "muted small" }, ` · ${moduleTitle(O.items.get(c).module)}`)))) : null,
+    ro ? null : h("button", { class: "ed-btn", type: "button", onclick: () => go(`newclass=${form.module}&term=${encodeURIComponent(editor.id)}`) }, "+ Model as a class"));
+}
+
 function updateFormState() {
   if (!editor || !editor.saveBtn) return;
-  const problems = V.check(editor.form, editor.id).filter((p) => editor.dirty || p.level === "error" || !editor.form.isNew);
+  const problems = (editor.onto ? O.check(editor.form, editor.id, editor.form.isNew ? null : editor.file) : V.check(editor.form, editor.id)).filter((p) => editor.dirty || p.level === "error" || !editor.form.isNew);
   const shown = editor.dirty || editor.attempted ? problems : problems.filter((p) => p.level === "warning" && !editor.form.isNew);
   editor.problemsEl.replaceChildren(...shown.map((p) => h("li", { class: p.level }, p.message)));
   document.querySelectorAll(".ed-form [aria-invalid]").forEach((el) => el.removeAttribute("aria-invalid"));
@@ -427,7 +465,9 @@ function updateFormState() {
   editor.statusEl.textContent = editor.dirty ? "Unsaved changes" : "";
   if (editor.sourceBox.open) {
     try {
-      editor.source.textContent = V.write(V.applyForm(editor.file.triples, { ...editor.form, iri: editor.form.iri || S.baseIri + (editor.id || "…") }), editor.file.prefixes);
+      editor.source.textContent = editor.onto
+        ? V.write(O.applyForm(editor.file.triples, { ...editor.form, iri: editor.form.iri || S.ontologyNs + (editor.id || "…") }), editor.file.prefixes)
+        : V.write(V.applyForm(editor.file.triples, { ...editor.form, iri: editor.form.iri || S.baseIri + (editor.id || "…") }), editor.file.prefixes);
     } catch (e) {
       editor.source.textContent = e.message;
     }
@@ -437,7 +477,8 @@ function updateFormState() {
 function discard() {
   if (!editor) return;
   editor.dirty = false;
-  if (editor.form.isNew) go(`module=${editor.form.module}`);
+  if (editor.form.isNew) go(editor.onto ? `onto=${editor.form.module}` : `module=${editor.form.module}`);
+  else if (editor.onto) openItem(editor.form.iri);
   else openTerm(editor.form.iri);
 }
 
@@ -586,11 +627,12 @@ function chips(form, lang, ro) {
   return box;
 }
 
-/** Choose terms (broader, related, replacedBy) by typing part of their name. */
-function picker(form, key, { single = false, ro = false } = {}) {
+/** Choose terms (broader, related, replacedBy), or classes and properties (`source`), by typing part of
+ * their name. Classes and properties of other ontologies can be given as prefix:name or a full IRI. */
+function picker(form, key, { single = false, ro = false, source = SOURCES.term } = {}) {
   const box = h("div", { class: "ed-chips" });
   const values = () => (single ? (form[key] ? [form[key]] : []) : form[key]);
-  const input = h("input", { type: "text", disabled: ro, placeholder: "Type to find a term", autocomplete: "off", role: "combobox", "aria-expanded": "false" });
+  const input = h("input", { type: "text", disabled: ro, placeholder: source.placeholder, autocomplete: "off", role: "combobox", "aria-expanded": "false" });
   const menu = h("ul", { class: "ed-suggest", role: "listbox", hidden: true });
   let hits = [];
   let active = 0;
@@ -611,11 +653,11 @@ function picker(form, key, { single = false, ro = false } = {}) {
     input.setAttribute("aria-expanded", "false");
   }
   function suggest() {
-    const self = form.iri || S.baseIri + (editor ? editor.id : "");
-    hits = V.search(input.value, 12).filter((i) => i !== self && !values().includes(i));
+    const self = editor ? editor.form.iri || (editor.onto ? S.ontologyNs : S.baseIri) + editor.id : "";
+    hits = source.find(input.value).filter((i) => i !== self && !values().includes(i));
     active = 0;
     menu.replaceChildren(...hits.map((i, n) => h("li", { role: "option", class: n === active ? "active" : null, onmousedown: (e) => { e.preventDefault(); pick(i); } },
-      V.label(i), h("small", {}, (S.modules.find((m) => m.id === V.terms.get(i).module) || {}).title || ""))));
+      source.label(i), h("small", {}, source.sub(i) || ""))));
     menu.hidden = !hits.length;
     input.setAttribute("aria-expanded", String(!menu.hidden));
   }
@@ -630,14 +672,15 @@ function picker(form, key, { single = false, ro = false } = {}) {
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (hits[active]) pick(hits[active]);
+      else if (source.expand && source.expand(input.value)) pick(source.expand(input.value));
     } else if (e.key === "Escape") closeMenu();
     else if (e.key === "Backspace" && !input.value && values().length) set(values().slice(0, -1));
   });
   function draw() {
     box.replaceChildren(...values().map((i) => h("span", { class: "ed-chip" },
-      V.terms.has(i) ? h("a", { href: `#term=${encodeURIComponent(V.terms.get(i).id)}` }, V.label(i)) : i,
-      ro ? null : h("button", { type: "button", "aria-label": `Remove ${V.label(i)}`, onclick: () => set(values().filter((x) => x !== i)) }, "×"))),
-    single && values().length ? null : input, menu);
+      source.href(i) ? h("a", { href: source.href(i) }, source.label(i)) : source.label(i),
+      ro ? null : h("button", { type: "button", "aria-label": `Remove ${source.label(i)}`, onclick: () => set(values().filter((x) => x !== i)) }, "×"))),
+    ...(single && values().length ? [] : [input]), menu);
   }
   draw();
   return box;
@@ -753,13 +796,382 @@ function renderTable(moduleId) {
     ro ? h("p", { class: "muted" }, "Viewing only.") : h("div", { class: "ed-actions" }, saveBtn, status));
 }
 
+// -- the ontology: classes and properties --------------------------------------------------------------
+
+const HOW = { some: "at least one", only: "only", exactly: "exactly", min: "at least", max: "at most" };
+const KIND_HINT = { object: "Links one thing to another, such as a shipment to its carrier.", datatype: "Holds a value, such as a weight, a date or a code." };
+const FIELD_WORDS = { labels: "name", definitions: "definition", superclasses: "broader classes", disjoint: "classes it never overlaps with",
+  rules: "rules", status: "status", replacedBy: "replacement", term: "term", domain: "used for", range: "value", superproperties: "broader properties",
+  inverse: "other direction", functional: "number of values", kind: "kind" };
+
+const moduleTitle = (id) => (S.modules.find((m) => m.id === id) || {}).title || id || "";
+const itemHref = (v) => (O.items.has(v) ? `#class=${encodeURIComponent(O.items.get(v).id)}` : null);
+const what = (kind) => (kind === "class" ? "class" : "property");
+
+const SOURCES = {
+  term: { placeholder: "Type to find a term", find: (q) => V.search(q, 12), label: (i) => V.label(i),
+    sub: (i) => moduleTitle(V.terms.get(i)?.module), href: (i) => (V.terms.has(i) ? `#term=${encodeURIComponent(V.terms.get(i).id)}` : null) },
+  class: { placeholder: "Type to find a class", find: (q) => O.search(q, { kinds: ["class"], limit: 12 }), label: (i) => O.name(i),
+    sub: (i) => moduleTitle(O.items.get(i)?.module), href: itemHref, expand: (t) => O.expand(t) },
+  property: { placeholder: "Type to find a property", find: (q) => O.search(q, { kinds: ["object", "datatype", "annotation", "property"], limit: 12 }),
+    label: (i) => O.name(i), sub: (i) => KIND_NAMES[O.items.get(i)?.kind] || "", href: itemHref, expand: (t) => O.expand(t) },
+  // The value of a rule: a class, or a kind of value (text, number, date, ...).
+  value: { placeholder: "Type a class, or text, number, date…", label: (i) => O.name(i), href: itemHref, expand: (t) => O.expand(t),
+    find: (q) => [...S.datatypeChoices.filter(([, n]) => n.includes(q.trim().toLowerCase())).map(([v]) => v), ...O.search(q, { kinds: ["class"], limit: 10 })],
+    sub: (i) => (O.items.has(i) ? moduleTitle(O.items.get(i).module) : O.isDatatype(i) ? "kind of value" : "") },
+};
+
+function setSide(s) {
+  side = s;
+  $("#ed-tab-terms").classList.toggle("on", s === "terms");
+  $("#ed-tab-onto").classList.toggle("on", s === "ontology");
+  $("#ed-tab-terms").setAttribute("aria-selected", String(s === "terms"));
+  $("#ed-tab-onto").setAttribute("aria-selected", String(s === "ontology"));
+  for (const id of ["ed-new", "ed-table"]) $("#" + id).hidden = s !== "terms";
+  for (const id of ["ed-new-class", "ed-new-property"]) $("#" + id).hidden = s !== "ontology";
+  $("#ed-search").placeholder = s === "terms" ? "Find a term…" : "Find a class or property…";
+  $("#ed-search").setAttribute("aria-label", $("#ed-search").placeholder.replace("…", ""));
+}
+
+function renderOntoTree() {
+  const box = $("#ed-tree");
+  const q = $("#ed-search").value;
+  const current = editor && editor.form.iri;
+  const link = (v) => {
+    const item = O.items.get(v);
+    const cls = [v === current ? "current" : "", changed.has(item.path) ? "changed" : ""].join(" ").trim();
+    return [h("a", { href: itemHref(v), class: cls || null, title: item.definition || null }, O.name(v)),
+      item.status === "draft" ? h("span", { class: "draft" }, "draft") : null];
+  };
+  if (q.trim()) {
+    const hits = O.search(q);
+    box.replaceChildren(hits.length
+      ? h("ul", {}, hits.map((i) => h("li", {}, link(i), h("small", { class: "muted" }, ` · ${KIND_NAMES[O.items.get(i).kind]}, ${moduleTitle(O.items.get(i).module)}`))))
+      : h("p", { class: "muted small" }, "No classes or properties found."));
+    return;
+  }
+  const seen = new Set();
+  const branch = (v) => {
+    if (seen.has(v)) return null;
+    seen.add(v);
+    const kids = O.subclassesOf(v).filter((k) => O.items.get(k).module === module);
+    const open = !collapsed.has(v);
+    return h("li", { class: O.items.get(v).status === "deprecated" ? "deprecated" : null },
+      kids.length ? h("button", { class: "twisty", type: "button", "aria-label": open ? "Collapse" : "Expand",
+        onclick: () => { open ? collapsed.add(v) : collapsed.delete(v); renderTree(); } }, open ? "▼" : "▶") : null,
+      link(v), kids.length && open ? h("ul", {}, kids.map(branch)) : null);
+  };
+  const roots = O.roots(module);
+  const props = O.sorted(O.properties(module).map((p) => p.iri));
+  box.replaceChildren(
+    h("h3", { class: "ed-tree-head" }, "Classes"),
+    roots.length ? h("ul", {}, roots.map(branch)) : h("p", { class: "muted small" }, "No classes yet."),
+    h("h3", { class: "ed-tree-head" }, "Properties"),
+    props.length ? h("ul", {}, props.map((v) => h("li", {}, link(v), h("small", { class: "muted" }, " · " + KIND_NAMES[O.items.get(v).kind].toLowerCase()))))
+      : h("p", { class: "muted small" }, "No properties yet."));
+  box.querySelector("a.current")?.scrollIntoView({ block: "nearest" });
+}
+
+function renderOntoWelcome(moduleId) {
+  renderTree();
+  const n = O.classes(moduleId).length, p = O.properties(moduleId).length;
+  $("#ed-content").replaceChildren(h("div", { class: "ed-welcome" },
+    h("h1", {}, `Ontology of ${moduleTitle(moduleId)}`),
+    h("p", { class: "ed-sub" }, n || p ? `${n} classes and ${p} properties. Pick one on the left, or add a new one.`
+      : "No classes or properties yet. A class describes a kind of thing that data can be about; a property, what that data says about it."),
+    h("p", {}, "The terms say what words mean. The ontology says how the data is shaped: which kinds of things there are (classes), how they link and which values they have (properties), and the rules they follow, such as \"every shipment has exactly one shipper\". A class usually models a term: open the term and choose ", h("em", {}, "Model as a class"), "."),
+    canWrite ? h("div", { class: "ed-actions" },
+      h("a", { class: "ed-btn primary", href: `#newclass=${encodeURIComponent(moduleId)}` }, "+ New class"),
+      h("a", { class: "ed-btn", href: `#newproperty=${encodeURIComponent(moduleId)}` }, "+ New property")) : null));
+}
+
+async function openItem(v) {
+  const item = O.items.get(v);
+  renderTree();
+  $("#ed-content").replaceChildren(h("p", { class: "muted" }, `Loading ${O.name(v)}…`));
+  let file;
+  try {
+    const live = B ? await B.read(item.path) : null;
+    const text = live ? live.text : V.files.get(item.path).text;
+    if (live && live.text !== V.files.get(item.path)?.text) { V.setFile(item.path, live.text); renderTree(); }
+    const parsed = V.files.get(item.path);
+    file = { path: item.path, sha: live ? live.sha : null, text, prefixes: parsed.prefixes, triples: parsed.triples, error: parsed.error };
+  } catch (e) {
+    return renderMessage(`Could not load the ${what(item.kind)}`, e.message);
+  }
+  const form = O.toForm(v, file.triples, item.module);
+  const editable = form.kind === "class" || form.kind === "object" || form.kind === "datatype";
+  editor = { onto: true, form, original: clone(form), file, id: item.id, dirty: false, readOnly: !canWrite || !!file.error || !editable };
+  renderItemForm();
+  if (file.error) notice(`This file can't be changed here: ${file.error}`, true);
+  else if (!editable) notice(`${KIND_NAMES[form.kind]} properties can't be changed in the editor yet; change the file instead.`);
+}
+
+function openNewItem(moduleId, kind, opts) {
+  const form = O.newForm(moduleId, kind, opts);
+  const name = form.labels[S.defaultLanguage] || "";
+  editor = { onto: true, form, original: null, file: { path: "", sha: null, text: "", prefixes: {}, triples: [] },
+    id: name ? (kind === "class" ? classId(name) : propertyId(name)) : "", idTouched: false, dirty: !!name, readOnly: !canWrite };
+  renderItemForm();
+}
+
+function renderItemForm() {
+  const { form } = editor;
+  const lang = S.defaultLanguage;
+  const ro = editor.readOnly;
+  const isClass = form.kind === "class";
+  const name = form.labels[lang] || "";
+  const others = S.languages.filter((l) => l !== lang);
+  const toId = isClass ? classId : propertyId;
+
+  const text = (fieldName, l, opts = {}) => {
+    const props = { class: "ed-input", value: form[fieldName][l] || "", disabled: ro, name: `${fieldName}-${l}`,
+      oninput: (e) => {
+        form[fieldName][l] = e.target.value;
+        if (fieldName === "labels" && l === lang && form.isNew && !editor.idTouched) { editor.id = toId(e.target.value); idInput.value = editor.id; }
+        markDirty();
+      } };
+    return opts.long ? h("textarea", { ...props, rows: opts.rows || 3 }, form[fieldName][l] || "") : h("input", props);
+  };
+  const field = (label, hint, control, key) => h("label", { class: "ed-field", dataset: key ? { field: key } : {} }, h("span", {}, label), hint ? h("span", { class: "ed-hint" }, hint) : null, control);
+  const idInput = h("input", { class: "ed-input", value: editor.id, disabled: ro || !form.isNew, name: "id",
+    oninput: (e) => { editor.id = e.target.value.trim(); editor.idTouched = true; markDirty(); } });
+
+  const source = h("pre", { class: "ed-source" });
+  const sourceBox = h("details", { class: "ed-section", ontoggle: updateFormState },
+    h("summary", {}, h("strong", {}, "Technical details")),
+    h("div", { class: "ed-grid2", style: "margin-top:12px" },
+      field("Identifier", form.isNew ? `Part of the ${what(form.kind)}'s web address; can't be changed later.` : `Part of the ${what(form.kind)}'s web address.`, idInput, "id"),
+      field("File", "", h("input", { class: "ed-input", value: editor.file.path || "(new file)", disabled: true }))),
+    h("span", { class: "ed-hint", style: "margin-top:10px" }, "The file as it will be saved (Turtle):"), source);
+  editor.source = source;
+  editor.sourceBox = sourceBox;
+  const problems = h("ul", { class: "ed-problems", "aria-live": "polite" });
+  editor.problemsEl = problems;
+  const saveBtn = h("button", { class: "ed-btn primary", type: "button", onclick: saveItem, disabled: true }, form.isNew ? `Add ${what(form.kind)}` : "Save");
+  const status = h("span", { class: "ed-status" });
+  editor.saveBtn = saveBtn;
+  editor.statusEl = status;
+
+  const statusHelp = { draft: "Still being worked on.", approved: "Agreed and ready to use.", deprecated: "No longer to be used.", withdrawn: "Taken back; it was never right." };
+  const hint = h("p", { class: "ed-hint" }, statusHelp[form.status] || "");
+  const replaced = h("div", { hidden: form.status !== "deprecated" },
+    field("Replaced by", `The ${what(form.kind)} to use instead.`, picker(form, "replacedBy", { single: true, ro, source: isClass ? SOURCES.class : SOURCES.property }), "replacedBy"));
+  const moduleField = S.modules.length > 1 ? field("Module", form.isNew ? "" : "Moving keeps the identifier, so data that uses it stays valid.",
+    h("select", { disabled: ro, name: "module", onchange: (e) => { form.module = e.target.value; markDirty(); } },
+      S.modules.map((m) => h("option", { value: m.id, selected: m.id === form.module }, m.title))), "module") : null;
+
+  const sections = [];
+  sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Name and meaning"),
+    isClass ? null : field("Kind", "", h("select", { disabled: ro || !form.isNew, name: "kind", onchange: (e) => { form.kind = e.target.value; form.range = ""; markDirty(); renderItemForm(); } },
+      ["object", "datatype"].map((k) => h("option", { value: k, selected: k === form.kind }, `${KIND_NAMES[k]}: ${KIND_HINT[k].split(",")[0].toLowerCase()}`))), "kind"),
+    field("Name", isClass ? "A kind of thing, in the singular: Shipment, Pallet." : "What it says about a thing: has carrier, gross weight.", text("labels", lang), "label"),
+    field("Definition", isClass ? "What every member of this class is." : "What the property means.", text("definitions", lang, { long: true }), "definition"),
+    isClass ? field("Models the term", "The term in the vocabulary that this class puts into data. Its name and definition are a good start.", picker(form, "term", { single: true, ro, source: SOURCES.term }), "term") : null));
+
+  if (isClass) {
+    const rulesBox = h("div", { class: "ed-rules", dataset: { field: "rules" } });
+    const drawRules = () => rulesBox.replaceChildren(...form.rules.map((r, k) => ruleRow(r, k, ro, () => { form.rules.splice(k, 1); drawRules(); markDirty(); })));
+    drawRules();
+    const inherited = inheritedRules(form.iri);
+    sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Place among the classes"),
+      moduleField,
+      field("Is a kind of", "Broader classes: every member of this class is also a member of these.", picker(form, "superclasses", { ro, source: SOURCES.class }), "superclasses"),
+      field("Never overlaps with", "Classes that can't share a member with this one: nothing is both.", picker(form, "disjoint", { ro, source: SOURCES.class }), "disjoint")));
+    sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Rules"),
+      h("p", { class: "ed-hint" }, `What is true of every ${name || "member"}: for example, "has shipper: exactly 1 Shipper".`),
+      rulesBox,
+      ro ? null : h("button", { class: "ed-btn", type: "button", onclick: () => { form.rules.push({ prop: "", how: "some", n: 1, value: "" }); drawRules(); markDirty(); } }, "+ Add rule"),
+      inherited.length ? h("div", { class: "ed-inherited" }, h("h3", {}, "From broader classes"),
+        h("ul", {}, inherited.map(([owner, words]) => h("li", {}, words, h("span", { class: "muted small" }, " · from ", h("a", { href: itemHref(owner) }, O.name(owner))))))) : null));
+  } else {
+    const rangeControl = form.kind === "datatype"
+      ? h("select", { disabled: ro, name: "range", onchange: (e) => { form.range = e.target.value; markDirty(); } },
+        h("option", { value: "", selected: !form.range }, "Any value"),
+        S.datatypeChoices.map(([v, n]) => h("option", { value: v, selected: v === form.range }, n)),
+        form.range && !S.datatypeChoices.some(([v]) => v === form.range) ? h("option", { value: form.range, selected: true }, O.name(form.range)) : null)
+      : picker(form, "range", { single: true, ro, source: SOURCES.class });
+    sections.push(h("section", { class: "ed-section" }, h("h2", {}, "How it is used"),
+      moduleField,
+      field("Used for", "The classes this property describes. Anything that has it is then a member of these.", picker(form, "domain", { ro, source: SOURCES.class }), "domain"),
+      field(form.kind === "datatype" ? "Kind of value" : "Links to", form.kind === "datatype" ? "" : "The class of the things it links to.", rangeControl, "range"),
+      h("label", { class: "ed-check" }, h("input", { type: "checkbox", checked: form.functional, disabled: ro, onchange: (e) => { form.functional = e.target.checked; markDirty(); } }),
+        " At most one value: a thing has this property once, or not at all"),
+      field("Is a kind of", "Broader properties: whatever has this property also has these.", picker(form, "superproperties", { ro, source: SOURCES.property }), "superproperties"),
+      form.kind === "object" ? field("Other direction", "The property that says the same, the other way round: \"carries\" for \"carried by\".", picker(form, "inverse", { single: true, ro, source: SOURCES.property }), "inverse") : null));
+  }
+  if (others.length) {
+    sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Other languages"),
+      others.map((l) => h("div", { class: "ed-lang" }, h("h3", {}, langName(l)),
+        field("Name", "", text("labels", l)), field("Definition", "", text("definitions", l, { long: true, rows: 2 }))))));
+  }
+  sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Status"),
+    field("Status", "", h("select", { disabled: ro, name: "status", onchange: (e) => { form.status = e.target.value; replaced.hidden = form.status !== "deprecated"; hint.textContent = statusHelp[form.status] || ""; markDirty(); } },
+      Object.keys(S.statuses).map((k) => h("option", { value: k, selected: k === form.status }, k[0].toUpperCase() + k.slice(1)))), "status"),
+    hint, replaced));
+
+  const view = form.isNew ? null : h("a", { href: S.siteUrl ? `${S.siteUrl}o/${encodeURIComponent(editor.id)}.html` : `../o/${encodeURIComponent(editor.id)}.html`, target: "_blank", rel: "noopener", class: "small" }, "View on the website");
+  $("#ed-content").replaceChildren(h("form", { class: "ed-form", onsubmit: (e) => { e.preventDefault(); saveItem(); } },
+    h("h1", {}, form.isNew ? `New ${isClass ? "class" : "property"} in ${moduleTitle(form.module)}` : name || editor.id),
+    h("p", { class: "ed-sub" }, form.isNew ? "Fill in at least a name; a definition helps everyone."
+      : [`${KIND_NAMES[form.kind]} · ${moduleTitle(form.module)}`, view ? " · " : "", view]),
+    ...sections, sourceBox, problems,
+    ro ? h("p", { class: "muted" }, B ? `You can't change this ${what(form.kind)} here.` : ["Viewing only. ", h("a", { href: "#signin" }, "Sign in"), " to make changes."])
+      : h("div", { class: "ed-actions" }, saveBtn,
+        h("button", { class: "ed-btn", type: "button", onclick: discard }, form.isNew ? "Cancel" : "Undo changes"),
+        form.isNew || !isClass ? null : h("button", { class: "ed-btn", type: "button", onclick: () => go(`newclass=${form.module}&under=${encodeURIComponent(editor.id)}`) }, "+ Narrower class"),
+        form.isNew || !isClass ? null : h("button", { class: "ed-btn", type: "button", onclick: () => go(`newproperty=${form.module}&domain=${encodeURIComponent(editor.id)}`) }, "+ Property"),
+        status,
+        form.isNew ? null : h("button", { class: "ed-btn link danger", type: "button", onclick: askDeleteItem }, `Delete ${what(form.kind)}…`))));
+  updateFormState();
+  renderTree();
+}
+
+/** One rule: [property] [at least one | only | exactly | at least | at most] [n] [class or kind of value]. */
+function ruleRow(r, k, ro, remove) {
+  const del = ro ? null : h("button", { class: "ed-btn link", type: "button", "aria-label": "Remove rule", onclick: remove }, "Remove");
+  if (r.fixed) {
+    return h("div", { class: "ed-rule fixed", dataset: { field: `rule-${k}` } }, h("span", {}, r.fixed),
+      h("span", { class: "muted small" }, " · kept as written; change it in the file"), del);
+  }
+  const count = h("input", { class: "ed-input ed-count-input", type: "number", min: 0, step: 1, value: r.n, disabled: ro, "aria-label": "How many",
+    hidden: !["exactly", "min", "max"].includes(r.how), oninput: (e) => { r.n = e.target.value === "" ? "" : Number(e.target.value); markDirty(); } });
+  return h("div", { class: "ed-rule", dataset: { field: `rule-${k}` } },
+    h("div", { class: "ed-rule-prop" }, picker(r, "prop", { single: true, ro, source: SOURCES.property })),
+    h("select", { disabled: ro, "aria-label": "How many values", onchange: (e) => { r.how = e.target.value; count.hidden = !["exactly", "min", "max"].includes(r.how); markDirty(); } },
+      Object.entries(HOW).map(([v, w]) => h("option", { value: v, selected: v === r.how }, w))),
+    count,
+    h("div", { class: "ed-rule-value" }, picker(r, "value", { single: true, ro, source: SOURCES.value })),
+    del);
+}
+
+/** Rules of the broader classes, in words: [[owner, words]]. */
+function inheritedRules(v) {
+  if (!v) return [];
+  const out = [];
+  for (const owner of O.ancestors(v)) {
+    for (const b of O.g.objects({ t: "iri", v: owner }, NS.rdfs + "subClassOf")) {
+      if (b.t === "bnode") out.push([owner, O.describe(b)]);
+    }
+  }
+  return out;
+}
+
+function changedFields(before, after) {
+  return Object.keys(FIELD_WORDS).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k])).map((k) => FIELD_WORDS[k]);
+}
+
+async function saveItem() {
+  if (!editor || editor.readOnly || editor.saving) return;
+  editor.attempted = true;
+  const { form } = editor;
+  if (O.check(form, editor.id, editor.form.isNew ? null : editor.file).some((p) => p.level === "error")) {
+    editor.dirty = true;
+    updateFormState();
+    editor.problemsEl.scrollIntoView({ block: "center" });
+    return;
+  }
+  const isNew = !!form.isNew;
+  const id = editor.id;
+  const target = { ...form, iri: isNew ? S.ontologyNs + id : form.iri };
+  const changes = O.fileChanges(isNew ? null : O.items.get(form.iri), editor.file, target, id);
+  const name = form.labels[S.defaultLanguage] || id;
+  if (changes.length === 1 && changes[0].text === editor.file.text) {
+    editor.dirty = false;
+    updateFormState();
+    toast("Nothing to save.");
+    return;
+  }
+  const moved = !isNew && form.module !== form.home;
+  const fields = isNew ? [] : changedFields(editor.original, form).filter((f) => !(moved && f === "module"));
+  const message = isNew ? `Add ${what(form.kind)} "${name}"`
+    : moved ? `Move ${what(form.kind)} "${name}" to ${moduleTitle(form.module)}${fields.length ? ` and change ${fields.join(", ")}` : ""}`
+    : `Change ${fields.join(", ") || "details"} of ${what(form.kind)} "${name}"`;
+  editor.saving = true;
+  editor.saveBtn.disabled = true;
+  editor.statusEl.textContent = "Saving…";
+  try {
+    if (isNew && B.kind === "local" && await B.read(changes[0].path)) throw new ConflictError(`A file ${changes[0].path} already exists.`);
+    const result = await B.commit(changes, message);
+    for (const c of changes) V.setFile(c.path, c.text, false);
+    V.reindex();
+    editor.dirty = false;
+    editor.saving = false;
+    await refreshChanges();
+    toast(isNew ? `Added "${name}".` : moved ? `Moved "${name}" to ${moduleTitle(form.module)}.` : `Saved "${name}".`);
+    if (result.issues && result.issues.length) {
+      notice([`Saved, but the checks found ${result.issues.length} problem(s): `, h("ul", {}, result.issues.map((i) => h("li", {}, i.message)))], result.issues.some((i) => i.severity === "error"));
+    } else notice("");
+    if (isNew || moved) go(`class=${encodeURIComponent(id)}`);
+    else await openItem(target.iri);
+  } catch (e) {
+    editor.saving = false;
+    if (e instanceof ConflictError) {
+      notice(e.message, true);
+      if (!isNew) { editor.dirty = false; await openItem(form.iri); } else updateFormState();
+      return;
+    }
+    editor.statusEl.textContent = "";
+    editor.saveBtn.disabled = false;
+    notice(`Could not save: ${e.message}`, true);
+  }
+}
+
+async function askDeleteItem() {
+  if (!editor || editor.form.isNew) return;
+  if (editor.dirty) return notice(`Save or undo your changes to this ${what(editor.form.kind)} first.`, true);
+  const item = O.items.get(editor.form.iri);
+  const name = O.name(item.iri);
+  const dlg = $("#ed-dialog");
+  const close = (label) => h("button", { class: "ed-btn", type: "button", onclick: () => dlg.close() }, label);
+  let verdict, original;
+  try {
+    original = await B.original(item.path);
+    verdict = O.deletable(item, [...snapshotFiles.values(), ...(original ? [original.text] : [])]);
+  } catch (e) {
+    return notice(`Could not check the ${what(item.kind)}: ${e.message}`, true);
+  }
+  if (!verdict.ok) {
+    dlg.replaceChildren(h("h2", {}, `"${name}" can't be deleted`), h("p", {}, verdict.reason),
+      h("p", { class: "small muted" }, "Only classes and properties that were never approved, and that nothing else refers to, can be deleted."),
+      h("div", { class: "ed-actions" }, close("Close")));
+  } else {
+    const del = h("button", { class: "ed-btn primary danger", type: "button", onclick: async () => {
+      del.disabled = true;
+      try {
+        const changes = O.deletion(item, editor.file);
+        await B.commit(changes, `Delete ${what(item.kind)} "${name}"`);
+        for (const c of changes) V.setFile(c.path, c.text, false);
+        V.reindex();
+        dlg.close();
+        editor = null;
+        await refreshChanges();
+        toast(`Deleted "${name}".`);
+        go(`onto=${item.module}`);
+      } catch (e) {
+        dlg.close();
+        notice(e instanceof ConflictError ? e.message : `Could not delete: ${e.message}`, true);
+        if (e instanceof ConflictError) openItem(item.iri);
+      }
+    } }, "Delete");
+    dlg.replaceChildren(h("h2", {}, `Delete "${name}"?`),
+      h("p", {}, !original ? "It is new in your changes, so this removes it completely."
+        : B.kind === "github" ? "It is removed in your changes. Until they are accepted, Undo in Your changes brings it back."
+        : "Its file is removed from your project folder. Until you commit, Undo in Your changes brings it back."),
+      h("div", { class: "ed-actions" }, del, close("Cancel")));
+  }
+  if (!dlg.open) dlg.showModal();
+}
+
 // -- changes and review ------------------------------------------------------------------------------
 
 async function showChanges() {
   if (!B) return go("signin");
   const dlg = $("#ed-dialog");
   await refreshChanges();
-  const byPath = new Map([...V.terms.values()].map((t) => [t.path, t]));
+  const byPath = new Map([...V.terms.values(), ...O.items.values()].map((t) => [t.path, t]));
+  const labelOf = (t) => (V.terms.has(t.iri) ? V.label(t.iri) : O.name(t.iri));
+  const hrefOf = (t) => (V.terms.has(t.iri) ? `#term=${encodeURIComponent(t.id)}` : itemHref(t.iri));
   const fileId = (p) => p.split("/").pop().replace(/\.ttl$/, "");
   const isRemoved = (st) => st === "removed" || st === "deleted";
   // A moved term: its old file is removed and a file with the same name was added in another module.
@@ -774,12 +1186,12 @@ async function showChanges() {
   const hidden = new Set(movedFrom.values());
   const items = [...changed.entries()].filter(([path]) => !hidden.has(path)).map(([path, st]) => {
     const t = byPath.get(path);
-    const label = t ? V.label(t.iri) : fileId(path);
+    const label = t ? labelOf(t) : fileId(path);
     const from = movedFrom.has(path) ? V.moduleOfPath(movedFrom.get(path)) : null;
     const kind = from ? `moved from ${from.title}` : st === "added" || st === "untracked" ? "new" : isRemoved(st) ? "deleted" : "changed";
     const undoBtn = canWrite ? h("button", { class: "ed-btn link", type: "button", title: "Put back the official version",
       onclick: async () => { undoBtn.disabled = true; await undo(path); } }, "Undo") : null;
-    return h("li", {}, t ? h("a", { href: `#term=${encodeURIComponent(t.id)}`, onclick: () => dlg.close() }, label) : h("span", {}, label),
+    return h("li", {}, t ? h("a", { href: hrefOf(t), onclick: () => dlg.close() }, label) : h("span", {}, label),
       h("span", { class: "muted small" }, ` · ${kind}`), undoBtn);
   });
   const close = h("button", { class: "ed-btn", type: "button", onclick: () => dlg.close() }, "Close");
@@ -802,7 +1214,7 @@ async function showChanges() {
       try {
         const list = [...changed.entries()].map(([path, st]) => {
           const t = byPath.get(path);
-          return `- ${st === "added" ? "New" : "Changed"}: ${t ? `**${V.label(t.iri)}** (\`${path}\`)` : `\`${path}\``}`;
+          return `- ${st === "added" ? "New" : "Changed"}: ${t ? `**${labelOf(t)}** (\`${path}\`)` : `\`${path}\``}`;
         }).join("\n");
         await B.submit(title.value.trim() || "Vocabulary changes",
           `${body.value.trim() ? body.value.trim() + "\n\n" : ""}${list}\n\n_Made with the termloom editor. The checks and a preview website follow in a few minutes._`);
@@ -843,7 +1255,7 @@ async function undo(path) {
     }
     const changes = paths.map((p) => ({ path: p, text: files.get(p).official, sha: files.get(p).live ? files.get(p).live.sha : null }))
       .filter((c) => c.text !== null || c.sha !== null);
-    const names = [...terms].map((x) => (V.terms.has(x) ? V.label(x) : x.slice(S.baseIri.length))).join(", ") || path;
+    const names = [...terms].map((x) => (V.terms.has(x) ? V.label(x) : O.items.has(x) ? O.name(x) : x.split(/[/#]/).pop())).join(", ") || path;
     if (changes.length) await B.commit(changes, `Undo changes to ${names}`);
     for (const c of changes) V.setFile(c.path, c.text, false);
     V.reindex();

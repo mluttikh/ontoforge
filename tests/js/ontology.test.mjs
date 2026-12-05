@@ -1,0 +1,112 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Vocabulary } from "../../src/termloom/editor/model.js";
+import { Ontology, classId, propertyId } from "../../src/termloom/editor/ontology.js";
+
+const BASE = "https://example.org/t/";
+const ONS = BASE + "ontology/";
+const XSD = "http://www.w3.org/2001/XMLSchema#";
+const settings = {
+  baseIri: BASE, ontologyNs: ONS, languages: ["en", "nl"], defaultLanguage: "en",
+  prefixes: { t: BASE, to: ONS, skos: "http://www.w3.org/2004/02/skos/core#", owl: "http://www.w3.org/2002/07/owl#",
+    rdfs: "http://www.w3.org/2000/01/rdf-schema#", xsd: XSD, dcterms: "http://purl.org/dc/terms/", adms: "http://www.w3.org/ns/adms#",
+    admsstatus: "http://purl.org/adms/status/" },
+  statuses: { draft: "http://purl.org/adms/status/UnderDevelopment", approved: "http://purl.org/adms/status/Completed" },
+  modules: [{ id: "fleet", path: "vocab/fleet" }, { id: "people", path: "vocab/people" }],
+  datatypeNames: { [XSD + "decimal"]: "number" }, datatypeChoices: [[XSD + "decimal", "number"]],
+};
+const P = "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n@prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n"
+  + `@prefix t: <${BASE}> .\n@prefix to: <${ONS}> .\n@prefix adms: <http://www.w3.org/ns/adms#> .\n`;
+const files = {
+  "vocab/fleet/truck.ttl": P + 't:truck a skos:Concept ; skos:prefLabel "Truck"@en, "Vrachtwagen"@nl ; skos:definition "A big car."@en ; skos:inScheme t:fleet .\n',
+  "vocab/fleet/_ontology/Vehicle.ttl": P + 'to:Vehicle a owl:Class ; rdfs:label "Vehicle"@en ; rdfs:isDefinedBy t:fleet ; adms:status <http://purl.org/adms/status/Completed> .\n',
+  "vocab/people/_ontology/Person.ttl": P + 'to:Person a owl:Class ; rdfs:label "Person"@en ; rdfs:isDefinedBy t:people ; owl:disjointWith to:Vehicle .\n',
+  "vocab/fleet/_ontology/hasDriver.ttl": P + 'to:hasDriver a owl:ObjectProperty ; rdfs:label "has driver"@en ; rdfs:isDefinedBy t:fleet ; rdfs:domain to:Vehicle ; rdfs:range to:Person .\n',
+};
+const setup = () => { const V = new Vocabulary(settings, files); return { V, O: new Ontology(V) }; };
+
+test("identifiers in the usual OWL style, as termloom add-class and add-property", () => {
+  assert.equal(classId("Pallet jack"), "PalletJack");
+  assert.equal(classId("ünïcode thing"), "UnicodeThing");
+  assert.equal(propertyId("has weight"), "hasWeight");
+  assert.equal(propertyId("Gross weight"), "grossWeight");
+});
+
+test("classes and properties are found, with their modules", () => {
+  const { O } = setup();
+  assert.deepEqual(O.roots("fleet"), [ONS + "Vehicle"]);
+  assert.equal(O.items.get(ONS + "hasDriver").kind, "object");
+  assert.equal(O.items.get(ONS + "Person").module, "people");
+  assert.equal(O.name(XSD + "decimal"), "number");
+});
+
+test("a class that models a term starts with its names, and is written with a new rule", () => {
+  const { V, O } = setup();
+  const form = O.newForm("fleet", "class", { term: BASE + "truck", parent: ONS + "Vehicle" });
+  assert.deepEqual(form.labels, { en: "Truck", nl: "Vrachtwagen" });
+  form.rules.push({ prop: ONS + "hasDriver", how: "exactly", n: 1, value: ONS + "Person" });
+  const [change] = O.fileChanges(null, null, { ...form, iri: ONS + "Truck" }, "Truck");
+  assert.equal(change.path, "vocab/fleet/_ontology/Truck.ttl");
+  assert.match(change.text, /owl:onClass to:Person ;\n\s+owl:onProperty to:hasDriver ;\n\s+owl:qualifiedCardinality "1"\^\^xsd:nonNegativeInteger/);
+  assert.match(change.text, /dcterms:subject t:truck/);
+  V.setFile(change.path, change.text);
+  const back = O.toForm(ONS + "Truck", V.files.get(change.path).triples, "fleet");
+  assert.deepEqual(back.rules.map(({ orig, ...r }) => r), [{ prop: ONS + "hasDriver", how: "exactly", n: 1, value: ONS + "Person" }]);
+  assert.equal(O.describe(back.rules[0].orig.node), "has driver: exactly 1 Person");
+});
+
+test("rules the form can't edit are kept as they are, in words", () => {
+  const text = P + 'to:Car a owl:Class ; rdfs:label "Car"@en ; rdfs:isDefinedBy t:fleet ;\n  rdfs:subClassOf [ owl:onProperty to:hasDriver ; owl:allValuesFrom [ owl:complementOf to:Vehicle ] ] .\n';
+  const V = new Vocabulary(settings, { ...files, "vocab/fleet/_ontology/Car.ttl": text });
+  const O = new Ontology(V);
+  const f = V.files.get("vocab/fleet/_ontology/Car.ttl");
+  const form = O.toForm(ONS + "Car", f.triples, "fleet");
+  assert.equal(form.rules[0].fixed, "has driver: only (not Vehicle)");
+  form.definitions.en = "A small vehicle.";
+  const out = V.write(O.applyForm(f.triples, form), f.prefixes);
+  assert.match(out, /owl:complementOf to:Vehicle/);
+});
+
+test("the checks explain a class that can never have members", () => {
+  const { O } = setup();
+  const form = O.newForm("fleet", "class", { parent: ONS + "Vehicle" });
+  form.labels.en = "Robot driver";
+  form.superclasses.push(ONS + "Person");
+  const problems = O.check(form, "RobotDriver");
+  assert.deepEqual(problems.filter((p) => p.field === "consistency").map((p) => p.message),
+    ["This class can never have members: it is a kind of Person and of Vehicle, which never overlap."]);
+  form.superclasses = [ONS + "Vehicle"];
+  form.rules.push({ prop: ONS + "hasDriver", how: "some", n: 1, value: ONS + "Vehicle" });
+  assert.match(O.check(form, "RobotDriver").find((p) => p.field === "consistency").message,
+    /must have at least one Vehicle as has driver, but the values of has driver are always a Person/);
+});
+
+test("a property's value must fit its kind", () => {
+  const { O } = setup();
+  const form = O.newForm("fleet", "object");
+  form.labels.en = "weight";
+  form.range = XSD + "decimal";
+  assert.match(O.check(form, "weight").find((p) => p.field === "range").message, /A relationship links things/);
+  form.kind = "datatype";
+  assert.equal(O.check(form, "weight").find((p) => p.field === "range"), undefined);
+  assert.match(O.check(form, "hasdriver").find((p) => p.field === "id").message, /differ only in upper\/lower case/);
+});
+
+test("approved or used classes can't be deleted; a new unused one can", () => {
+  const { O } = setup();
+  const official = Object.values(files);
+  assert.match(O.deletable(O.items.get(ONS + "Vehicle"), official).reason, /approved in the official ontology/);
+  assert.match(O.deletable(O.items.get(ONS + "Person"), official).reason, /refer to "Person": has driver/);
+  assert.equal(O.deletable(O.items.get(ONS + "hasDriver"), official).ok, true);
+});
+
+test("moving a class to another module keeps its identifier and its rules", () => {
+  const { V, O } = setup();
+  const item = O.items.get(ONS + "Person");
+  const f = { ...V.files.get(item.path), path: item.path, sha: "x" };
+  const form = O.toForm(item.iri, f.triples, "people");
+  form.module = "fleet";
+  const changes = O.fileChanges(item, f, form, item.id);
+  assert.deepEqual(changes.map((c) => [c.path, c.text === null]), [["vocab/people/_ontology/Person.ttl", true], ["vocab/fleet/_ontology/Person.ttl", false]]);
+  assert.match(changes[1].text, /rdfs:isDefinedBy t:fleet/);
+});

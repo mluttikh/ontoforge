@@ -93,6 +93,7 @@ def test_opening_and_saving_a_term_changes_nothing():
                        capture_output=True, text=True, check=True)
     result = json.loads(r.stdout)
     assert result["terms"] == 39
+    assert result["ontology"] == 18
     assert result["differences"] == []
 
 
@@ -160,15 +161,18 @@ def test_local_editor_refuses_other_files_and_sites(local_server):
 
 
 def test_website_includes_the_editor(project_dir, tmp_path):
+    from termloom.ontology import add_class
     from termloom.project import load_project
     from termloom.site import SiteBuilder
 
+    add_class(load_config(project_dir), "fleet", term="truck")
     out = tmp_path / "site"
     SiteBuilder(load_project(load_config(project_dir)), out).build()
     settings = json.loads((out / "edit" / "settings.json").read_text())
     assert settings["mode"] == "github" and settings["github"]["repo"] == "acme/test-vocab"
     assert any(p.endswith("truck.ttl") for p in json.loads((out / "edit" / "snapshot.json").read_text())["files"])
     assert 'href="../edit/#term=truck"' in (out / "c" / "truck.html").read_text()
+    assert 'href="../edit/#class=Truck"' in (out / "o" / "Truck.html").read_text()
 
 
 def test_editor_javascript_tests():
@@ -233,7 +237,14 @@ def test_local_editor_moves_deletes_and_puts_back_in_one_go(local_server, config
     assert call(local_server + "/edit/api/changes")[1]["files"] == []
 
     # Module files and other folders stay out of reach.
-    for path in ("vocab/fleet/_scheme.ttl", "vocab/fleet/_ontology/Truck.ttl", "shapes/vocabulary.ttl"):
+    for path in ("vocab/fleet/_scheme.ttl", "vocab/fleet/_ontology/sub/Truck.ttl", "shapes/vocabulary.ttl"):
         assert call(local_server + "/edit/api/commit", "POST", {"changes": [{"path": path, "text": None, "sha": None}]}, ok)[0] == 403
     assert call(local_server + "/edit/api/commit", "POST", {"changes": []}, ok)[0] == 400
     assert call(local_server + "/edit/api/commit", "POST", {"changes": undo})[0] == 403  # no X-Termloom header
+
+
+def test_every_editor_file_is_served():
+    from termloom.editing import EDITOR_FILES
+
+    folder = ROOT / "src" / "termloom" / "editor"
+    assert sorted(EDITOR_FILES) == sorted(p.name for p in folder.iterdir() if p.suffix in (".js", ".css", ".html"))

@@ -62,8 +62,9 @@ See [`add-class`](../../reference/commands.md#add-class) and
 ## Add rules
 
 Rules (OWL restrictions) say what every member of a class has, for example that every roasted bean has
-exactly one roast date. termloom doesn't have commands for them: write them in the class's file, or in
-Protégé (below). In `vocab/beans/_ontology/RoastedBean.ttl`:
+exactly one roast date. The easiest way to add them is the [editor](../stewards/editor.md#classes-and-properties)
+(`termloom edit`), one line per rule. You can also write them in the class's file, or in Protégé
+(below). In `vocab/beans/_ontology/RoastedBean.ttl`:
 
 ```turtle
 rsto:RoastedBean
@@ -85,6 +86,22 @@ module's `_ontology.ttl`.
 a module (`rdfs:isDefinedBy`) and preferably a definition; references to classes, properties and terms
 must exist; ranges must fit the kind of property; subclass links can't form a loop. See
 [Validation rules](../../reference/validation-rules.md) for the full list.
+
+It also finds classes that can never have members, and says why, without a reasoner:
+
+- a class that is a kind of two classes that never overlap (`owl:disjointWith`,
+  `owl:AllDisjointClasses`);
+- counts that contradict each other, also with rules inherited from broader classes, or with a
+  property that has at most one value (`owl:FunctionalProperty`): *at least 2* and *at most 1*;
+- *only X* together with *at least one Y*, where X and Y never overlap;
+- *at least one Y* where the property's values (its `rdfs:range`) never overlap with Y.
+
+```text
+ERROR    Roasted bean (rsto:RoastedBean): can never have members: roast date must have at least 2, and at most 1 (from Coffee bean).  [vocab/beans/_ontology/RoastedBean.ttl]
+```
+
+These are the mistakes people make by hand. A full OWL reasoner, such as HermiT in Protégé, finds
+every case.
 
 ## On the website
 

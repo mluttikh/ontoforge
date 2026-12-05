@@ -35,6 +35,7 @@
 | `unknown-term` | error | A class models a term (`dcterms:subject`) that doesn't exist. | Point to an existing term, or remove the link. |
 | `range-kind` | error | An object property has a datatype as its range, or a datatype property a class. | Change the kind of property, or the range. |
 | `class-loop` | error | Subclass links form a loop, so a class is (indirectly) a subclass of itself. | Remove one of the subclass links in the loop; for classes that mean the same, use `owl:equivalentClass`. |
+| `unsatisfiable-class` | error | A class can never have members: it is a kind of two classes that never overlap, or its rules (also those of its broader classes) contradict each other. | Read the explanation, then remove the subclass link, the disjointness or the rule that is wrong. |
 | `duplicate-class-name` | warning | Two classes, or two properties, in the same module have the same name. | Rename one, or merge them. |
 | `concept-as-class` | warning | A resource is both a term (`skos:Concept`) and a class or property. | Keep them apart: `termloom add-class --term &lt;id&gt;` makes a class that is linked to the term. |
 | `class-namespace` | warning | A class or property has an identifier under `base_iri` but outside the ontology's namespace (`ontology.iri`). | Give it an identifier in the ontology's namespace. |

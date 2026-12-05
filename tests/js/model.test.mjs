@@ -92,7 +92,7 @@ test("only terms that were never approved, and that nothing refers to, can be de
   const V = new Vocabulary(two, files);
   const official = Object.values(files);
   assert.match(V.deletable(V.terms.get(BASE + "pallet"), official).reason, /approved in the official vocabulary.*deprecated/);
-  assert.match(V.deletable(V.terms.get(BASE + "box"), official).reason, /Other terms refer to "Box": Small box/);
+  assert.match(V.deletable(V.terms.get(BASE + "box"), official).reason, /Other terms or classes refer to "Box": Small box/);
   assert.deepEqual(V.deletable(V.terms.get(BASE + "crate"), official), { ok: true, reason: "" });
   // A term made a draft in this session is still approved in the official version.
   assert.equal(V.deletable(V.terms.get(BASE + "pallet"), [files["vocab/fleet/pallet.ttl"]]).ok, false);

@@ -1,0 +1,619 @@
+// The ontology as the editor sees it: OWL classes and properties in <module>/_ontology/<Id>.ttl, their
+// forms, rules in words and the checks while editing. Mirrors src/termloom/ontology.py (identifiers,
+// datatypes in words, describe) and src/termloom/consistency.py (classes that can never have members).
+
+import { NS, iri, lit, bnode, parse, termKey, compareStrings } from "./turtle.js";
+import { closureOf } from "./model.js";
+
+const RDF_TYPE = NS.rdf + "type";
+const RDF_FIRST = NS.rdf + "first";
+const RDF_REST = NS.rdf + "rest";
+const RDF_NIL = NS.rdf + "nil";
+const OWL = (n) => NS.owl + n;
+const RDFS = (n) => NS.rdfs + n;
+const SKOS = (n) => NS.skos + n;
+const STATUS = NS.adms + "status";
+const DEPRECATED = OWL("deprecated");
+const REPLACED_BY = NS.dcterms + "isReplacedBy";
+const CONCEPT_LINK = NS.dcterms + "subject";
+const MODULE_LINK = RDFS("isDefinedBy");
+const FUNCTIONAL = OWL("FunctionalProperty");
+const BOOLEAN = NS.xsd + "boolean";
+
+export const CLASS_TYPES = [OWL("Class"), RDFS("Class")];
+export const KINDS = { [OWL("ObjectProperty")]: "object", [OWL("DatatypeProperty")]: "datatype", [OWL("AnnotationProperty")]: "annotation", [NS.rdf + "Property"]: "property" };
+const KIND_TYPE = { object: OWL("ObjectProperty"), datatype: OWL("DatatypeProperty"), annotation: OWL("AnnotationProperty") };
+export const KIND_NAMES = { class: "Class", object: "Relationship", datatype: "Value", annotation: "Annotation", property: "Property" };
+
+// Statements the class and property forms manage. Rules (restrictions: blank nodes in rdfs:subClassOf)
+// are managed too, as form.rules; anything else of the resource is kept as it is.
+const NAMED = new Set([RDFS("subClassOf"), OWL("disjointWith"), RDFS("domain"), RDFS("range"), RDFS("subPropertyOf"), OWL("inverseOf")]);
+const MANAGED_TYPES = new Set([OWL("Class"), ...Object.keys(KIND_TYPE).map((k) => KIND_TYPE[k]), FUNCTIONAL]);
+const MANAGED = new Set([RDFS("label"), SKOS("definition"), STATUS, DEPRECATED, REPLACED_BY, MODULE_LINK, CONCEPT_LINK, ...NAMED]);
+
+/** 'Pallet jack' -> 'PalletJack'; 'has weight' -> 'hasWeight' (as termloom add-class and add-property). */
+function words(label) {
+  return label.normalize("NFKD").replace(/[^\x00-\x7f]/g, "").split(/[^A-Za-z0-9]+/).filter(Boolean);
+}
+export function classId(label) {
+  return words(label).map((w) => w[0].toUpperCase() + w.slice(1)).join("") || "Thing";
+}
+export function propertyId(label) {
+  const w = words(label);
+  if (!w.length) return "property";
+  return w[0][0].toLowerCase() + w[0].slice(1) + w.slice(1).map((x) => x[0].toUpperCase() + x.slice(1)).join("");
+}
+
+/** A small graph over triples: objects(s, p), subjects(p, o), value(s, p). */
+export class Graph {
+  constructor(triples) {
+    this.triples = triples;
+    this.sp = new Map();
+    this.po = new Map();
+    for (const t of triples) {
+      const a = termKey(t[0]) + " " + t[1].v, b = t[1].v + " " + termKey(t[2]);
+      if (!this.sp.has(a)) this.sp.set(a, []);
+      this.sp.get(a).push(t[2]);
+      if (!this.po.has(b)) this.po.set(b, []);
+      this.po.get(b).push(t[0]);
+    }
+  }
+  objects(s, p) { return this.sp.get(termKey(s) + " " + p) || []; }
+  subjects(p, o) { return this.po.get(p + " " + termKey(o)) || []; }
+  value(s, p) { return this.objects(s, p)[0] || null; }
+  has(s, p, o) { return this.objects(s, p).some((x) => termKey(x) === termKey(o)); }
+  list(head) {
+    const out = [];
+    const seen = new Set();
+    let node = head;
+    while (node && !(node.t === "iri" && node.v === RDF_NIL) && !seen.has(termKey(node))) {
+      seen.add(termKey(node));
+      const first = this.value(node, RDF_FIRST);
+      if (first) out.push(first);
+      node = this.value(node, RDF_REST);
+    }
+    return out;
+  }
+}
+
+const isNamed = (t) => t && t.t === "iri";
+const ruleKey = (r) => (r.fixed ? "fixed" : [r.prop, r.how, ["some", "only"].includes(r.how) ? "" : Number(r.n), r.value].join(" "));
+const int = (t) => (t && t.t === "lit" && /^\d+$/.test(t.v) ? Number(t.v) : null);
+
+export class Ontology {
+  /** V: the Vocabulary (model.js); its files hold the ontology files too. */
+  constructor(V) {
+    this.V = V;
+    this.s = V.s;
+    V.ontology = this;
+    this.reindex();
+  }
+
+  get ns() { return this.s.ontologyNs; }
+
+  reindex() {
+    const all = [];
+    for (const f of this.V.files.values()) all.push(...f.triples);
+    this.g = new Graph(all);
+    this.items = new Map(); // iri -> { iri, id, path, kind, module, labels, definition, status, parents, term }
+    for (const [path, f] of this.V.files) {
+      for (const [s, p, o] of f.triples) {
+        if (s.t !== "iri" || !s.v.startsWith(this.ns) || p.v !== RDF_TYPE || o.t !== "iri") continue;
+        const kind = CLASS_TYPES.includes(o.v) ? "class" : KINDS[o.v];
+        if (!kind || (this.items.has(s.v) && this.items.get(s.v).kind === "class")) continue;
+        this.items.set(s.v, this.describeItem(s.v, kind, path, !!f.error));
+      }
+    }
+  }
+
+  describeItem(v, kind, path, broken) {
+    const s = iri(v);
+    const texts = (p) => this.g.objects(s, p).filter((o) => o.t === "lit");
+    const modules = this.g.objects(s, MODULE_LINK).map((o) => this.s.modules.find((m) => this.s.baseIri + m.id === o.v)).filter(Boolean);
+    const folder = this.V.moduleOfPath(path);
+    const definition = (texts(SKOS("definition")).find((o) => (o.lang || "") === this.s.defaultLanguage) || { v: "" }).v;
+    return {
+      iri: v, id: v.slice(this.ns.length), path, kind, editable: !broken,
+      module: (modules[0] || folder || {}).id || "",
+      labels: Object.fromEntries(texts(RDFS("label")).map((o) => [o.lang || "", o.v])),
+      definition,
+      status: this.V.statusByIri[(this.g.value(s, STATUS) || {}).v] || "",
+      parents: this.g.objects(s, RDFS("subClassOf")).filter(isNamed).map((o) => o.v),
+      term: (this.g.objects(s, CONCEPT_LINK).find(isNamed) || { v: "" }).v,
+    };
+  }
+
+  // -- names and lists ------------------------------------------------------------------------------
+
+  /** The name of a class, property, term or datatype, for people. */
+  name(v) {
+    const item = this.items.get(v);
+    if (item) return item.labels[this.s.defaultLanguage] || item.labels[""] || Object.values(item.labels)[0] || item.id;
+    if (this.V.terms.has(v)) return this.V.label(v);
+    if (this.s.datatypeNames[v]) return this.s.datatypeNames[v];
+    const label = this.g.objects(iri(v), RDFS("label")).find((o) => o.t === "lit");
+    if (label) return label.v;
+    for (const [p, ns] of Object.entries(this.s.prefixes)) if (v.startsWith(ns) && v.length > ns.length) return `${p}:${v.slice(ns.length)}`;
+    return v.split(/[/#]/).pop() || v;
+  }
+
+  sorted(iris) {
+    return [...iris].sort((a, b) => compareStrings(this.name(a).toLowerCase(), this.name(b).toLowerCase()));
+  }
+
+  classes(moduleId = null) {
+    return [...this.items.values()].filter((i) => i.kind === "class" && (moduleId === null || i.module === moduleId));
+  }
+
+  properties(moduleId = null) {
+    return [...this.items.values()].filter((i) => i.kind !== "class" && (moduleId === null || i.module === moduleId));
+  }
+
+  /** Top classes of a module: without a broader class in the same module. */
+  roots(moduleId) {
+    return this.sorted(this.classes(moduleId).filter((c) => !c.parents.some((p) => this.items.get(p)?.module === moduleId)).map((c) => c.iri));
+  }
+
+  subclassesOf(v) {
+    return this.sorted(this.classes().filter((c) => c.parents.includes(v)).map((c) => c.iri));
+  }
+
+  /** Classes that model term `v`. */
+  classesOfTerm(v) {
+    return this.sorted(this.classes().filter((c) => c.term === v).map((c) => c.iri));
+  }
+
+  search(query, { kinds = null, limit = 30 } = {}) {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const hits = [];
+    for (const i of this.items.values()) {
+      if (kinds && !kinds.includes(i.kind)) continue;
+      const names = [...Object.values(i.labels), i.id];
+      const best = Math.min(...names.map((n) => {
+        const s = n.toLowerCase();
+        return s === q ? 0 : s.startsWith(q) ? 1 : s.includes(q) ? 2 : 9;
+      }));
+      if (best < 9) hits.push([best, i.iri]);
+    }
+    hits.sort((a, b) => a[0] - b[0] || compareStrings(this.name(a[1]), this.name(b[1])));
+    return hits.slice(0, limit).map((h) => h[1]);
+  }
+
+  pathFor(moduleId, id) {
+    const m = this.s.modules.find((x) => x.id === moduleId);
+    return `${m.path}/_ontology/${id}.ttl`;
+  }
+
+  /** An IRI for what someone typed: prefix:name or a full IRI; null if it is neither. */
+  expand(text) {
+    const t = text.trim();
+    if (/^(https?:\/\/|urn:)\S+$/.test(t)) return t;
+    const m = /^([A-Za-z][\w.-]*):(\S+)$/.exec(t);
+    return m && this.s.prefixes[m[1]] !== undefined ? this.s.prefixes[m[1]] + m[2] : null;
+  }
+
+  isDatatype(v) {
+    return v.startsWith(NS.xsd) || v === NS.rdf + "langString" || v in this.s.datatypeNames;
+  }
+
+  // -- rules in words (as termloom.ontology.describe) -----------------------------------------------
+
+  /** A class expression in words; `name(v)` gives a named class's or property's name. */
+  describe(node, name = (v) => this.name(v), g = this.g) {
+    if (node.t === "iri") return name(node.v);
+    if (node.t === "lit") return node.v;
+    const sub = (n) => {
+      const text = this.describe(n, name, g);
+      return n.t === "bnode" && text.includes(" ") && !text.startsWith("one of") ? `(${text})` : text;
+    };
+    for (const [p, joiner] of [[OWL("intersectionOf"), " and "], [OWL("unionOf"), " or "]]) {
+      const items = g.value(node, p);
+      if (items) return g.list(items).map(sub).join(joiner);
+    }
+    const c = g.value(node, OWL("complementOf"));
+    if (c) return `not ${sub(c)}`;
+    const one = g.value(node, OWL("oneOf"));
+    if (one) return "one of " + g.list(one).map((m) => (m.t === "iri" ? name(m.v) : m.v)).join(", ");
+    const prop = g.value(node, OWL("onProperty"));
+    if (!prop) return "an unnamed class";
+    const p = prop.t === "iri" ? name(prop.v) : `(inverse of ${name((g.value(prop, OWL("inverseOf")) || { v: "?" }).v)})`;
+    const filler = g.value(node, OWL("onClass")) || g.value(node, OWL("onDataRange"));
+    const of = filler ? ` ${sub(filler)}` : "";
+    let x;
+    if ((x = g.value(node, OWL("someValuesFrom")))) return `${p}: at least one ${sub(x)}`;
+    if ((x = g.value(node, OWL("allValuesFrom")))) return `${p}: only ${sub(x)}`;
+    if ((x = g.value(node, OWL("hasValue")))) return `${p}: ${x.t === "iri" ? name(x.v) : x.v}`;
+    for (const [preds, w] of [[["minCardinality", "minQualifiedCardinality"], "at least"], [["maxCardinality", "maxQualifiedCardinality"], "at most"], [["cardinality", "qualifiedCardinality"], "exactly"]]) {
+      for (const q of preds) {
+        const n = g.value(node, OWL(q));
+        if (n) return `${p}: ${w} ${n.v}${of}`;
+      }
+    }
+    return `${p}: (a restriction termloom can't put in words)`;
+  }
+
+  // -- the forms --------------------------------------------------------------------------------------
+
+  /** Form values for class or property `v` from the triples of its file. */
+  toForm(v, triples, moduleId) {
+    const g = new Graph(triples);
+    const s = iri(v);
+    const types = g.objects(s, RDF_TYPE).map((o) => o.v);
+    const kind = types.some((t) => CLASS_TYPES.includes(t)) ? "class" : types.map((t) => KINDS[t]).find(Boolean) || "object";
+    const texts = (p) => Object.fromEntries(g.objects(s, p).filter((o) => o.t === "lit").map((o) => [o.lang || "", o.v]));
+    const named = (p) => g.objects(s, p).filter(isNamed).map((o) => o.v);
+    const form = {
+      iri: v, kind, module: moduleId, home: moduleId,
+      labels: texts(RDFS("label")), definitions: texts(SKOS("definition")),
+      status: this.V.statusByIri[(g.value(s, STATUS) || {}).v] || "", replacedBy: (g.value(s, REPLACED_BY) || { v: "" }).v,
+      term: (g.objects(s, CONCEPT_LINK).find(isNamed) || { v: "" }).v,
+      superclasses: named(RDFS("subClassOf")), disjoint: named(OWL("disjointWith")),
+      domain: named(RDFS("domain")), range: (g.objects(s, RDFS("range")).find(isNamed) || { v: "" }).v,
+      superproperties: named(RDFS("subPropertyOf")), inverse: (g.objects(s, OWL("inverseOf")).find(isNamed) || { v: "" }).v,
+      functional: types.includes(FUNCTIONAL),
+      rules: g.objects(s, RDFS("subClassOf")).filter((o) => o.t === "bnode").map((b) => this.ruleOf(g, b)),
+    };
+    form.superclasses.sort(compareStrings);
+    return form;
+  }
+
+  /** A rule as the form edits it: { prop, how: some|only|exactly|min|max, n, value }, or { fixed: words, node }
+   * for an expression the form can't edit, which is kept as it is. */
+  ruleOf(g, b) {
+    const r = this.readRule(g, b);
+    // Saved unchanged, a rule keeps its exact statements (with or without "a owl:Restriction", ...).
+    r.orig = { node: b, triples: closureOf(g.triples, b), key: ruleKey(r) };
+    return r;
+  }
+
+  readRule(g, b) {
+    const prop = g.value(b, OWL("onProperty"));
+    const words = this.describe(b, (v) => this.name(v), g);
+    const keep = { fixed: words };
+    if (!isNamed(prop)) return keep;
+    const preds = g.triples.filter(([s]) => termKey(s) === termKey(b)).map(([, p]) => p.v).filter((p) => p !== RDF_TYPE && p !== OWL("onProperty"));
+    const one = (p, how, n = 1) => {
+      const x = g.value(b, p);
+      return x && isNamed(x) && preds.length === 1 ? { prop: prop.v, how, n, value: x.v } : null;
+    };
+    const r = one(OWL("someValuesFrom"), "some") || one(OWL("allValuesFrom"), "only");
+    if (r) return r;
+    for (const [q, how] of [["qualifiedCardinality", "exactly"], ["minQualifiedCardinality", "min"], ["maxQualifiedCardinality", "max"],
+      ["cardinality", "exactly"], ["minCardinality", "min"], ["maxCardinality", "max"]]) {
+      const n = int(g.value(b, OWL(q)));
+      if (n === null) continue;
+      const on = g.value(b, OWL("onClass")) || g.value(b, OWL("onDataRange"));
+      const expected = q.includes("Qualified") || q === "qualifiedCardinality" ? 2 : 1;
+      if (preds.length === expected && (!on || isNamed(on))) return { prop: prop.v, how, n, value: on ? on.v : "" };
+    }
+    return keep;
+  }
+
+  newForm(moduleId, kind, { parent = "", term = "", domain = "" } = {}) {
+    const form = {
+      iri: "", isNew: true, kind, module: moduleId, labels: {}, definitions: {}, status: "draft", replacedBy: "", term: "",
+      superclasses: parent ? [parent] : [], disjoint: [], domain: domain ? [domain] : [], range: "", superproperties: [], inverse: "",
+      functional: false, rules: [],
+    };
+    const t = term && this.V.terms.get(term);
+    if (t) { // a class that models a term: its names and definitions, as termloom add-class --term
+      form.term = t.iri;
+      const tt = this.V.files.get(t.path).triples.filter(([s]) => s.v === t.iri);
+      for (const [, p, o] of tt) {
+        if (p.v === SKOS("prefLabel") && o.t === "lit") form.labels[o.lang || ""] = o.v;
+        if (p.v === SKOS("definition") && o.t === "lit") form.definitions[o.lang || ""] = o.v;
+      }
+    }
+    return form;
+  }
+
+  /** The file's new triples after applying `form`; other triples (and other resources) are kept. */
+  applyForm(triples, form) {
+    const s = iri(form.iri);
+    const mine = (x) => x[0].t === "iri" && x[0].v === form.iri;
+    const oldRules = triples.filter((x) => mine(x) && x[1].v === RDFS("subClassOf") && x[2].t === "bnode").map((x) => x[2]);
+    const ruleTriples = new Set(oldRules.flatMap((b) => closureOf(triples, b)));
+    const keep = triples.filter((x) => !ruleTriples.has(x) && !(mine(x) && (MANAGED.has(x[1].v) || (x[1].v === RDF_TYPE && MANAGED_TYPES.has(x[2].v)))));
+    const out = [...keep];
+    const add = (p, o) => out.push([s, iri(p), o]);
+    const hasType = (t) => keep.some((x) => mine(x) && x[1].v === RDF_TYPE && x[2].v === t);
+    if (form.kind === "class") { if (!hasType(RDFS("Class"))) add(RDF_TYPE, iri(OWL("Class"))); }
+    else if (KIND_TYPE[form.kind]) add(RDF_TYPE, iri(KIND_TYPE[form.kind]));
+    if (form.functional && form.kind !== "class") add(RDF_TYPE, iri(FUNCTIONAL));
+    for (const [lang, v] of Object.entries(form.labels)) if (v && v.trim()) add(RDFS("label"), lit(v.trim(), lang));
+    for (const [lang, v] of Object.entries(form.definitions)) if (v && v.trim()) add(SKOS("definition"), lit(v.trim(), lang));
+    if (form.status) add(STATUS, iri(this.s.statuses[form.status] || form.status));
+    if (form.status === "deprecated") add(DEPRECATED, lit("true", "", BOOLEAN));
+    if (form.replacedBy) add(REPLACED_BY, iri(form.replacedBy));
+    add(MODULE_LINK, iri(this.s.baseIri + form.module));
+    if (form.term) add(CONCEPT_LINK, iri(form.term));
+    if (form.kind === "class") {
+      for (const c of form.superclasses) add(RDFS("subClassOf"), iri(c));
+      for (const c of form.disjoint) add(OWL("disjointWith"), iri(c));
+      for (const r of form.rules) {
+        if (r.fixed || (r.orig && r.orig.key === ruleKey(r))) { // kept as it was
+          out.push(...r.orig.triples);
+          add(RDFS("subClassOf"), r.orig.node);
+          continue;
+        }
+        if (!r.prop || !r.how) continue;
+        const b = bnode();
+        add(RDFS("subClassOf"), b);
+        const put = (p, o) => out.push([b, iri(p), o]);
+        put(RDF_TYPE, iri(OWL("Restriction")));
+        put(OWL("onProperty"), iri(r.prop));
+        const datatype = r.value && this.isDatatype(r.value);
+        if (r.how === "some" || r.how === "only") {
+          put(OWL(r.how === "some" ? "someValuesFrom" : "allValuesFrom"), iri(r.value || OWL("Thing")));
+        } else {
+          const q = { exactly: "ualifiedCardinality", min: "inQualifiedCardinality", max: "axQualifiedCardinality" }[r.how];
+          const n = lit(String(Math.max(0, Math.floor(Number(r.n) || 0))), "", NS.xsd + "nonNegativeInteger");
+          if (r.value) {
+            put(OWL(r.how === "exactly" ? "q" + q : "m" + q), n);
+            put(OWL(datatype ? "onDataRange" : "onClass"), iri(r.value));
+          } else {
+            put(OWL({ exactly: "cardinality", min: "minCardinality", max: "maxCardinality" }[r.how]), n);
+          }
+        }
+      }
+    } else {
+      for (const c of form.domain) add(RDFS("domain"), iri(c));
+      if (form.range) add(RDFS("range"), iri(form.range));
+      for (const c of form.superproperties) add(RDFS("subPropertyOf"), iri(c));
+      if (form.inverse && form.kind === "object") add(OWL("inverseOf"), iri(form.inverse));
+    }
+    return out;
+  }
+
+  /** The file changes that save `form` for `item` (null for a new one), from `file`. */
+  fileChanges(item, file, form, id) {
+    if (!item) return [{ path: this.pathFor(form.module, id), text: this.V.write(this.applyForm([], form), {}), sha: null }];
+    if (!form.home || form.home === form.module) {
+      return [{ path: file.path, text: this.V.write(this.applyForm(file.triples, form), file.prefixes), sha: file.sha }];
+    }
+    const mine = closureOf(file.triples, iri(item.iri));
+    const rest = file.triples.filter((x) => !mine.includes(x));
+    return [
+      { path: file.path, text: rest.length ? this.V.write(rest, file.prefixes) : null, sha: file.sha },
+      { path: this.pathFor(form.module, item.id), text: this.V.write(this.applyForm(mine, form), file.prefixes), sha: null },
+    ];
+  }
+
+  // -- checks while editing (validate runs the full rules) ---------------------------------------------
+
+  /** Problems with `form`: { level, field, message }. `file`: the file it is in (for the consistency check). */
+  check(form, id, file = null) {
+    const problems = [];
+    const lang = this.s.defaultLanguage;
+    const err = (field, message) => problems.push({ level: "error", field, message });
+    const warn = (field, message) => problems.push({ level: "warning", field, message });
+    const what = form.kind === "class" ? "class" : "property";
+    const self = form.iri || this.ns + id;
+    if (!(form.labels[lang] || "").trim()) err("label", `Give the ${what} a name.`);
+    if (form.isNew) {
+      if ((id || "").startsWith("_")) err("id", "The identifier can't start with an underscore.");
+      else if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id || "")) err("id", "The identifier may only contain letters, digits, dashes, dots and underscores.");
+      else {
+        const clash = [...this.items.values()].find((i) => i.id.toLowerCase() === id.toLowerCase());
+        if (clash && clash.id === id) err("id", `There is already a class or property with the identifier "${id}".`);
+        else if (clash) err("id", `There is already "${clash.id}" (${this.name(clash.iri)}); identifiers that differ only in upper/lower case are not allowed.`);
+        else if ([...this.V.files.keys()].some((p) => p.toLowerCase() === this.pathFor(form.module, id).toLowerCase())) err("id", `The file ${this.pathFor(form.module, id)} already exists.`);
+      }
+    } else if (form.home && form.module !== form.home) {
+      const path = this.pathFor(form.module, id).toLowerCase();
+      if ([...this.V.files.keys()].some((p) => p.toLowerCase() === path)) err("module", "A file with this identifier already exists in that module.");
+    }
+    const name = (form.labels[lang] || "").trim().toLowerCase();
+    const same = [...this.items.values()].find((i) => i.iri !== self && i.module === form.module && (i.kind === "class") === (form.kind === "class") &&
+      (i.labels[lang] || "").trim().toLowerCase() === name && name);
+    if (same) warn("label", `"${form.labels[lang]}" is already the name of another ${what} in this module.`);
+    if (!(form.definitions[lang] || "").trim()) warn("definition", form.kind === "class" ? "Add a definition: what every member of this class is." : "Add a definition: what the property means.");
+    const unknown = (v) => v.startsWith(this.ns) && !this.items.has(v) && v !== self;
+    if (form.kind === "class") {
+      if (form.superclasses.includes(self)) err("superclasses", "A class can't be a kind of itself.");
+      else if (this.ancestors(self, form.superclasses).has(self)) err("superclasses", "This would make a loop: the class would be a kind of itself.");
+      for (const v of [...form.superclasses, ...form.disjoint]) if (unknown(v)) err("superclasses", `Unknown class: ${v}`);
+      if (form.disjoint.includes(self)) err("disjoint", "A class can't be declared never to overlap with itself.");
+      for (const [k, r] of form.rules.entries()) {
+        if (r.fixed) continue;
+        if (!r.prop) { err(`rule-${k}`, "Choose a property for this rule, or remove the rule."); continue; }
+        if (["exactly", "min", "max"].includes(r.how) && !(Number(r.n) >= 0)) err(`rule-${k}`, "Give a number of 0 or more.");
+        const kind = this.items.get(r.prop)?.kind;
+        if (r.value && kind === "object" && this.isDatatype(r.value)) err(`rule-${k}`, `${this.name(r.prop)} links to things, so its value can't be ${this.name(r.value)}.`);
+        if (r.value && kind === "datatype" && !this.isDatatype(r.value)) err(`rule-${k}`, `${this.name(r.prop)} holds a value, so its value can't be the class ${this.name(r.value)}.`);
+      }
+    } else {
+      for (const v of form.domain) if (unknown(v)) err("domain", `Unknown class: ${v}`);
+      if (form.range && form.kind === "object" && this.isDatatype(form.range)) err("range", "A relationship links things: choose a class as its value, or make it a value property.");
+      if (form.range && form.kind === "datatype" && !this.isDatatype(form.range)) err("range", "A value property holds a value: choose a kind of value, or make it a relationship.");
+      if (form.inverse && form.kind !== "object") err("inverse", "Only relationships have another direction.");
+      if (form.superproperties.includes(self)) err("superproperties", "A property can't be a kind of itself.");
+    }
+    if (form.status === "deprecated" && !form.replacedBy) warn("replacedBy", `Say which ${what} replaces this one, if any.`);
+    if (!problems.some((p) => p.level === "error")) problems.push(...this.consistency(form, id, file));
+    return problems;
+  }
+
+  ancestors(v, override = null) {
+    const seen = new Set();
+    const stack = [...(override || this.items.get(v)?.parents || [])];
+    while (stack.length) {
+      const n = stack.pop();
+      if (seen.has(n)) continue;
+      seen.add(n);
+      stack.push(...(this.items.get(n)?.parents || []));
+    }
+    return seen;
+  }
+
+  /** Classes that can never have members once `form` is saved, and weren't before (or are the class itself). */
+  consistency(form, id, file) {
+    const self = form.iri || this.ns + id;
+    const others = [];
+    for (const [path, f] of this.V.files) if (!file || path !== file.path) others.push(...f.triples);
+    const mine = this.applyForm(file ? file.triples : [], { ...form, iri: self });
+    const after = new Graph([...others, ...mine]);
+    const own = [...new Set([...this.classes().map((c) => c.iri), ...(form.kind === "class" ? [self] : [])])];
+    const before = new Map(unsatisfiable(this.g, own, (v) => this.name(v)).map((p) => [p.cls, p.text]));
+    const name = (v) => (v === self ? (form.labels[this.s.defaultLanguage] || id) : this.name(v));
+    return unsatisfiable(after, own, name)
+      .filter((p) => p.cls === self || before.get(p.cls) !== p.text)
+      .map((p) => ({ level: "error", field: "consistency", message: p.cls === self
+        ? `This class ${p.text}` : `With this change, ${name(p.cls)} ${p.text}` }));
+  }
+
+  // -- deleting -----------------------------------------------------------------------------------------
+
+  /** Can `item` be deleted? As for terms: never approved, and nothing else refers to it. */
+  deletable(item, officialTexts) {
+    for (const text of officialTexts) {
+      if (!text.includes(item.id)) continue;
+      let triples;
+      try { triples = parse(text).triples; } catch (e) { continue; }
+      const status = triples.find(([s, p]) => s.v === item.iri && p.v === STATUS);
+      if (status && this.V.statusByIri[status[2].v] !== "draft") {
+        return { ok: false, reason: `"${this.name(item.iri)}" is ${this.V.statusByIri[status[2].v] || "published"} in the official ontology, and others may already use it. Set its status to deprecated (or withdrawn) instead.` };
+      }
+    }
+    const users = new Set();
+    for (const [s, , o] of this.g.triples) {
+      if (o.t !== "iri" || o.v !== item.iri) continue;
+      const owner = this.ownerOf(s);
+      if (owner && owner !== item.iri) users.add(owner);
+    }
+    if (users.size) {
+      const names = [...users].map((v) => this.name(v));
+      return { ok: false, reason: `Other classes, properties or terms refer to "${this.name(item.iri)}": ${names.slice(0, 5).join(", ")}${names.length > 5 ? ", …" : ""}. Change those first.` };
+    }
+    return { ok: true, reason: "" };
+  }
+
+  /** The named resource a blank node belongs to (through rules and lists), or the IRI itself. */
+  ownerOf(node) {
+    const seen = new Set();
+    while (node && node.t === "bnode" && !seen.has(node.v)) {
+      seen.add(node.v);
+      node = this.g.triples.find(([, , o]) => o.t === "bnode" && o.v === node.v)?.[0];
+    }
+    return node && node.t === "iri" ? node.v : null;
+  }
+
+  deletion(item, file) {
+    const mine = closureOf(file.triples, iri(item.iri));
+    const rest = file.triples.filter((x) => !mine.includes(x));
+    return [{ path: file.path, text: rest.length ? this.V.write(rest, file.prefixes) : null, sha: file.sha }];
+  }
+}
+
+// -- classes that can never have members (as termloom/consistency.py) -----------------------------------
+
+const MIN = ["minCardinality", "minQualifiedCardinality"].map(OWL);
+const MAX = ["maxCardinality", "maxQualifiedCardinality"].map(OWL);
+const EXACT = ["cardinality", "qualifiedCardinality"].map(OWL);
+
+export function unsatisfiable(g, classes, name) {
+  const parents = new Map();
+  const addParent = (a, b) => { if (!parents.has(a)) parents.set(a, new Set()); parents.get(a).add(b); };
+  for (const [s, p, o] of g.triples) {
+    if (s.t === "iri" && o.t === "iri" && p.v === RDFS("subClassOf")) addParent(s.v, o.v);
+    if (s.t === "iri" && o.t === "iri" && p.v === OWL("equivalentClass")) { addParent(s.v, o.v); addParent(o.v, s.v); }
+  }
+  const disjoint = new Set();
+  const pair = (a, b) => [a, b].sort().join(" ");
+  for (const [s, p, o] of g.triples) if (p.v === OWL("disjointWith") && s.t === "iri" && o.t === "iri" && s.v !== o.v) disjoint.add(pair(s.v, o.v));
+  const groups = [];
+  for (const x of g.subjects(RDF_TYPE, iri(OWL("AllDisjointClasses")))) for (const m of g.objects(x, OWL("members"))) groups.push(g.list(m));
+  for (const [, p, o] of g.triples) if (p.v === OWL("disjointUnionOf")) groups.push(g.list(o));
+  for (const group of groups) {
+    const named = group.filter(isNamed).map((x) => x.v);
+    named.forEach((a, i) => named.slice(i + 1).forEach((b) => { if (a !== b) disjoint.add(pair(a, b)); }));
+  }
+  const oneValue = new Set(g.subjects(RDF_TYPE, iri(FUNCTIONAL)).filter(isNamed).map((x) => x.v));
+  const ranges = new Map();
+  for (const [s, p, o] of g.triples) if (p.v === RDFS("range") && s.t === "iri" && o.t === "iri") ranges.set(s.v, o.v);
+
+  const up = (c) => {
+    const out = [c];
+    const todo = [c];
+    while (todo.length) {
+      for (const p of [...(parents.get(todo.shift()) || [])].sort(compareStrings)) {
+        if (!out.includes(p)) { out.push(p); todo.push(p); }
+      }
+    }
+    return out;
+  };
+  const neverOverlap = (a, b) => up(a).some((x) => up(b).some((y) => disjoint.has(pair(x, y))));
+  const rulesOf = (c) => {
+    const out = [];
+    for (const owner of up(c)) {
+      for (const r of g.objects(iri(owner), RDFS("subClassOf"))) {
+        if (r.t !== "bnode") continue;
+        const prop = g.value(r, OWL("onProperty"));
+        if (!isNamed(prop)) continue;
+        const on = g.value(r, OWL("onClass"));
+        const filler = isNamed(on) ? on.v : null;
+        let x;
+        if (isNamed((x = g.value(r, OWL("someValuesFrom"))))) out.push({ owner, prop: prop.v, kind: "some", n: 1, filler: x.v });
+        if (isNamed((x = g.value(r, OWL("allValuesFrom"))))) out.push({ owner, prop: prop.v, kind: "only", n: 0, filler: x.v });
+        for (const [preds, kinds] of [[MIN, ["min"]], [MAX, ["max"]], [EXACT, ["min", "max"]]]) {
+          for (const q of preds) {
+            const n = int(g.value(r, q));
+            if (n !== null) for (const kind of kinds) out.push({ owner, prop: prop.v, kind, n, filler });
+          }
+        }
+      }
+    }
+    return out;
+  };
+  const from = (r, c) => (r.owner === c ? "" : ` (from ${name(r.owner)})`);
+  const why = (c) => {
+    const ups = up(c);
+    for (let i = 0; i < ups.length; i++) {
+      for (const b of ups.slice(i + 1)) {
+        if (disjoint.has(pair(ups[i], b))) {
+          return ups[i] === c ? `it is a kind of ${name(b)}, and also declared never to overlap with it.`
+            : `it is a kind of ${name(ups[i])} and of ${name(b)}, which never overlap.`;
+        }
+      }
+    }
+    const rules = rulesOf(c);
+    for (const prop of [...new Set(rules.map((r) => r.prop))].sort(compareStrings)) {
+      const mine = rules.filter((r) => r.prop === prop);
+      const p = name(prop);
+      const lowers = mine.filter((r) => r.kind === "min" || r.kind === "some");
+      for (const lo of lowers) {
+        const of = lo.filler ? ` ${name(lo.filler)}` : "";
+        if (oneValue.has(prop) && lo.n > 1) return `${p} must have at least ${lo.n}${of}${from(lo, c)}, but ${p} has only one value.`;
+        for (const hi of mine) {
+          if (hi.kind === "max" && (hi.filler === null || hi.filler === lo.filler) && lo.n > hi.n) {
+            return `${p} must have at least ${lo.n}${of}${from(lo, c)}, and at most ${hi.n}${from(hi, c)}.`;
+          }
+        }
+      }
+      for (const only of mine.filter((r) => r.kind === "only")) {
+        for (const lo of lowers) {
+          if (lo.filler && lo.n > 0 && neverOverlap(only.filler, lo.filler)) {
+            return `every ${p} must be a ${name(only.filler)}${from(only, c)}, but it must have at least one ${name(lo.filler)}${from(lo, c)}, and those never overlap.`;
+          }
+        }
+      }
+      const rng = ranges.get(prop);
+      if (rng) {
+        for (const lo of lowers) {
+          if (lo.filler && lo.n > 0 && neverOverlap(rng, lo.filler)) {
+            return `it must have at least one ${name(lo.filler)} as ${p}${from(lo, c)}, but the values of ${p} are always a ${name(rng)}, and those never overlap.`;
+          }
+        }
+      }
+    }
+    return "";
+  };
+  const found = new Map();
+  for (const c of classes) {
+    const text = why(c);
+    if (text) found.set(c, text);
+  }
+  return [...found.keys()].sort(compareStrings).filter((c) => !up(c).slice(1).some((p) => found.has(p)))
+    .map((c) => ({ cls: c, text: "can never have members: " + found.get(c) }));
+}

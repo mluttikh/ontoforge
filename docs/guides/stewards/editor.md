@@ -40,9 +40,32 @@ deleted, because others may already use them; set their status to *deprecated* i
 [Statuses](../../concepts/statuses.md)). A term that other terms or classes refer to can't be deleted
 either: the editor says which ones, so you can change them first.
 
+## Classes and properties
+
+If your project has an [ontology](../engineers/ontology.md), **Ontology** at the top of the sidebar
+shows the module's classes as a tree and its properties as a list. They have forms like terms:
+
+- **A class**: its name and definition, the term it models, what it is a kind of, which classes it
+  never overlaps with, and its rules. A rule is one line: a property, *at least one*, *only*,
+  *exactly*, *at least* or *at most* (with a number), and a class or a kind of value. Rules of
+  broader classes are listed below, because they apply too. Rules the form can't show, such as
+  "only things that are not a truck", are shown in words and kept as they are.
+- **A property**: a *relationship* (it links to things of a class) or a *value* (text, a number, a
+  date, ...), which classes it is used for, and whether a thing has it at most once.
+
+On a term's form, **Model as a class** starts a class with the term's names and definitions. On a
+class, **+ Property** starts a property used for that class. Moving, deleting and undoing work as
+for terms.
+
+While you type, the editor checks that the class can still have members. It explains it when not,
+for example: *This class can never have members: has shipper must have at least 2 Shipper, and at
+most 1.* It also tells you when your change makes another class impossible, such as a narrower
+class that inherits a rule. These checks are the same as in `termloom validate` (rule
+`unsatisfiable-class`); a full OWL reasoner finds more.
+
 ## Undo saved changes
 
-**Changes** lists the terms you changed, added, moved or deleted. **Undo** next to one puts back its
+**Changes** lists the terms, classes and properties you changed, added, moved or deleted. **Undo** next to one puts back its
 official version (on your computer: the version of Git's last commit). For a moved term, it puts back
 both files. Undo is itself a save, so it is part of your changes until they are submitted.
 
@@ -57,6 +80,7 @@ and push as usual.
 
 ## What the editor can't do
 
-Change module settings, or edit classes and properties of the [ontology](../engineers/ontology.md).
-SHACL rules are read-only. Statements the form doesn't show, such as notes or blank nodes written by
+Change module settings, or annotation properties and axioms about several classes at once (such as
+`owl:AllDisjointClasses` in a module's `_ontology.ttl`): change those in the files or in
+[Protégé](../engineers/protege.md). SHACL rules are read-only. Statements the form doesn't show, such as notes or blank nodes written by
 hand, are kept as they are when you save.

@@ -18,11 +18,12 @@ from .namespaces import STATUSES
 
 EDITOR_DIR = Path(__file__).parent / "editor"
 SITE_STATIC = Path(__file__).parent / "templates" / "site" / "static"
-EDITOR_FILES = ["index.html", "app.js", "model.js", "backends.js", "turtle.js", "editor.css"]
+EDITOR_FILES = ["index.html", "app.js", "model.js", "ontology.js", "backends.js", "turtle.js", "editor.css"]
 
 
 def settings(config: Config, mode: str) -> dict:
     """What the editor needs to know about the project (settings.json)."""
+    from .ontology import DATATYPE_NAMES, DATATYPES
     from .pages import public_url
     from .site import LANGUAGE_NAMES
 
@@ -36,6 +37,11 @@ def settings(config: Config, mode: str) -> dict:
         "defaultLanguage": config.default_language,
         "languageNames": {lang: LANGUAGE_NAMES.get(lang, lang) for lang in config.languages},
         "prefixes": config.all_prefixes(),
+        "ontologyNs": config.ontology_ns,
+        "datatypeNames": {str(k): v for k, v in DATATYPE_NAMES.items()},
+        "datatypeChoices": [[str(DATATYPES[n]), n] for n in ("text", "language text", "number", "whole number",
+                                                             "yes/no", "date", "date and time", "time",
+                                                             "duration", "link")],
         "statuses": {name: str(iri) for name, iri in STATUSES.items()},
         "modules": [{"id": m.id, "title": m.title, "path": m.path.strip("/"), "steward": m.steward,
                      "layout": m.layout} for m in config.modules],
@@ -89,16 +95,20 @@ class LocalEditor:
         self.cfg = config
 
     def resolve(self, rel: str) -> Path:
-        """Only term files may be read or written: .ttl files inside a module folder, but not the module's
-        own files and folders (_scheme.ttl, _ontology/)."""
+        """Only term and ontology files may be read or written: .ttl files inside a module folder, but not the
+        module's other own files (_scheme.ttl). Ontology files: _ontology/<Id>.ttl and _ontology.ttl."""
         from .config import reserved_name
+        from .tidy import ONTOLOGY_DIR, ONTOLOGY_FILE
 
         root = self.cfg.root.resolve()
         path = (root / rel).resolve()
         for folder in ((root / m.path).resolve() for m in self.cfg.modules):
-            if path.suffix == ".ttl" and folder in path.parents and not reserved_name(path.relative_to(folder).parts[0]):
+            if path.suffix != ".ttl" or folder not in path.parents:
+                continue
+            parts = path.relative_to(folder).parts
+            if not reserved_name(parts[0]) or (parts[0] == ONTOLOGY_DIR and len(parts) == 2) or parts == (ONTOLOGY_FILE,):
                 return path
-        raise EditError(403, f"Not a term file of this project: {rel}")
+        raise EditError(403, f"Not a term or ontology file of this project: {rel}")
 
     def read(self, rel: str) -> dict:
         path = self.resolve(rel)

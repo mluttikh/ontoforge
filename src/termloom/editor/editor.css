@@ -24,6 +24,13 @@ body.ed { min-height: 100vh; display: flex; flex-direction: column; }
 .ed-module { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .ed-module select, #ed-search { display: block; width: 100%; margin-top: 4px; padding: 7px 9px; font: inherit; font-size: 0.95rem; text-transform: none; letter-spacing: 0; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
 .ed-side-actions { display: flex; gap: 6px; }
+.ed-side-actions [hidden] { display: none; }
+.ed-tabs { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.ed-tabs button { flex: 1; padding: 6px 8px; font: inherit; font-size: 0.9rem; border: 0; background: var(--bg); color: var(--muted); cursor: pointer; }
+.ed-tabs button + button { border-left: 1px solid var(--line); }
+.ed-tabs button.on { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+.ed-tree-head { margin: 12px 0 4px; font-size: 0.78rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.ed-tree-head:first-child { margin-top: 0; }
 .ed-side-actions .ed-btn { flex: 1; }
 .ed-tree ul { list-style: none; margin: 0; padding-left: 14px; }
 .ed-tree > ul { padding-left: 0; }
@@ -98,3 +105,18 @@ body.ed { min-height: 100vh; display: flex; flex-direction: column; }
   .ed-grid2 { grid-template-columns: 1fr; }
   .ed-content { padding: 16px; }
 }
+
+/* classes and properties */
+.ed-rules { display: grid; gap: 8px; margin: 8px 0 10px; }
+.ed-rule { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.ed-rule.fixed { background: var(--accent-soft); }
+.ed-form .ed-rule select { width: auto; flex: 0 0 auto; padding: 7px 8px; font: inherit; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+.ed-rule-prop { flex: 1 1 170px; min-width: 150px; }
+.ed-rule-value { flex: 1.3 1 190px; min-width: 150px; }
+.ed-rule .ed-chips { margin: 0; }
+.ed-form .ed-rule .ed-count-input { width: 4.5em; flex: 0 0 4.5em; }
+.ed-count-input[hidden] { display: none; }
+.ed-rule [aria-invalid], .ed-rule:has([aria-invalid]) { border-color: var(--danger, #b42318); }
+.ed-inherited h3 { font-size: 0.9rem; margin: 14px 0 4px; }
+.ed-inherited ul, .ed-classes { margin: 4px 0 10px; padding-left: 20px; }
+.ed-check { display: flex; align-items: center; gap: 6px; margin: 8px 0 14px; }

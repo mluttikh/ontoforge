@@ -75,6 +75,10 @@ RULES: dict[str, tuple[str, str, str]] = {
     "class-loop": ("error", "Subclass links form a loop, so a class is (indirectly) a subclass of itself.",
                    "Remove one of the subclass links in the loop; for classes that mean the same, use "
                    "`owl:equivalentClass`."),
+    "unsatisfiable-class": ("error", "A class can never have members: it is a kind of two classes that never "
+                            "overlap, or its rules (also those of its broader classes) contradict each other.",
+                            "Read the explanation, then remove the subclass link, the disjointness or the rule "
+                            "that is wrong."),
     "duplicate-class-name": ("warning", "Two classes, or two properties, in the same module have the same name.",
                              "Rename one, or merge them."),
     "concept-as-class": ("warning", "A resource is both a term (`skos:Concept`) and a class or property.",
@@ -476,6 +480,10 @@ def _owl_checks(project: LoadedProject, add) -> None:
         elif str(s).startswith(cfg.base_iri) and not in_namespace(cfg, s):
             add("warning", "class-namespace", s, f"is a class or property outside the ontology's namespace "
                 f"({cfg.ontology_ns}), where termloom keeps them apart from the terms.")
+    from .consistency import find
+
+    for problem in find(g, sorted(own_classes, key=str), project.label):
+        add("error", "unsatisfiable-class", problem.cls, problem.text)
     for s in sorted(set(g.subjects(RDF.type, OWL.Ontology)), key=str):
         add("warning", "ontology-header", s, "is an ontology header (owl:Ontology) in the files. termloom makes the "
             "header from 'ontology' in ontology.yaml when publishing; set the title and imports there and remove it.")
