@@ -7,6 +7,20 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Added
 
+- **Spreadsheet round trip.** Export a module's terms to Excel or CSV (`termloom export-sheet`, the
+  editor, or the website's module page), change them, and import the file again (`termloom
+  import-sheet`, or *Import a spreadsheet…* in the editor). Only changed cells change the terms;
+  everything else in the files stays. Rows without an identifier become new terms. In the editor,
+  the import is one change in your draft. A term changed after the export isn't overwritten. See
+  [Work in a spreadsheet](guides/stewards/spreadsheets.md).
+- **Changes to many terms at once in the editor:** *Merge into…* (the other term is deprecated and
+  replaced, and everything that pointed to it is updated), *Move with narrower terms…* to another
+  module, and *Find and replace…* in names, other names and definitions, with a preview. Each is one
+  change. A **board** per module shows the terms by status; drag a term to change its status. See
+  [Use the editor](guides/stewards/editor.md#many-terms-at-once).
+- **⌘K in the editor** finds terms, classes and actions, and keyboard shortcuts (⌘S saves, `/`
+  searches, `N` adds a term, `?` lists them).
+
 - **The ontology pipeline in the product** (see [The ontology pipeline](concepts/pipeline.md)). A
   module's `stage` now decides what the editor offers (broader terms from *taxonomy*, related terms
   and links from *thesaurus*, the *Ontology* tab from *ontology*; fields already in use always show).

@@ -538,14 +538,19 @@ class SiteBuilder:
 
         questions = run_questions(self.p)
         ready = readiness(self.p, questions=questions)
+        from .spreadsheet import column_help, export, write_xlsx
+
         for item in modules:
             m = item["module"]
+            sheet = f"downloads/{m.id}.xlsx"  # the module's terms, to change in Excel and import again
+            (self.out / sheet).write_bytes(write_xlsx(export(self.p, [m.id]), column_help(self.cfg)))
             props = sorted((o for o in onto.values() if not o.is_class and o.module and o.module.id == m.id),
                            key=lambda o: o.label.lower())
             self.render("module.html", f"m/{m.id}.html", module=m, tree=self.tree(m, "../"), count=item["count"],
                         readiness=ready.get(m.id), questions=questions.get(m.id, []),
                         statuses=item["statuses"], scheme_definition=self._text(URIRef(self.cfg.scheme_iri(m.id)), SKOS.definition),
-                        class_tree=self.class_tree(m, "../"), n_classes=item["classes"], properties=props)
+                        class_tree=self.class_tree(m, "../"), n_classes=item["classes"], properties=props,
+                        sheet=sheet)
         for s, o in onto.items():
             change = self.preview.by_subject.get(o.iri) if self.preview else None
             self.render("class.html", o.url, c=o, feedback=self.feedback_links(o), repo=self.repo_links(o),

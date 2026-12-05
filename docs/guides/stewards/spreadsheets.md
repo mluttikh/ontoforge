@@ -1,0 +1,72 @@
+# Work in a spreadsheet
+
+Some people would rather work through a list in Excel than open an editor. The spreadsheet round trip
+lets them do that: export a module's terms, have them change the file, and import it again. Only the
+cells that changed change the terms, and the import becomes one change that is reviewed like any
+other.
+
+## Get the sheet
+
+Use any of these. They give the same file.
+
+- **Website:** on a module's page, *Download the terms for Excel*. Experts can download it themselves.
+- **Editor:** on a module's page or in the table view, *Download for Excel* (or *as CSV*). On the
+  website, this includes the changes in your draft.
+- **Command line:** `termloom export-sheet --module beans` writes `beans.xlsx`. Use `-o beans.csv`
+  for CSV, and leave out `--module` for every module in one sheet (it then gets a `module` column).
+
+The sheet has one row per term, in the order of the module's tree, and an *About* sheet that explains
+the columns. Which columns it has depends on the module's [stage](../../concepts/pipeline.md): a
+taxonomy adds `broader`, a thesaurus adds `related` and `see_also`. A column that a term already uses
+is always included.
+
+| Column | What it holds |
+| --- | --- |
+| `id` | The identifier. Leave it as it is. To add a new term, leave it empty. |
+| `label`, `synonyms`, `definition`, `example`, `scope_note` | The texts in the default language. |
+| `broader`, `related`, `replaced_by` | Other terms, by name or identifier. |
+| `status` | `draft`, `approved`, `deprecated` or `withdrawn`. |
+| `see_also` | Web addresses. |
+| `label@nl`, `synonyms@nl`, `definition@nl` | The same in another language. |
+| `_version` | Leave it as it is (see below). |
+
+Separate several values in one cell with semicolons. A name that more than one term has is written as
+an identifier, so it always points to the right term.
+
+## Change it
+
+Change cells, and add rows for new terms. A new row needs at least a `label`; its broader term may be
+another new row.
+
+The sheet changes nothing that it doesn't show. Links of other kinds, notes, and anything written by
+Protégé or by hand stay as they are. Removing a row doesn't delete the term. To withdraw a term, set
+its `status`. Moving a term to another module is done in the [editor](editor.md#move-a-term-to-another-module).
+
+## Import it
+
+- **Editor:** *Import a spreadsheet…* on the module's page. The editor lists what will change, and
+  saves it as one change in your draft. Submit it for review as usual. On your computer
+  (`termloom edit`), it writes the files.
+- **Command line:**
+
+  ```bash
+  termloom import-sheet beans.xlsx --dry-run   # list what would change
+  termloom import-sheet beans.xlsx
+  termloom validate
+  ```
+
+  Then commit on a branch and open a pull request.
+
+Both accept `.xlsx` files and CSV files, including CSV saved with semicolons, as Excel does in many
+countries. Columns that termloom doesn't know, such as a column for your own notes, are left out.
+
+The import is all or nothing. If a row has a problem, nothing is imported and every problem is
+listed with its row number. Typical problems are an unknown broader term, an unknown status, an empty
+name, or a hierarchy that would make a loop.
+
+### Changed in the meantime
+
+`_version` is a short checksum of the row as it was exported. Suppose someone changes a term in the
+editor after you sent out the sheet, and the sheet also changes that term. The import then refuses
+that row instead of quietly undoing the other change. Export a new sheet and make the change there.
+Rows that change nothing are never a problem.

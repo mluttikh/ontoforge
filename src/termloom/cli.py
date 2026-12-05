@@ -89,6 +89,57 @@ def cmd_import_csv(args) -> int:
     return 0
 
 
+def cmd_export_sheet(args) -> int:
+    from .project import load_project
+    from .spreadsheet import export, save
+
+    cfg = _config(args)
+    modules = args.module or None
+    for m in modules or []:
+        cfg.module(m)  # an unknown module stops here, with its message
+    sheet = export(load_project(cfg), modules)
+    out = Path(args.output or f"{modules[0] if modules and len(modules) == 1 else cfg.prefix}.xlsx")
+    save(sheet, out, cfg)
+    print(f"Wrote {len(sheet.rows)} terms to {out}")
+    if out.suffix.lower() != ".csv":
+        print("Change cells or add rows, then run: termloom import-sheet " + out.as_posix())
+    return 0
+
+
+def cmd_import_sheet(args) -> int:
+    from .project import load_project
+    from .spreadsheet import SheetError, apply_import, plan_import, read_table
+
+    cfg = _config(args)
+    if args.module:
+        cfg.module(args.module)
+    try:
+        table = read_table(Path(args.file))
+    except (SheetError, UnicodeDecodeError) as exc:
+        print(f"Can't read {args.file}: {exc}", file=sys.stderr)
+        return 1
+    plan = plan_import(load_project(cfg), table, args.module)
+    for note in plan.notes:
+        print(f"Note: {note}")
+    if plan.problems:
+        print("Nothing was imported. Fix these rows and try again:", file=sys.stderr)
+        for p in plan.problems:
+            print(f"  - {p}", file=sys.stderr)
+        return 1
+    if not plan.changes:
+        print(f"No changes: the sheet's {plan.unchanged} terms are as they are in the files.")
+        return 0
+    for c in plan.changes:
+        print(f"  - {c.sentence()}")
+    if args.dry_run:
+        print(f"Would {plan.message()[len('Import a spreadsheet: '):]} (nothing written: --dry-run).")
+        return 0
+    apply_import(plan)
+    print(f"Done: {plan.message()[len('Import a spreadsheet: '):]}. Run 'termloom validate', then commit the "
+          "changes on a branch and open a pull request, so they are reviewed as one change.")
+    return 0
+
+
 def cmd_fmt(args) -> int:
     from .fmt import format_files
 
@@ -652,6 +703,17 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--module", help="module for rows without a 'module' column")
     s.add_argument("--overwrite", action="store_true", help="replace terms that already exist")
     s.set_defaults(func=cmd_import_csv)
+
+    s = sub.add_parser("export-sheet", help="export terms to a spreadsheet (Excel or CSV) to edit and import back")
+    s.add_argument("--module", action="append", help="the module to export (repeat for several; default: all)")
+    s.add_argument("-o", "--output", help="the file to write, .xlsx or .csv (default: <module>.xlsx)")
+    s.set_defaults(func=cmd_export_sheet)
+
+    s = sub.add_parser("import-sheet", help="import changed and new terms from a spreadsheet made by export-sheet")
+    s.add_argument("file", help="the .xlsx or .csv file")
+    s.add_argument("--module", help="the module of new terms, for a sheet without a 'module' column")
+    s.add_argument("--dry-run", action="store_true", help="only list what would change")
+    s.set_defaults(func=cmd_import_sheet)
 
     s = sub.add_parser("fmt", help="format Turtle files canonically")
     s.add_argument("paths", nargs="*", help="files to format (default: all of the project's .ttl files)")

@@ -135,6 +135,33 @@ termloom import-csv [--module MODULE] [--overwrite] file
 | `--module` `MODULE` | Module for rows without a 'module' column. |
 | `--overwrite` | Replace terms that already exist. |
 
+## export-sheet
+
+Export terms to a spreadsheet (Excel or CSV) to edit and import back.
+
+```
+termloom export-sheet [--module MODULE] [-o OUTPUT]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `--module` `MODULE` | The module to export (repeat for several; default: all) Can be given more than once. |
+| `-o`, `--output` `OUTPUT` | The file to write, .xlsx or .csv (default: &lt;module&gt;.xlsx) |
+
+## import-sheet
+
+Import changed and new terms from a spreadsheet made by export-sheet.
+
+```
+termloom import-sheet [--module MODULE] [--dry-run] file
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `file` | The .xlsx or .csv file. |
+| `--module` `MODULE` | The module of new terms, for a sheet without a 'module' column. |
+| `--dry-run` | Only list what would change. |
+
 ## fmt
 
 Format Turtle files canonically.

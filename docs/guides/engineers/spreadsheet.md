@@ -52,8 +52,9 @@ Run `termloom validate` and fix what it reports: usually duplicate names, missin
 broader terms that don't exist because of a typo. Then commit, push and open a pull request.
 
 From then on, treat the files as the source, not the spreadsheet: people edit through the website,
-the [editor](../stewards/editor.md) or pull requests. Everyone can still download the whole vocabulary
-as CSV from the website.
+the [editor](../stewards/editor.md) or pull requests. To keep working in a spreadsheet, use the
+[round trip](../stewards/spreadsheets.md): `termloom export-sheet` and `termloom import-sheet` change
+existing terms too, and only where a cell changed.
 
 The demo's spreadsheet is a complete example:
 [`examples/acme-logistics/import/glossary.csv`](https://github.com/mluttikh/termloom/blob/main/examples/acme-logistics/import/glossary.csv).

@@ -13,7 +13,8 @@ Open `<website>/edit/`, or click **Edit this term** on a term page.
    repository.
 2. **Edit.** Pick a module and a term in the tree, or search. The form has the name, synonyms,
    definition, example, scope note, broader and related terms (type to search), translations, status
-   and links. To change many terms at once, for example to approve them, use the **table**.
+   and links. To change many terms at once, use the **table**, the **board** or the actions in
+   [Many terms at once](#many-terms-at-once).
 3. **Save.** What you save is your own **draft**: only you see it, and nothing changes on the
    website yet. (Under the hood, your first save creates a branch, `edit/<you>-<time>`, and every
    save is a commit on it.)
@@ -97,6 +98,45 @@ for example: *This class can never have members: has shipper must have at least 
 most 1.* It also tells you when your change makes another class impossible, such as a narrower
 class that inherits a rule. These checks are the same as in `termloom validate` (rule
 `unsatisfiable-class`); a full OWL reasoner finds more.
+
+## Many terms at once
+
+These are each saved as one change, so reviewers see them together.
+
+- **Board.** *Board* (or *Board by status* on a module's page) shows the module's terms in a column
+  per status. Drag a term to another column, or choose its status on the card, to change it. Use it
+  to approve a batch of drafts after a review.
+- **Merge into…** on a term's form: for two terms that mean the same thing. Choose the term to keep.
+  The other one becomes *deprecated*, replaced by the kept term, so its page and links keep working.
+  Its names become other names of the kept term (or its name, in a language the kept term has no
+  name in). Everything that pointed to it, such as narrower terms, related terms and classes, now
+  points to the kept term. Copy anything worth keeping from its definition first.
+- **Move with narrower terms…** on a term's form: moves the term and all its narrower terms in the
+  module to another module, keeping their identifiers.
+- **Find and replace…** on a module's page: in names, other names or definitions, with a preview
+  of every change. By default a renamed term keeps its old name as another name, so people still
+  find it. Replacements follow the capitals of what was found (*Shipment* → *Consignment*).
+- **Work in a spreadsheet:** download a module for Excel and import changed sheets. See
+  [Work in a spreadsheet](spreadsheets.md).
+
+## Find anything, and keyboard shortcuts
+
+**⌘K** (Ctrl+K on Windows and Linux), or *Find or do…* in the top bar, opens one search box for
+terms, classes and properties, and everything the editor can do from where you are: *New term*,
+*Board*, *Merge this term into another…*, *Show the Turtle of this term*, another module, and so on.
+Type a few letters, choose with the arrow keys, and press Enter.
+
+| Key | Does |
+| --- | --- |
+| ⌘K / Ctrl+K | Find a term, class or action |
+| ⌘S / Ctrl+S | Save the open form |
+| `/` | Find a term in the sidebar |
+| `N` | New term in this module |
+| `?` | Show the shortcuts |
+
+**The Turtle of a term or class.** *Technical details* at the bottom of a form (or *Show the Turtle*
+in ⌘K) shows its file as it will be saved, updated while you type. It is read-only; change the
+file itself for anything the form can't do.
 
 ## Undo saved changes
 

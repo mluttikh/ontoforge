@@ -137,3 +137,27 @@ body.ed { min-height: 100vh; display: flex; flex-direction: column; }
 .ed-answers { border: 1px solid var(--line, #ddd); border-radius: 6px; padding: 8px 12px; }
 .ed-check { display: block; margin: 4px 0; font-weight: normal; }
 @media (prefers-color-scheme: dark) { .ed-badge { background: #5a3a10; color: #ffd9a8; } }
+.ed-import { max-height: 40vh; overflow: auto; padding-left: 20px; }
+.ed-actions .ed-more { margin-left: auto; display: flex; gap: 2px; flex-wrap: wrap; }
+.ed-dialog .ed-checks { display: flex; flex-wrap: wrap; gap: 0 18px; margin: 6px 0; }
+.ed-dialog .ed-checks .ed-check { display: inline-flex; margin: 0; }
+.ed-import del { color: var(--bad); }
+.ed-import ins { color: var(--good); text-decoration: none; }
+/* board */
+.ed-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; align-items: start; }
+.ed-col { background: var(--accent-soft); border-radius: 8px; padding: 10px; min-height: 120px; border: 2px dashed transparent; }
+.ed-col.over { border-color: var(--accent); }
+.ed-col h2 { font-size: 1rem; margin: 0 0 2px; }
+.ed-col > p { margin: 0 0 8px; }
+.ed-col ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ed-card { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; cursor: grab; }
+.ed-card p { margin: 4px 0; }
+.ed-card-move { font-size: 0.8rem; margin-top: 4px; }
+/* command palette */
+.ed-find kbd, .ed-palette kbd, .ed-keys kbd { font: 0.75rem ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--muted); }
+.ed-palette { width: min(620px, 92vw); padding: 12px; }
+.ed-palette ul { list-style: none; margin: 8px 0 0; padding: 0; max-height: 55vh; overflow: auto; }
+.ed-palette li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+.ed-palette li.active { background: var(--accent-soft); }
+.ed-palette li small { white-space: nowrap; }
+.ed-keys td { padding: 4px 12px 4px 0; }

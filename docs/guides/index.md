@@ -12,6 +12,7 @@ terms healthy. Stewards work on GitHub and on the website; no command line neede
 - [Accept suggestions](stewards/suggestions.md)
 - [Run a review campaign](stewards/reviews.md)
 - [Use the editor](stewards/editor.md)
+- [Work in a spreadsheet](stewards/spreadsheets.md): export a module, change it in Excel, import the changes
 - [Publish and preview](stewards/publishing.md)
 
 ## Ontology engineers

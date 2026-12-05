@@ -36,6 +36,12 @@ the form opens on the page itself, or on GitHub (then you need a GitHub account)
     - Suggest the text you would use, not only that it should change.
     - Add an example or a source if you have one.
 
+!!! tip "Prefer a spreadsheet?"
+
+    A module's page has *Download the terms for Excel*. Change the definitions or names, add rows for
+    missing terms, and send the file to the module's steward. They import it, and your changes are
+    reviewed like any other.
+
 ## What happens next
 
 The person who looks after the module (the **steward**) gets your feedback and answers it. When your

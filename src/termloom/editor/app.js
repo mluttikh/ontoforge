@@ -6,7 +6,9 @@
 import { Vocabulary, LINK_KINDS, slugify } from "./model.js";
 import { Ontology, KIND_NAMES, CHARACTERISTICS, classId, propertyId } from "./ontology.js";
 import { NS } from "./turtle.js";
-import { LocalBackend, GitHubBackend, ConflictError } from "./backends.js";
+import { LocalBackend, GitHubBackend, ConflictError, blobSha } from "./backends.js";
+import { exportSheet, columnHelp, writeXlsx, toCsv, readTable, planImport, sentence } from "./sheet.js";
+import { mergePlan, moveBranchPlan, replacePlan, branchOf } from "./bulk.js";
 import { $, h, clone, toast, notice, day } from "./ui.js";
 
 const TOKEN_KEY = "termloom-editor-token";
@@ -61,6 +63,10 @@ async function main() {
   $("#ed-search").addEventListener("input", renderTree);
   $("#ed-new").addEventListener("click", () => go(`new=${module}`));
   $("#ed-table").addEventListener("click", () => go(`table=${module}`));
+  $("#ed-board").addEventListener("click", () => go(`board=${module}`));
+  $("#ed-palette-btn").addEventListener("click", openPalette);
+  $("#ed-palette-btn kbd").textContent = `${MOD}K`;
+  document.addEventListener("keydown", shortcut);
   $("#ed-new-class").addEventListener("click", () => go(`newclass=${module}`));
   $("#ed-new-property").addEventListener("click", () => go(`newproperty=${module}`));
   $("#ed-tab-terms").addEventListener("click", () => go(`module=${module}`));
@@ -271,7 +277,7 @@ function route() {
   const params = Object.fromEntries(hash.split("&").filter(Boolean).map((kv) => kv.split("=").map(decodeURIComponent)));
   editor = null;
   const onto = ["class", "newclass", "newproperty", "onto"].some((k) => params[k] !== undefined);
-  if (onto || params.term || params.new || params.table || params.module) setSide(onto ? "ontology" : "terms");
+  if (onto || params.term || params.new || params.table || params.board || params.module) setSide(onto ? "ontology" : "terms");
   if (params.module) setModule(params.module);
   if (params.onto) { setModule(params.onto); return renderOntoWelcome(params.onto); }
   if (params.class) {
@@ -291,6 +297,7 @@ function route() {
   }
   if (params.new) { setModule(params.new); return openNew(params.new, params.under ? [S.baseIri + params.under] : []); }
   if (params.table) { setModule(params.table); return renderTable(params.table); }
+  if (params.board) { setModule(params.board); return renderBoard(params.board); }
   if (params.signin !== undefined || hash === "signin") return renderSignIn();
   if (params.module) return renderModule(params.module);
   renderWelcome();
@@ -342,7 +349,10 @@ function renderModule(id) {
   parts.push(h("div", { class: "ed-actions" },
     canWrite ? h("button", { class: "ed-btn primary", type: "button", onclick: () => go(`new=${id}`) }, "+ New term") : null,
     h("button", { class: "ed-btn", type: "button", onclick: () => go(`table=${id}`) }, "Table of all terms"),
-    hasOntology(id) ? h("button", { class: "ed-btn", type: "button", onclick: () => go(`onto=${id}`) }, "Ontology") : null));
+    h("button", { class: "ed-btn", type: "button", onclick: () => go(`board=${id}`) }, "Board by status"),
+    hasOntology(id) ? h("button", { class: "ed-btn", type: "button", onclick: () => go(`onto=${id}`) }, "Ontology") : null,
+    canWrite ? h("button", { class: "ed-btn", type: "button", onclick: () => askReplace(id) }, "Find and replace…") : null),
+    sheetSection(id));
   $("#ed-content").replaceChildren(h("div", { class: "ed-welcome" }, ...parts));
 }
 
@@ -573,7 +583,11 @@ function renderForm() {
         h("button", { class: "ed-btn", type: "button", onclick: discard }, form.isNew ? "Cancel" : "Undo changes"),
         form.isNew || !atStage(form.module, "taxonomy") ? null : h("button", { class: "ed-btn", type: "button", onclick: () => go(`new=${form.module}&under=${encodeURIComponent(editor.id)}`) }, "+ Narrower term"),
         status,
-        form.isNew ? null : h("button", { class: "ed-btn link danger", type: "button", onclick: askDelete }, "Delete term…"))));
+        form.isNew ? null : h("span", { class: "ed-more" },
+          h("button", { class: "ed-btn link", type: "button", onclick: askMerge }, "Merge into…"),
+          S.modules.length > 1 && V.childrenOf(form.iri).some((k) => V.terms.get(k).module === form.home)
+            ? h("button", { class: "ed-btn link", type: "button", onclick: askMoveBranch }, "Move with narrower terms…") : null,
+          h("button", { class: "ed-btn link danger", type: "button", onclick: askDelete }, "Delete term…")))));
   const hint = $(".ed-form .ed-hint:not(label .ed-hint)");
   hint.textContent = statusHelp[form.status] || "";
   updateFormState();
@@ -766,7 +780,7 @@ function chips(form, lang, ro, key = "synonyms") {
 
 /** Choose terms (broader, related, replacedBy), or classes and properties (`source`), by typing part of
  * their name. Classes and properties of other ontologies can be given as prefix:name or a full IRI. */
-function picker(form, key, { single = false, ro = false, source = SOURCES.term } = {}) {
+function picker(form, key, { single = false, ro = false, source = SOURCES.term, onchange = null } = {}) {
   const box = h("div", { class: "ed-chips" });
   const values = () => (single ? (form[key] ? [form[key]] : []) : form[key]);
   const input = h("input", { type: "text", disabled: ro, placeholder: source.placeholder, autocomplete: "off", role: "combobox", "aria-expanded": "false" });
@@ -777,7 +791,8 @@ function picker(form, key, { single = false, ro = false, source = SOURCES.term }
     if (single) form[key] = list[0] || "";
     else form[key] = list;
     draw();
-    markDirty();
+    if (onchange) onchange();
+    else markDirty();
   }
   function pick(iriValue) {
     if (!values().includes(iriValue)) set(single ? [iriValue] : [...values(), iriValue]);
@@ -930,7 +945,385 @@ function renderTable(moduleId) {
     datalist,
     h("div", { class: "ed-table-wrap" }, h("table", { class: "ed-table" },
       h("thead", {}, h("tr", {}, ["Name", "Other names", "Definition", "Broader term", "Status"].map((x) => h("th", {}, x)))), tbody)),
-    ro ? h("p", { class: "muted" }, "Viewing only.") : h("div", { class: "ed-actions" }, saveBtn, status));
+    ro ? h("p", { class: "muted" }, "Viewing only.") : h("div", { class: "ed-actions" }, saveBtn, status),
+    sheetSection(moduleId));
+}
+
+// -- changes to many terms at once ----------------------------------------------------------------------
+
+/** Save the file changes of an action on many terms as one commit (one change to review), then show the
+ * result. Closes the dialog. */
+async function commitAll(changes, message, done) {
+  const dlg = $("#ed-dialog");
+  try {
+    const withSha = await Promise.all(changes.map(async (c) => ({ ...c, sha: V.files.has(c.path) ? await blobSha(V.files.get(c.path).text) : null })));
+    const result = (await B.commit(withSha, message)) || {};
+    for (const c of withSha) V.setFile(c.path, c.text, false);
+    V.reindex();
+    dlg.close();
+    await refreshChanges();
+    toast(done);
+    if (result.issues && result.issues.length) {
+      notice([`Saved, but the checks found ${result.issues.length} problem(s): `, h("ul", {}, result.issues.map((i) => h("li", {}, i.message)))], result.issues.some((i) => i.severity === "error"));
+    }
+    route();
+    return true;
+  } catch (e) {
+    dlg.close();
+    notice(e instanceof ConflictError ? "Some of these files were changed elsewhere in the meantime. Reload the editor and try again." : `Could not save: ${e.message}`, true);
+    return false;
+  }
+}
+
+function dialog(...parts) {
+  const dlg = $("#ed-dialog");
+  dlg.replaceChildren(...parts);
+  if (!dlg.open) dlg.showModal();
+  return dlg;
+}
+const closeButton = (text = "Cancel") => h("button", { class: "ed-btn", type: "button", onclick: () => $("#ed-dialog").close() }, text);
+const busy = (btn, text) => { btn.disabled = true; btn.textContent = text; };
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const listOf = (xs, max = 40) => h("ul", { class: "ed-import" }, xs.slice(0, max).map((x) => h("li", {}, x)), xs.length > max ? h("li", { class: "muted" }, `and ${xs.length - max} more`) : null);
+
+/** Merge the open term into another: it is deprecated, and everything that pointed to it points to the other. */
+function askMerge() {
+  if (!editor || editor.form.isNew) return;
+  if (editor.dirty) return notice("Save or undo your changes to this term first.", true);
+  const from = editor.form.iri;
+  const name = V.label(from);
+  const choice = { into: "" };
+  const summary = h("div", {});
+  const go_ = h("button", { class: "ed-btn primary", type: "button", disabled: true }, "Merge");
+  let plan = null;
+  const update = () => {
+    plan = choice.into ? mergePlan(V, from, choice.into) : null;
+    go_.disabled = !plan || plan.problems.length > 0;
+    if (!plan) return summary.replaceChildren();
+    if (plan.problems.length) return summary.replaceChildren(h("ul", { class: "ed-problems" }, plan.problems.map((p) => h("li", { class: "error" }, p))));
+    const into = V.label(choice.into);
+    const others = plan.moved.filter((x) => V.terms.has(x) || O.items.has(x)).map((x) => (V.terms.has(x) ? V.label(x) : O.name(x)));
+    summary.replaceChildren(h("ul", {},
+      h("li", {}, `"${name}" becomes deprecated, replaced by "${into}". Its page stays, so links to it keep working.`),
+      plan.names.length ? h("li", {}, `"${into}" gets its names: ${plan.names.join(", ")}.`) : null,
+      others.length ? h("li", {}, `${others.length === 1 ? "1 term or class" : `${others.length} terms or classes`} that referred to "${name}" now refer to "${into}": ${others.slice(0, 8).join(", ")}${others.length > 8 ? ", …" : ""}.`) : null),
+      h("p", { class: "small muted" }, `Its definition and other fields stay on "${name}"; copy what is worth keeping to "${into}" first.`));
+  };
+  go_.addEventListener("click", async () => {
+    busy(go_, "Merging…");
+    if (await commitAll(plan.changes, `Merge "${name}" into "${V.label(choice.into)}"`, `Merged "${name}" into "${V.label(choice.into)}".`)) go(`term=${encodeURIComponent(V.terms.get(choice.into).id)}`);
+  });
+  const source = { ...SOURCES.term, find: (q) => SOURCES.term.find(q).filter((i) => i !== from) };
+  dialog(h("h2", {}, `Merge "${name}" into another term`),
+    h("p", {}, "Use this when two terms mean the same thing. Choose the term to keep:"),
+    picker(choice, "into", { single: true, source, onchange: update }), summary,
+    h("div", { class: "ed-actions" }, go_, closeButton()));
+}
+
+/** Move the open term and its narrower terms to another module. */
+function askMoveBranch() {
+  if (!editor || editor.form.isNew) return;
+  if (editor.dirty) return notice("Save or undo your changes to this term first.", true);
+  const top = editor.form.iri;
+  const name = V.label(top);
+  const branch = branchOf(V, top);
+  const here = V.terms.get(top).module;
+  const others = S.modules.filter((m) => m.id !== here);
+  const select = h("select", { class: "ed-input" }, others.map((m) => h("option", { value: m.id }, m.title)));
+  const problems = h("ul", { class: "ed-problems" });
+  const move = h("button", { class: "ed-btn primary", type: "button" }, "Move");
+  const check = () => {
+    const plan = moveBranchPlan(V, top, select.value);
+    problems.replaceChildren(...plan.problems.map((p) => h("li", { class: "error" }, p)));
+    move.disabled = plan.problems.length > 0;
+    return plan;
+  };
+  select.addEventListener("change", check);
+  move.addEventListener("click", async () => {
+    const plan = check();
+    if (plan.problems.length) return;
+    const title = moduleTitle(select.value);
+    busy(move, "Moving…");
+    if (await commitAll(plan.changes, `Move "${name}" and its narrower terms to ${title}`, `Moved ${plural(branch.length, "term")} to ${title}.`)) go(`term=${encodeURIComponent(V.terms.get(top).id)}`);
+  });
+  dialog(h("h2", {}, `Move "${name}" with its narrower terms`),
+    h("p", {}, `Moves ${plural(branch.length, "term")} to another module: `, branch.slice(0, 10).map((i) => V.label(i)).join(", "), branch.length > 10 ? ", …" : "", "."),
+    h("label", { class: "ed-field" }, h("span", {}, "To module"), select),
+    h("p", { class: "small muted" }, `They keep their identifiers, so links keep working. "${name}" stays under its broader terms.`),
+    problems, h("div", { class: "ed-actions" }, move, closeButton()));
+  check();
+}
+
+/** Find and replace in a module's names, other names and definitions. */
+function askReplace(moduleId) {
+  const find = h("input", { class: "ed-input", placeholder: "Find" });
+  const repl = h("input", { class: "ed-input", placeholder: "Replace with" });
+  const box = (label, checked) => { const el = h("input", { type: "checkbox", checked }); return [el, h("label", { class: "ed-check" }, el, ` ${label}`)]; };
+  const [names, namesL] = box("Names", true);
+  const [syns, synsL] = box("Other names", true);
+  const [defs, defsL] = box("Definitions", false);
+  const [mcase, mcaseL] = box("Match upper/lower case", false);
+  const [words, wordsL] = box("Whole words only", true);
+  const [keep, keepL] = box("Keep old names as other names", true);
+  const preview = h("div", {});
+  const apply = h("button", { class: "ed-btn primary", type: "button", disabled: true }, "Replace");
+  let plan = null;
+  const update = () => {
+    const fields = [names.checked && "labels", syns.checked && "synonyms", defs.checked && "definitions"].filter(Boolean);
+    plan = replacePlan(V, moduleId, find.value, repl.value, { fields, matchCase: mcase.checked, wholeWords: words.checked, keepOld: keep.checked });
+    const n = new Set(plan.items.map((i) => i.iri)).size;
+    apply.disabled = !plan.changes.length || plan.problems.length > 0;
+    apply.textContent = n ? `Replace in ${plural(n, "term")}` : "Replace";
+    const fieldWords = { labels: "name", synonyms: "other name", definitions: "definition" };
+    preview.replaceChildren(...[
+      plan.problems.length ? h("ul", { class: "ed-problems" }, plan.problems.map((p) => h("li", { class: "error" }, p))) : null,
+      find.value ? (plan.items.length ? listOf(plan.items.map((i) => [h("span", { class: "muted small" }, `${fieldWords[i.field]}${i.lang && i.lang !== S.defaultLanguage ? ` (${i.lang})` : ""}: `), h("del", {}, i.before), " → ", h("ins", {}, i.after)])) : h("p", { class: "muted" }, "Not found.")) : null].filter(Boolean));
+  };
+  for (const el of [find, repl]) el.addEventListener("input", update);
+  for (const el of [names, syns, defs, mcase, words, keep]) el.addEventListener("change", update);
+  apply.addEventListener("click", async () => {
+    const n = new Set(plan.items.map((i) => i.iri)).size;
+    busy(apply, "Saving…");
+    await commitAll(plan.changes, `Replace "${find.value}" with "${repl.value}" in ${plural(n, "term")}`, `Replaced in ${plural(n, "term")}.`);
+  });
+  dialog(h("h2", {}, `Find and replace in ${moduleTitle(moduleId)}`),
+    h("div", { class: "ed-grid2" }, find, repl),
+    h("p", { class: "ed-checks" }, namesL, synsL, defsL), h("p", { class: "ed-checks" }, mcaseL, wordsL, keepL),
+    preview, h("div", { class: "ed-actions" }, apply, closeButton()));
+  find.focus();
+}
+
+// -- the spreadsheet round trip -------------------------------------------------------------------------
+
+function download(name, data, type) {
+  const url = URL.createObjectURL(new Blob([data], { type }));
+  const a = h("a", { href: url, download: name, hidden: true });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** "Work in a spreadsheet": download the module's terms, and import a changed sheet. */
+function sheetSection(moduleId) {
+  const xlsx = () => download(`${moduleId}.xlsx`, writeXlsx(exportSheet(V, [moduleId]), columnHelp(S)),
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  const csv = () => download(`${moduleId}.csv`, toCsv(exportSheet(V, [moduleId])), "text/csv;charset=utf-8");
+  const input = h("input", { type: "file", accept: ".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", hidden: true,
+    onchange: () => { const f = input.files[0]; input.value = ""; if (f) importSheet(moduleId, f); } });
+  return h("section", { class: "ed-section ed-sheet" }, h("h2", {}, "Work in a spreadsheet"),
+    h("p", { class: "ed-hint" }, "Download the terms, change them in Excel (or give the file to someone who knows the subject), add rows for new terms, and import the file again. Only the cells that changed change the terms."),
+    h("div", { class: "ed-actions" },
+      h("button", { class: "ed-btn", type: "button", onclick: xlsx }, "Download for Excel"),
+      h("button", { class: "ed-btn link", type: "button", onclick: csv }, "or as CSV"),
+      canWrite ? h("button", { class: "ed-btn", type: "button", onclick: () => input.click() }, "Import a spreadsheet…") : null, input));
+}
+
+async function importSheet(moduleId, file) {
+  if (isDirty()) return notice("Save or undo your changes to the open term first.", true);
+  let plan;
+  try {
+    plan = planImport(V, await readTable(new Uint8Array(await file.arrayBuffer())), moduleId);
+  } catch (e) {
+    return notice(`Could not read ${file.name}: ${e.message}`, true);
+  }
+  const dlg = $("#ed-dialog");
+  const close = h("button", { class: "ed-btn", type: "button", onclick: () => dlg.close() }, plan.problems.length || !plan.items.length ? "Close" : "Cancel");
+  const parts = [h("h2", {}, `Import ${file.name}`)];
+  if (plan.notes.length) parts.push(h("ul", { class: "small muted" }, plan.notes.map((n) => h("li", {}, n))));
+  const list = (xs) => h("ul", { class: "ed-import" }, xs.slice(0, 60).map((x) => h("li", {}, x)), xs.length > 60 ? h("li", { class: "muted" }, `and ${xs.length - 60} more`) : null);
+  if (plan.problems.length) {
+    parts.push(h("p", {}, "Nothing was imported. Fix these rows in the sheet and import it again:"), list(plan.problems), h("div", { class: "ed-actions" }, close));
+  } else if (!plan.items.length) {
+    parts.push(h("p", {}, `No changes: the sheet's ${plan.unchanged} terms are as they are now.`), h("div", { class: "ed-actions" }, close));
+  } else {
+    const what = plan.message.replace(/^Import a spreadsheet: /, "");
+    const apply = h("button", { class: "ed-btn primary", type: "button", onclick: async () => {
+      busy(apply, "Saving…");
+      await commitAll(plan.changes, plan.message, `Imported: ${what}.`);
+    } }, `Import: ${what}`);
+    parts.push(h("p", {}, `${what[0].toUpperCase()}${what.slice(1)}:`), list(plan.items.map(sentence)),
+      h("p", { class: "small muted" }, B.kind === "github"
+        ? "This is saved as one change in your draft. Submit your changes for review when you're done; reviewers see each term's changes."
+        : "The terms' files in your project folder are changed. Commit them on a branch and open a pull request, as usual."),
+      h("div", { class: "ed-actions" }, apply, close));
+  }
+  dlg.replaceChildren(...parts);
+  if (!dlg.open) dlg.showModal();
+}
+
+// -- the board: terms by status -----------------------------------------------------------------------
+
+const STATUS_HELP = { draft: "Still being worked on.", approved: "Agreed and ready to use.", deprecated: "No longer to be used.", withdrawn: "Taken back; it was never right." };
+
+function renderBoard(moduleId) {
+  renderTree();
+  editor = null;
+  const m = moduleOf(moduleId);
+  const terms = V.sortByLabel([...V.terms.values()].filter((t) => t.module === moduleId).map((t) => t.iri));
+  const statuses = Object.keys(S.statuses);
+  const other = terms.filter((i) => !statuses.includes(V.terms.get(i).status));
+  const card = (i) => {
+    const t = V.terms.get(i);
+    const ro = !canWrite || !t.editable;
+    const move = ro ? null : h("select", { class: "ed-card-move", "aria-label": `Status of ${V.label(i)}`,
+      onchange: (e) => setStatus(i, e.target.value) },
+      statuses.map((k) => h("option", { value: k, selected: k === t.status }, k[0].toUpperCase() + k.slice(1))));
+    return h("li", { class: "ed-card", draggable: ro ? null : "true", dataset: { iri: i },
+      ondragstart: (e) => { e.dataTransfer.setData("text/plain", i); e.dataTransfer.effectAllowed = "move"; } },
+      h("a", { href: `#term=${encodeURIComponent(t.id)}` }, V.label(i)), feedbackBadge(i),
+      t.definition ? h("p", { class: "small muted" }, t.definition.length > 110 ? t.definition.slice(0, 108) + "…" : t.definition)
+        : h("p", { class: "small muted" }, h("em", {}, "No definition yet.")),
+      changed.has(t.path) ? h("span", { class: "ed-tag" }, "changed") : null, move);
+  };
+  const column = (k, title, list) => h("section", { class: "ed-col", dataset: { status: k },
+    ondragover: (e) => { if (canWrite && k) { e.preventDefault(); e.currentTarget.classList.add("over"); } },
+    ondragleave: (e) => e.currentTarget.classList.remove("over"),
+    ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove("over"); const i = e.dataTransfer.getData("text/plain"); if (i && V.terms.get(i)?.status !== k) setStatus(i, k); } },
+    h("h2", {}, title, " ", h("span", { class: "muted small" }, String(list.length))),
+    h("p", { class: "small muted" }, STATUS_HELP[k] || "Without a status."),
+    h("ul", {}, list.map(card)));
+  $("#ed-content").replaceChildren(
+    h("h1", {}, `${m.title}: by status`),
+    h("p", { class: "ed-sub" }, canWrite ? "Drag a term to another column, or choose its status on the card, to change it. Each change is saved at once. " : "",
+      h("a", { href: `#module=${moduleId}` }, "Back")),
+    h("div", { class: "ed-board" },
+      statuses.map((k) => column(k, k[0].toUpperCase() + k.slice(1), terms.filter((i) => V.terms.get(i).status === k))),
+      other.length ? column("", "No status", other) : null));
+}
+
+/** Change a term's status (the board): read the file as it is now, change only the status, save. */
+async function setStatus(iriValue, status) {
+  const t = V.terms.get(iriValue);
+  const name = V.label(iriValue);
+  try {
+    const live = await B.read(t.path);
+    if (live && live.text !== V.files.get(t.path)?.text) V.setFile(t.path, live.text);
+    const f = V.files.get(t.path);
+    const form = V.toForm(iriValue, f.triples, t.module);
+    if (form.status === status) return route();
+    const before = form.status;
+    form.status = status;
+    const text = V.write(V.applyForm(f.triples, form), f.prefixes);
+    const result = await B.write(t.path, text, live ? live.sha : null, `Change status of "${name}" from ${before || "none"} to ${status}`);
+    V.setFile(t.path, text);
+    await refreshChanges();
+    toast(status === "deprecated" ? `"${name}" is deprecated. Say on its form which term replaces it.` : `"${name}" is now ${status}.`);
+    if (result && result.issues && result.issues.some((i) => i.severity === "error")) notice(`Saved, but the checks found problems with "${name}".`, true);
+  } catch (e) {
+    notice(e instanceof ConflictError ? `"${name}" was changed elsewhere in the meantime; try again.` : `Could not change the status: ${e.message}`, true);
+  }
+  route();
+}
+
+// -- command palette and keyboard shortcuts --------------------------------------------------------------
+
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "");
+const MOD = MAC ? "⌘" : "Ctrl+";
+
+/** Everything the editor can do from where you are, for the palette (and its shortcuts). */
+function actions() {
+  const list = [];
+  const add = (title, run, keys = "", when = true) => { if (when) list.push({ title, run, keys }); };
+  const form = editor && editor.file && !editor.onto ? editor.form : null; // the term form (not the table)
+  const item = editor && editor.file && editor.onto ? editor.form : null;
+  if (editor && editor.saveBtn && !editor.readOnly) add(form && form.isNew ? "Add this term" : "Save", () => (editor.onto ? saveItem() : save()), `${MOD}S`);
+  if (form && !form.isNew) {
+    add("Show the Turtle of this term", showSource, "");
+    add("Add a narrower term", () => go(`new=${form.module}&under=${encodeURIComponent(editor.id)}`), "", canWrite);
+    add("Merge this term into another…", askMerge, "", canWrite);
+    add("Move this term with its narrower terms…", askMoveBranch, "", canWrite && S.modules.length > 1);
+    add("Delete this term…", askDelete, "", canWrite);
+    add("View this term on the website", () => window.open(termUrl(editor.id), "_blank", "noopener"));
+  }
+  if (item && !item.isNew) add(`Show the Turtle of this ${what(O.items.get(item.iri)?.kind)}`, showSource);
+  const title = moduleTitle(module);
+  add(`New term in ${title}`, () => go(`new=${module}`), "N", canWrite);
+  add(`${title}: overview and stage`, () => go(`module=${module}`));
+  add(`${title}: table of all terms`, () => go(`table=${module}`));
+  add(`${title}: board by status`, () => go(`board=${module}`));
+  add(`${title}: find and replace…`, () => askReplace(module), "", canWrite);
+  add(`${title}: download for Excel`, () => download(`${module}.xlsx`, writeXlsx(exportSheet(V, [module]), columnHelp(S)), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+  add(`${title}: import a spreadsheet…`, () => { go(`module=${module}`); setTimeout(() => $("#ed-content .ed-sheet input[type=file]")?.click(), 50); }, "", canWrite);
+  add(`${title}: ontology`, () => go(`onto=${module}`), "", hasOntology(module));
+  add("New class", () => go(`newclass=${module}`), "", canWrite && hasOntology(module));
+  add("New property", () => go(`newproperty=${module}`), "", canWrite && hasOntology(module));
+  add("Your changes", showChanges, "", !!B);
+  add("Find a term in the sidebar", () => $("#ed-search").focus(), "/");
+  for (const m of S.modules) if (m.id !== module) add(`Go to module ${m.title}`, () => go(`module=${m.id}`));
+  add("Keyboard shortcuts", showShortcuts, "?");
+  add("Sign in", () => go("signin"), "", !B && S.mode !== "local");
+  return list;
+}
+
+function showSource() {
+  const box = editor && editor.sourceBox;
+  if (!box) return;
+  box.open = true;
+  updateFormState();
+  box.scrollIntoView({ block: "start", behavior: "smooth" });
+}
+
+function showShortcuts() {
+  dialog(h("h2", {}, "Keyboard shortcuts"),
+    h("table", { class: "ed-keys" }, h("tbody", {}, [
+      [`${MOD}K`, "Find a term, class or action"], [`${MOD}S`, "Save the open form"], ["/", "Find a term in the sidebar"],
+      ["N", "New term in this module"], ["?", "These shortcuts"], ["Esc", "Close a dialog"],
+    ].map(([k, t]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, t))))),
+    h("div", { class: "ed-actions" }, closeButton("Close")));
+}
+
+const typing = (el) => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+
+function shortcut(e) {
+  const mod = MAC ? e.metaKey : e.ctrlKey;
+  if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") { e.preventDefault(); return openPalette(); }
+  if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") {
+    if (editor && editor.saveBtn && !editor.readOnly) { e.preventDefault(); editor.onto ? saveItem() : save(); }
+    return;
+  }
+  if (mod || e.altKey || typing(document.activeElement) || document.querySelector("dialog[open]")) return;
+  if (e.key === "/") { e.preventDefault(); $("#ed-search").focus(); }
+  else if (e.key === "?") { e.preventDefault(); showShortcuts(); }
+  else if (e.key === "n" && canWrite && side === "terms") { e.preventDefault(); go(`new=${module}`); }
+}
+
+function openPalette() {
+  const dlg = $("#ed-palette");
+  if (dlg.open) return dlg.close();
+  const input = h("input", { class: "ed-input", type: "search", placeholder: "Find a term or class, or type what you want to do…", "aria-label": "Find or do", autocomplete: "off",
+    role: "combobox", "aria-controls": "ed-palette-list", "aria-expanded": "true" });
+  const listEl = h("ul", { id: "ed-palette-list", role: "listbox" });
+  let hits = [];
+  let active = 0;
+  const run = (hit) => { dlg.close(); hit.run(); };
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    const acts = actions().filter((a) => !q || q.split(/\s+/).every((w) => a.title.toLowerCase().includes(w)));
+    const terms = q ? V.search(q, 8).map((i) => ({ title: V.label(i), sub: `term · ${moduleTitle(V.terms.get(i).module)}`, run: () => go(`term=${encodeURIComponent(V.terms.get(i).id)}`) })) : [];
+    const items = q ? O.search(q, { limit: 5 }).map((i) => ({ title: O.name(i), sub: `${what(O.items.get(i).kind)} · ${moduleTitle(O.items.get(i).module)}`, run: () => go(itemHref(i).slice(1)) })) : [];
+    hits = [...terms, ...items, ...acts].slice(0, 14);
+    active = Math.min(active, Math.max(hits.length - 1, 0));
+    listEl.replaceChildren(...hits.map((x, n) => h("li", { role: "option", class: n === active ? "active" : null, "aria-selected": String(n === active),
+      onmousedown: (e) => { e.preventDefault(); run(x); } },
+      h("span", {}, x.title), x.sub ? h("small", { class: "muted" }, x.sub) : x.keys ? h("kbd", {}, x.keys) : null)));
+    if (!hits.length) listEl.replaceChildren(h("li", { class: "muted" }, "Nothing found."));
+  };
+  input.addEventListener("input", () => { active = 0; draw(); });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!hits.length) return;
+      active = (active + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length;
+      draw();
+      listEl.children[active]?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter" && hits[active]) { e.preventDefault(); run(hits[active]); }
+  });
+  dlg.replaceChildren(input, listEl, h("p", { class: "small muted" }, "↑ ↓ to choose, Enter to open, Esc to close. ", h("kbd", {}, "?"), " shows all shortcuts."));
+  dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); };
+  dlg.showModal();
+  draw();
+  input.focus();
 }
 
 // -- the ontology: classes and properties --------------------------------------------------------------
@@ -965,7 +1358,7 @@ function setSide(s) {
   $("#ed-tab-onto").classList.toggle("on", s === "ontology");
   $("#ed-tab-terms").setAttribute("aria-selected", String(s === "terms"));
   $("#ed-tab-onto").setAttribute("aria-selected", String(s === "ontology"));
-  for (const id of ["ed-new", "ed-table"]) $("#" + id).hidden = s !== "terms";
+  for (const id of ["ed-new", "ed-table", "ed-board"]) $("#" + id).hidden = s !== "terms";
   for (const id of ["ed-new-class", "ed-new-property"]) $("#" + id).hidden = s !== "ontology";
   $("#ed-search").placeholder = s === "terms" ? "Find a term…" : "Find a class or property…";
   $("#ed-search").setAttribute("aria-label", $("#ed-search").placeholder.replace("…", ""));

@@ -1,0 +1,215 @@
+// Changes to many terms at once: merge two terms, move a term with its narrower terms to another module,
+// and find and replace in names, synonyms and definitions. Each returns the file changes ({ path, text },
+// text null to delete) for one commit, plus words for the person to check first. Nothing is saved here.
+
+import { NS, iri, lit, termKey } from "./turtle.js";
+import { closureOf } from "./model.js";
+
+const SKOS = (n) => NS.skos + n;
+const STATUS = NS.adms + "status";
+const DEPRECATED = NS.owl + "deprecated";
+const REPLACED_BY = NS.dcterms + "isReplacedBy";
+const BOOLEAN = NS.xsd + "boolean";
+
+/** Files the editor may change: term and ontology files, not a module's own files such as _scheme.ttl. */
+export function writable(V, path) {
+  const m = V.moduleOfPath(path);
+  if (!m || !path.endsWith(".ttl")) return false;
+  const parts = path.slice(m.path.length + 1).split("/");
+  return !parts[0].startsWith("_") || (parts[0] === "_ontology" && parts.length === 2) || (parts.length === 1 && parts[0] === "_ontology.ttl");
+}
+
+/** The files being changed: read from V the first time, then kept here. */
+class Draft {
+  constructor(V) {
+    this.V = V;
+    this.files = new Map(); // path -> triples
+    this.prefixes = new Map();
+  }
+
+  get(path) {
+    if (!this.files.has(path)) {
+      const f = this.V.files.get(path);
+      this.files.set(path, f ? [...f.triples] : []);
+      this.prefixes.set(path, f ? f.prefixes : {});
+    }
+    return this.files.get(path);
+  }
+
+  set(path, triples, prefixes = null) {
+    this.get(path);
+    this.files.set(path, triples);
+    if (prefixes) this.prefixes.set(path, prefixes);
+  }
+
+  /** The changes, for the files whose text changed. */
+  changes() {
+    const out = [];
+    for (const [path, triples] of this.files) {
+      const before = this.V.files.get(path);
+      const text = triples.length ? this.V.write(triples, this.prefixes.get(path)) : null;
+      if (text !== (before ? before.text : null)) out.push({ path, text });
+    }
+    return out;
+  }
+}
+
+const has = (triples, s, p, o) => triples.some(([x, q, y]) => x.v === s && q.v === p && termKey(y) === termKey(o));
+const names = (triples, s, p) => triples.filter(([x, q, o]) => x.v === s && q.v === p && o.t === "lit" && !o.dt);
+
+/** Merge term `from` into term `into`: `from` becomes deprecated and replaced by `into`; its names become
+ * other names of `into`; whatever pointed to `from` (narrower terms, related terms, classes) now points to
+ * `into`. Returns { changes, moved: [subjects that now point to `into`], names: [names added], problems }. */
+export function mergePlan(V, from, into) {
+  const problems = [];
+  const a = V.terms.get(from);
+  const b = V.terms.get(into);
+  if (!a || !b) problems.push("Both terms must exist.");
+  else if (from === into) problems.push("Choose another term to merge into.");
+  else if (V.ancestors(into).has(from)) problems.push(`"${V.label(into)}" is below "${V.label(from)}"; merge them the other way round, or move it first.`);
+  if (problems.length) return { changes: [], moved: [], names: [], problems };
+  for (const path of [a.path, b.path]) if (!writable(V, path) || V.files.get(path).error) problems.push(`The file ${path} can't be changed here.`);
+  if (problems.length) return { changes: [], moved: [], names: [], problems };
+  const d = new Draft(V);
+
+  // `into` gets the names of `from` as other names, in each language, unless it has them already.
+  const bt = d.get(b.path);
+  const at = d.get(a.path);
+  const added = [];
+  const known = (lang) => new Set([...names(bt, into, SKOS("prefLabel")), ...names(bt, into, SKOS("altLabel"))]
+    .filter(([, , o]) => (o.lang || "") === lang).map(([, , o]) => o.v.toLowerCase()));
+  for (const [, p, o] of [...names(at, from, SKOS("prefLabel")), ...names(at, from, SKOS("altLabel"))]) {
+    const lang = o.lang || "";
+    if (known(lang).has(o.v.toLowerCase())) continue;
+    // A name in a language `into` has no name in becomes its name there; others become other names.
+    const named = names(bt, into, SKOS("prefLabel")).some(([, , x]) => (x.lang || "") === lang);
+    bt.push([iri(into), iri(p.v === SKOS("prefLabel") && !named ? p.v : SKOS("altLabel")), lit(o.v, lang)]);
+    added.push(o.v);
+  }
+  d.set(b.path, bt);
+
+  // `from` is deprecated, replaced by `into`.
+  let ft = d.get(a.path).filter(([x, p]) => !(x.v === from && (p.v === STATUS || p.v === REPLACED_BY || p.v === DEPRECATED)));
+  ft.push([iri(from), iri(STATUS), iri(V.s.statuses.deprecated)], [iri(from), iri(DEPRECATED), lit("true", "", BOOLEAN)],
+    [iri(from), iri(REPLACED_BY), iri(into)]);
+  d.set(a.path, ft);
+
+  // Everything else that pointed to `from` points to `into`; a statement that would point `into` to itself goes.
+  const moved = [];
+  for (const [path, f] of V.files) {
+    if (!f.triples.some(([s, , o]) => o.v === from && s.v !== from) || !writable(V, path) || f.error) continue;
+    const triples = d.get(path);
+    const out = [];
+    for (const t of triples) {
+      const [s, p, o] = t;
+      if (o.v !== from || s.v === from) { out.push(t); continue; }
+      if (s.v === into) continue; // into broader/related from: would be a loop or point to itself
+      if (!moved.includes(s.v)) moved.push(s.v);
+      const nt = [s, p, iri(into)];
+      if (!has(out, s.v, p.v, nt[2]) && !has(triples, s.v, p.v, nt[2])) out.push(nt);
+    }
+    d.set(path, out);
+  }
+  return { changes: d.changes(), moved, names: added, problems };
+}
+
+/** A term and its narrower terms in the same module, top first. */
+export function branchOf(V, top) {
+  const module = V.terms.get(top)?.module;
+  const out = [];
+  const walk = (i) => {
+    if (out.includes(i)) return;
+    out.push(i);
+    for (const k of V.childrenOf(i)) if (V.terms.get(k).module === module) walk(k);
+  };
+  walk(top);
+  return out;
+}
+
+/** Move `top` and its narrower terms (in its module) to module `moduleId`. Each keeps its identifier and
+ * its broader terms; files go to the other module's folder. Returns { changes, terms, problems }. */
+export function moveBranchPlan(V, top, moduleId) {
+  const terms = branchOf(V, top);
+  const problems = [];
+  const t0 = V.terms.get(top);
+  if (!V.s.modules.some((m) => m.id === moduleId)) problems.push(`Unknown module "${moduleId}".`);
+  else if (t0.module === moduleId) problems.push("The term is in that module already.");
+  const d = new Draft(V);
+  const taken = new Set([...V.files.keys()].map((p) => p.toLowerCase()));
+  for (const i of terms) {
+    const t = V.terms.get(i);
+    if (!writable(V, t.path) || V.files.get(t.path).error) { problems.push(`The file of "${V.label(i)}" (${t.path}) can't be changed here.`); continue; }
+    const target = V.pathFor(moduleId, t.id);
+    if (taken.has(target.toLowerCase())) { problems.push(`The file ${target} already exists in that module.`); continue; }
+    taken.add(target.toLowerCase());
+    if (problems.length) continue;
+    const triples = d.get(t.path);
+    const mine = closureOf(triples, iri(i));
+    const keys = new Set(mine);
+    d.set(t.path, triples.filter((x) => !keys.has(x)));
+    const form = V.toForm(i, mine, t.module);
+    form.module = moduleId;
+    d.set(target, V.applyForm(mine, form), V.files.get(t.path).prefixes);
+  }
+  return { changes: problems.length ? [] : d.changes(), terms, problems };
+}
+
+/** `replace` written like `found`: all capitals, or a capital first letter, or as typed. */
+function sameCase(found, replace) {
+  if (found.length > 1 && found === found.toUpperCase() && found !== found.toLowerCase()) return replace.toUpperCase();
+  if (found[0] && found[0] === found[0].toUpperCase() && found[0] !== found[0].toLowerCase()) return replace[0] ? replace[0].toUpperCase() + replace.slice(1) : replace;
+  return replace;
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Find and replace `find` by `replace` in the terms of a module. `fields`: any of "labels", "synonyms",
+ * "definitions"; `keepOld`: a changed name stays as another name. Returns { changes, items: [{ iri, before,
+ * after, field, lang }], problems }. */
+export function replacePlan(V, moduleId, find, replace, { fields = ["labels"], matchCase = false, wholeWords = false, keepOld = true } = {}) {
+  const problems = [];
+  const items = [];
+  if (!find) return { changes: [], items, problems };
+  const re = new RegExp((wholeWords ? "(?<![\\p{L}\\p{N}])" : "") + escapeRe(find) + (wholeWords ? "(?![\\p{L}\\p{N}])" : ""), matchCase ? "gu" : "giu");
+  const props = { labels: SKOS("prefLabel"), synonyms: SKOS("altLabel"), definitions: SKOS("definition") };
+  const fieldOf = Object.fromEntries(Object.entries(props).map(([k, v]) => [v, k]));
+  const wanted = new Set(fields.map((f) => props[f]));
+  const d = new Draft(V);
+  const newNames = new Map(); // lang + name -> iri, to find clashes
+  for (const t of [...V.terms.values()].filter((x) => x.module === moduleId)) {
+    if (!writable(V, t.path) || V.files.get(t.path).error) continue;
+    const triples = d.get(t.path);
+    let out = [];
+    const renamed = [];
+    for (const tr of triples) {
+      const [s, p, o] = tr;
+      if (s.v !== t.iri || !wanted.has(p.v) || o.t !== "lit" || o.dt) { out.push(tr); continue; }
+      const value = o.v.replace(re, (found) => (matchCase ? replace : sameCase(found, replace))).replace(/\s+/g, " ").trim();
+      if (value === o.v) { out.push(tr); continue; }
+      items.push({ iri: t.iri, field: fieldOf[p.v], lang: o.lang || "", before: o.v, after: value });
+      if (value) out.push([s, p, lit(value, o.lang || "")]);
+      if (p.v === SKOS("prefLabel")) renamed.push([o, value]);
+    }
+    for (const [old, value] of renamed) {
+      const lang = old.lang || "";
+      // The new name is no longer another name; the old one becomes one, so people still find the term.
+      out = out.filter(([s, p, o]) => !(s.v === t.iri && p.v === SKOS("altLabel") && (o.lang || "") === lang && o.v.toLowerCase() === value.toLowerCase()));
+      if (keepOld && !has(out, t.iri, SKOS("altLabel"), lit(old.v, lang))) out.push([iri(t.iri), iri(SKOS("altLabel")), lit(old.v, lang)]);
+      if (!value) problems.push(`"${old.v}" would have no name left.`);
+    }
+    d.set(t.path, out);
+  }
+  // Names that two terms of the module would share.
+  for (const t of [...V.terms.values()].filter((x) => x.module === moduleId)) {
+    const triples = d.files.get(t.path) || V.files.get(t.path).triples;
+    for (const [s, p, o] of triples) {
+      if (s.v !== t.iri || p.v !== SKOS("prefLabel") || o.t !== "lit") continue;
+      const k = (o.lang || "") + "\u0000" + o.v.toLowerCase();
+      if (newNames.has(k) && newNames.get(k) !== t.iri && items.some((x) => x.iri === t.iri || x.iri === newNames.get(k))) {
+        problems.push(`Two terms would be called "${o.v}".`);
+      }
+      newNames.set(k, t.iri);
+    }
+  }
+  return { changes: problems.length ? [] : d.changes(), items, problems };
+}

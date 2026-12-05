@@ -1,0 +1,80 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Vocabulary } from "../../src/termloom/editor/model.js";
+import { mergePlan, moveBranchPlan, replacePlan, branchOf, writable } from "../../src/termloom/editor/bulk.js";
+
+const BASE = "https://example.org/t/";
+const settings = {
+  baseIri: BASE, languages: ["en", "nl"], defaultLanguage: "en",
+  prefixes: { t: BASE, skos: "http://www.w3.org/2004/02/skos/core#", adms: "http://www.w3.org/ns/adms#", owl: "http://www.w3.org/2002/07/owl#", dcterms: "http://purl.org/dc/terms/", xsd: "http://www.w3.org/2001/XMLSchema#" },
+  statuses: { draft: "http://purl.org/adms/status/UnderDevelopment", approved: "http://purl.org/adms/status/Completed", deprecated: "http://purl.org/adms/status/Deprecated" },
+  modules: [{ id: "fleet", path: "vocab/fleet" }, { id: "yard", path: "vocab/yard" }],
+};
+const P = "@prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n@prefix t: <https://example.org/t/> .\n\n";
+const term = (id, label, extra = "", module = "fleet") => P + `t:${id}\n    a skos:Concept ;\n    skos:prefLabel "${label}"@en${extra} ;\n    skos:inScheme t:${module} .\n`;
+const files = () => ({
+  "vocab/fleet/vehicle.ttl": term("vehicle", "Vehicle", ' ;\n    skos:topConceptOf t:fleet'),
+  "vocab/fleet/truck.ttl": term("truck", "Truck", ' ;\n    skos:altLabel "HGV"@en ;\n    skos:broader t:vehicle'),
+  "vocab/fleet/lorry.ttl": term("lorry", "Lorry", ' ;\n    skos:prefLabel "Vrachtwagen"@nl ;\n    skos:altLabel "hgv"@en ;\n    skos:broader t:vehicle ;\n    skos:related t:truck'),
+  "vocab/fleet/tipper.ttl": term("tipper", "Tipper lorry", ' ;\n    skos:broader t:lorry'),
+  "vocab/fleet/trailer.ttl": term("trailer", "Trailer", ' ;\n    skos:related t:lorry ;\n    skos:broader t:tipper'),
+  "vocab/fleet/_scheme.ttl": P + "t:fleet a skos:ConceptScheme ;\n    skos:hasTopConcept t:lorry .\n",
+});
+const apply = (V, changes) => { for (const c of changes) V.setFile(c.path, c.text, false); V.reindex(); };
+
+test("merging a term deprecates it, gives its names to the other, and points everything to the other", () => {
+  const V = new Vocabulary(settings, files());
+  const plan = mergePlan(V, BASE + "lorry", BASE + "truck");
+  assert.deepEqual(plan.problems, []);
+  assert.deepEqual(plan.names.sort(), ["Lorry", "Vrachtwagen"]); // "hgv" is already a name of Truck
+  assert.deepEqual(plan.changes.map((c) => c.path).sort(), ["vocab/fleet/lorry.ttl", "vocab/fleet/tipper.ttl", "vocab/fleet/trailer.ttl", "vocab/fleet/truck.ttl"]);
+  apply(V, plan.changes);
+  const lorry = V.terms.get(BASE + "lorry");
+  assert.equal(lorry.status, "deprecated");
+  assert.match(V.files.get(lorry.path).text, /dcterms:isReplacedBy t:truck/);
+  assert.match(V.files.get(lorry.path).text, /owl:deprecated true/);
+  assert.deepEqual(V.terms.get(BASE + "tipper").broader, [BASE + "truck"]);
+  assert.match(V.files.get("vocab/fleet/trailer.ttl").text, /skos:related t:truck/);
+  assert.match(V.files.get("vocab/fleet/truck.ttl").text, /skos:altLabel "HGV"@en,\s+"Lorry"@en ;/);
+  assert.match(V.files.get("vocab/fleet/truck.ttl").text, /skos:prefLabel "Truck"@en,\s+"Vrachtwagen"@nl ;/); // Truck had no Dutch name
+  // _scheme.ttl is the module's own file: left alone.
+  assert.ok(!plan.changes.some((c) => c.path.endsWith("_scheme.ttl")));
+  assert.equal(writable(V, "vocab/fleet/_scheme.ttl"), false);
+});
+
+test("a term can't be merged into a term below it", () => {
+  const V = new Vocabulary(settings, files());
+  assert.match(mergePlan(V, BASE + "lorry", BASE + "tipper").problems[0], /is below "Lorry"/);
+  assert.match(mergePlan(V, BASE + "lorry", BASE + "lorry").problems[0], /another term/);
+});
+
+test("moving a branch moves the term and its narrower terms to the other module, keeping identifiers", () => {
+  const V = new Vocabulary(settings, files());
+  assert.deepEqual(branchOf(V, BASE + "lorry"), [BASE + "lorry", BASE + "tipper", BASE + "trailer"]);
+  const plan = moveBranchPlan(V, BASE + "lorry", "yard");
+  assert.deepEqual(plan.problems, []);
+  assert.deepEqual(plan.changes.map((c) => [c.path, c.text === null]).sort(), [
+    ["vocab/fleet/lorry.ttl", true], ["vocab/fleet/tipper.ttl", true], ["vocab/fleet/trailer.ttl", true],
+    ["vocab/yard/lorry.ttl", false], ["vocab/yard/tipper.ttl", false], ["vocab/yard/trailer.ttl", false]]);
+  apply(V, plan.changes);
+  assert.deepEqual([...V.terms.values()].filter((t) => t.module === "yard").map((t) => t.id).sort(), ["lorry", "tipper", "trailer"]);
+  assert.deepEqual(V.terms.get(BASE + "lorry").broader, [BASE + "vehicle"]); // still under Vehicle, in the other module
+  assert.match(V.files.get("vocab/yard/tipper.ttl").text, /skos:inScheme t:yard/);
+  assert.doesNotMatch(V.files.get("vocab/yard/tipper.ttl").text, /t:fleet/);
+  assert.match(moveBranchPlan(V, BASE + "lorry", "yard").problems[0], /in that module already/);
+});
+
+test("find and replace changes names and keeps the old name as another name", () => {
+  const V = new Vocabulary(settings, files());
+  const plan = replacePlan(V, "fleet", "lorry", "truck", { fields: ["labels", "synonyms"], wholeWords: true });
+  assert.deepEqual(plan.items.map((i) => [i.before, i.after]), [["Lorry", "Truck"], ["Tipper lorry", "Tipper truck"]]); // the case of what was found
+  assert.match(plan.problems[0], /Two terms would be called "Truck"/);
+  const ok = replacePlan(V, "fleet", "lorry", "wagon", { fields: ["labels"], matchCase: true });
+  assert.deepEqual(ok.items.map((i) => i.after), ["Tipper wagon"]);
+  apply(V, ok.changes);
+  assert.match(V.files.get("vocab/fleet/tipper.ttl").text, /skos:prefLabel "Tipper wagon"@en/);
+  assert.match(V.files.get("vocab/fleet/tipper.ttl").text, /skos:altLabel "Tipper lorry"@en/);
+  const plain = replacePlan(V, "fleet", "Truck", "Big truck", { fields: ["labels"], keepOld: false });
+  apply(V, plain.changes);
+  assert.doesNotMatch(V.files.get("vocab/fleet/truck.ttl").text, /"Truck"@en/);
+});

@@ -1,0 +1,241 @@
+import base64
+import io
+import json
+import shutil
+import subprocess
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from rdflib import Literal, URIRef
+from rdflib.namespace import DCTERMS, OWL, SKOS
+
+from termloom.cli import main
+from termloom.config import load_config
+from termloom.project import load_project
+from termloom.spreadsheet import (VERSION, apply_import, column_help, export, plan_import, read_csv, read_xlsx,
+                                  write_csv, write_xlsx)
+
+T = "https://example.org/test/"
+
+
+def table(sheet):
+    return [list(sheet.columns), *[list(r) for r in sheet.rows]]
+
+
+def cell(tbl, term_id, column, value=None):
+    """Read or set a cell of the row of `term_id`."""
+    col = tbl[0].index(column)
+    row = next(r for r in tbl[1:] if r[0] == term_id)
+    if value is not None:
+        row[col] = value
+    return row[col]
+
+
+def snapshot(root):
+    return {p: p.read_text() for p in sorted(root.rglob("*.ttl"))}
+
+
+def test_export_shows_the_module_in_tree_order_with_the_columns_of_its_stage(config):
+    sheet = export(load_project(config), ["fleet"])
+    assert [r[0] for r in sheet.rows] == ["driver", "vehicle", "truck", "van"]
+    assert sheet.columns == ["id", "label", "synonyms", "definition", "example", "scope_note", "broader", "related",
+                             "status", "replaced_by", "label@nl", "synonyms@nl", "definition@nl", VERSION]
+    tbl = table(sheet)
+    assert cell(tbl, "truck", "broader") == "Vehicle"  # by name: no other term has it
+    assert cell(tbl, "truck", "related") == "Driver"  # a taxonomy has no related column, but a term uses it
+    assert cell(tbl, "truck", "label@nl") == "Vrachtwagen"
+
+
+def test_an_unchanged_sheet_changes_nothing(config):
+    before = snapshot(config.root)
+    plan = plan_import(load_project(config), table(export(load_project(config), ["fleet"])), "fleet")
+    assert (plan.problems, plan.changes, plan.files, plan.unchanged) == ([], [], {}, 4)
+    # The same through Excel and CSV files.
+    sheet = export(load_project(config), ["fleet"])
+    for tbl in (read_xlsx(write_xlsx(sheet)), read_csv(write_csv(sheet))):
+        assert tbl == table(sheet)
+        assert not plan_import(load_project(config), tbl, "fleet").changes
+    assert snapshot(config.root) == before
+
+
+def test_changed_cells_change_only_those_fields_and_new_rows_become_terms(config):
+    truck = config.root / "vocab/fleet/truck.ttl"
+    text = truck.read_text()
+    assert text.endswith(" .\n")
+    truck.write_text(text[:-3] + ' ;\n    skos:exactMatch <https://www.wikidata.org/wiki/Q43193> ;\n'
+                     '    skos:note "Kept by the import."@en .\n')
+    project = load_project(config)
+    tbl = table(export(project, ["fleet"]))
+    cell(tbl, "truck", "definition", "A heavy motor vehicle for goods.")
+    cell(tbl, "truck", "synonyms", "lorry; HGV")
+    cell(tbl, "van", "broader", "")
+    cell(tbl, "van", "status", "deprecated")
+    cell(tbl, "van", "replaced_by", "Small truck")
+    cell(tbl, "driver", "label@nl", "Chauffeur")
+    width = len(tbl[0])
+    new = dict(zip(tbl[0], [""] * width))
+    new.update(label="Small truck", definition="A truck under 7.5 tonnes.", broader="truck", status="")
+    tbl.append([new[c] for c in tbl[0]])
+    before = snapshot(config.root)
+    plan = plan_import(project, tbl, "fleet")
+    assert plan.problems == []
+    assert [c.sentence() for c in plan.changes] == [
+        "Driver: name (nl) changed", "Truck: synonyms, definition changed",
+        "Van: broader term, status, replacement changed", "New term: Small truck (small-truck)"]
+    assert plan.message() == "Import a spreadsheet: change 3 terms and add 1 term"
+    apply_import(plan)
+    after = snapshot(config.root)
+    assert sorted(p.name for p in after if after[p] != before.get(p)) == ["driver.ttl", "small-truck.ttl", "truck.ttl", "van.ttl"]
+    g = load_project(load_config(config.root)).data
+    t, v, s = URIRef(T + "truck"), URIRef(T + "van"), URIRef(T + "small-truck")
+    assert set(g.objects(t, SKOS.altLabel)) == {Literal("lorry", lang="en"), Literal("HGV", lang="en")}
+    assert (t, SKOS.exactMatch, URIRef("https://www.wikidata.org/wiki/Q43193")) in g
+    assert (t, SKOS.note, Literal("Kept by the import.", lang="en")) in g
+    assert (v, SKOS.topConceptOf, URIRef(T + "fleet")) in g and not list(g.objects(v, SKOS.broader))
+    assert (v, OWL.deprecated, Literal(True)) in g and (v, DCTERMS.isReplacedBy, s) in g
+    assert (s, SKOS.broader, t) in g and (s, SKOS.prefLabel, Literal("Small truck", lang="en")) in g
+    # The changed files are as `termloom fmt` writes them, and a new export is clean.
+    assert main(["-C", str(config.root), "fmt", "--check"]) == 0
+    assert not plan_import(load_project(load_config(config.root)), table(export(load_project(config), ["fleet"])), "fleet").changes
+
+
+def test_a_term_changed_after_the_export_is_not_overwritten(config):
+    tbl = table(export(load_project(config), ["fleet"]))
+    van = config.root / "vocab/fleet/van.ttl"
+    van.write_text(van.read_text().replace("A small motor vehicle", "A light motor vehicle"))
+    cell(tbl, "van", "synonyms", "delivery van")
+    cell(tbl, "truck", "synonyms", "lorry; HGV")  # truck didn't change since: fine
+    plan = plan_import(load_project(config), tbl, "fleet")
+    assert len(plan.problems) == 1 and "Row 5 (Van): the term was changed after this sheet was made" in plan.problems[0]
+    assert plan.files == {}
+    # Rows that change nothing are fine even when the term changed in the meantime.
+    tbl = table(export(load_project(config), ["fleet"]))
+    assert plan_import(load_project(config), tbl, "fleet").problems == []
+
+
+def test_mistakes_are_listed_and_nothing_is_written(config):
+    tbl = table(export(load_project(config), ["fleet"]))
+    cell(tbl, "vehicle", "broader", "Van")  # Van is under Vehicle: a loop
+    cell(tbl, "truck", "related", "Spaceship")
+    cell(tbl, "driver", "status", "finished")
+    cell(tbl, "van", "label", "")
+    tbl[0].append("notes")
+    plan = plan_import(load_project(config), tbl, "fleet")
+    assert plan.files == {}
+    assert plan.notes == ["The column 'notes' isn't one termloom knows, so it was left out."]
+    text = "\n".join(plan.problems)
+    assert "unknown term 'Spaceship' in 'related'" in text
+    assert "unknown status 'finished'" in text
+    assert "Row 5 (Van): the name can't be empty." in text
+    assert "loop: Van → Vehicle → Van" in text or "loop: Vehicle → Van → Vehicle" in text
+
+
+def test_the_cli_exports_and_imports(config, capsys, tmp_path):
+    out = tmp_path / "fleet.csv"
+    assert main(["-C", str(config.root), "export-sheet", "--module", "fleet", "-o", str(out)]) == 0
+    text = out.read_text(encoding="utf-8-sig").replace("A person who operates a vehicle.", "Someone who drives.")
+    out.write_text(text.replace(",", ";"), encoding="utf-8")  # as Excel saves CSV in many countries
+    assert main(["-C", str(config.root), "import-sheet", str(out), "--dry-run"]) == 0
+    assert "Driver: definition changed" in capsys.readouterr().out
+    assert "Someone" not in (config.root / "vocab/fleet/driver.ttl").read_text()
+    assert main(["-C", str(config.root), "import-sheet", str(out)]) == 0
+    assert "Someone who drives." in (config.root / "vocab/fleet/driver.ttl").read_text()
+
+
+def test_excel_files_saved_by_excel_are_read():
+    """Excel writes shared strings, numbers and skips empty cells; the reader copes."""
+    sheet = ('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+             '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="s"><v>1</v></c></row>'
+             '<row r="3"><c r="A3"><v>42</v></c><c r="B3" t="str"><v>x</v></c><c r="C3" t="s"><v>2</v></c></row>'
+             '</sheetData></worksheet>')
+    shared = ('<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>id</t></si>'
+              '<si><r><t>la</t></r><r><t>bel</t></r></si><si><t>Ünïcode &amp; more</t></si></sst>')
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("xl/workbook.xml", '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                   'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
+                   '<sheet name="A" sheetId="1" r:id="rId3"/></sheets></workbook>')
+        z.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId3" Type="x" Target="/xl/worksheets/data.xml"/></Relationships>')
+        z.writestr("xl/sharedStrings.xml", shared)
+        z.writestr("xl/worksheets/data.xml", sheet)
+    assert read_xlsx(buf.getvalue()) == [["id", "", "label"], [], ["42", "x", "Ünïcode & more"]]
+
+
+# -- the browser editor reads and writes the same sheets -------------------------------------------------
+
+ROOT = Path(__file__).parent.parent
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+
+
+def run_js(config, read=(), imports=()):
+    from termloom.editing import settings, snapshot
+
+    payload = {"settings": settings(config, "local"), "files": snapshot(config)["files"],
+               "read": [base64.b64encode(b).decode() for b in read], "imports": list(imports)}
+    r = subprocess.run(["node", str(ROOT / "tests" / "js" / "sheet_parity.mjs")], input=json.dumps(payload),
+                       capture_output=True, text=True, check=True)
+    return json.loads(r.stdout)
+
+
+def _edited(tbl):
+    tbl = [list(r) for r in tbl]
+    cols = tbl[0]
+    row = lambda i: next(r for r in tbl[1:] if r[0] == i)  # noqa: E731
+    for i, col, value in [("truck", "definition", "A heavy motor vehicle for goods."), ("truck", "synonyms", "lorry; HGV"),
+                          ("van", "broader", ""), ("van", "status", "Deprecated"), ("van", "replaced_by", "Small truck"),
+                          ("driver", "label@nl", "Chauffeur"), ("driver", "related", "Truck"),
+                          ("vehicle", "synonyms@nl", "vervoermiddel")]:
+        row(i)[cols.index(col)] = value
+    new = dict.fromkeys(cols, "")
+    new.update(label="Small truck", definition="A truck under 7.5 tonnes.", broader="truck", synonyms="pickup",
+               **{"label@nl": "Kleine vrachtwagen"})
+    tbl.append([new[c] for c in cols])
+    return tbl
+
+
+@needs_node
+@pytest.mark.parametrize("which", ["test-project", "demo"])
+def test_the_editor_exports_and_imports_like_termloom(which, config):
+    if which == "demo":
+        config = load_config(ROOT / "examples" / "acme-logistics")
+    project = load_project(config)
+    modules = [m.id for m in config.modules]
+    tables = {m: table(export(project, [m])) for m in modules}
+    tables["*"] = table(export(project))
+    imports = [{"table": tables[m], "module": m} for m in modules]
+    if which == "test-project":
+        imports += [{"table": _edited(tables["fleet"]), "module": "fleet"}]
+        broken = _edited(tables["fleet"])
+        broken[1][broken[0].index("broader")] = "Nothing like it"
+        imports += [{"table": broken, "module": "fleet"}]
+    xlsx = write_xlsx(export(project), column_help(config))
+    js = run_js(config, read=[xlsx, write_csv(export(project))], imports=imports)
+    for key, tbl in tables.items():
+        assert [js["sheets"][key]["columns"], *js["sheets"][key]["rows"]] == tbl, key
+        assert read_xlsx(base64.b64decode(js["xlsx"][key])) == tbl
+        assert read_csv(js["csv"][key].encode()) == tbl
+    assert js["read"] == [tables["*"], tables["*"]]
+    for spec, result in zip(imports, js["imports"]):
+        plan = plan_import(project, spec["table"], spec["module"])
+        assert [c.sentence() for c in plan.changes] == [
+            f"New term: {i['label']} ({i['id']})" if i["isNew"] else f"{i['label']}: {', '.join(i['fields'])} changed"
+            for i in result["items"]]
+        assert len(plan.problems) == len(result["problems"])
+        assert {p.relative_to(config.root).as_posix(): t for p, t in plan.files.items()} == \
+            {c["path"]: c["text"] for c in result["changes"]}
+        assert plan.message() == result["message"]
+    if which == "test-project":
+        assert len(js["imports"][-2]["changes"]) == 5 and not js["imports"][-2]["problems"]
+        assert "unknown term 'Nothing like it'" in js["imports"][-1]["problems"][0]
+
+
+def test_the_website_offers_each_module_as_a_spreadsheet(config, tmp_path_factory):
+    from termloom.site import SiteBuilder
+
+    out = tmp_path_factory.mktemp("site")
+    SiteBuilder(load_project(config), out).build()
+    assert 'href="../downloads/fleet.xlsx" download' in (out / "m" / "fleet.html").read_text()
+    assert read_xlsx((out / "downloads" / "fleet.xlsx").read_bytes()) == table(export(load_project(config), ["fleet"]))

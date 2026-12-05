@@ -13,6 +13,7 @@
   <button type="button" data-tree="close">Collapse all</button>
 </div>
 {% if tree %}{{ render_tree(tree) }}{% else %}<p class="muted">No terms yet.</p>{% endif %}
+{% if sheet and tree %}<p class="muted small">Easier in a spreadsheet? <a href="{{ root }}{{ sheet }}" download>Download the terms for Excel</a>, change them or add new ones, and send the file to {{ module.steward or "the vocabulary's maintainers" }}. Changed cells are imported as one proposed change.</p>{% endif %}
 {% if class_tree or properties %}
 <h2 id="classes">Ontology</h2>
 <p class="muted">{{ n_classes }} classes · {{ properties|length }} properties. Classes say what things are and what they have; they model the terms above.</p>

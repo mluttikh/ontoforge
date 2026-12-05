@@ -1,0 +1,809 @@
+"""The spreadsheet round trip: export a module's terms to a spreadsheet (Excel or CSV), let people change
+it, and import the changes back.
+
+One row per term, one column per field. Importing compares each cell with the term as it is now: only
+cells that differ change the term, and everything the sheet doesn't show (links of other kinds, notes,
+anything written by other tools) stays as it is. Rows without an existing identifier become new terms;
+rows that are missing change nothing (nothing is ever deleted by an import).
+
+The `_version` column holds a short checksum of the row as it was exported. If a term was changed after
+the export, and the row changes it too, the import refuses that row instead of undoing the other change.
+
+The browser editor reads and writes the same format (src/termloom/editor/sheet.js); tests keep the two in
+step.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import re
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from xml.etree import ElementTree as ET
+from xml.sax.saxutils import escape
+
+from rdflib import Graph, Literal, URIRef
+from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS, XSD
+
+from .config import STAGES, Config, ConfigError, Module
+from .namespaces import ADMS, STATUS_NAMES, STATUSES
+from .project import LoadedProject
+
+VERSION = "_version"
+SEPARATOR = "; "
+_SPLIT = re.compile(r"\s*[;|]\s*")
+
+# key: (what the column holds, the stage from which it is offered)
+FIELDS: dict[str, tuple[str, str]] = {
+    "id": ("Identifier, part of the term's web address. Leave it empty for a new term.", "vocabulary"),
+    "label": ("The preferred name.", "vocabulary"),
+    "synonyms": ("Other names, separated by semicolons.", "vocabulary"),
+    "definition": ("One or two sentences: what kind of thing it is, and what makes it different.", "vocabulary"),
+    "example": ("An example.", "vocabulary"),
+    "scope_note": ("When to use the term, and when not.", "vocabulary"),
+    "broader": ("The broader term(s), by name or identifier, separated by semicolons. Empty for a top term.", "taxonomy"),
+    "related": ("Related terms in other branches, separated by semicolons.", "thesaurus"),
+    "status": ("draft, approved, deprecated or withdrawn.", "vocabulary"),
+    "replaced_by": ("For a deprecated term: the term to use instead.", "vocabulary"),
+    "see_also": ("Web addresses about the same thing, separated by semicolons.", "thesaurus"),
+}
+TRANSLATED = ("label", "synonyms", "definition")
+ALIASES = {"name": "label", "preflabel": "label", "altlabel": "synonyms", "scopenote": "scope_note",
+           "seealso": "see_also", "replacedby": "replaced_by", "identifier": "id"}
+LIST_FIELDS = {"synonyms", "broader", "related", "see_also"}
+REF_FIELDS = {"broader", "related", "replaced_by"}
+TEXT_PROPS = {"label": SKOS.prefLabel, "definition": SKOS.definition, "example": SKOS.example,
+              "scope_note": SKOS.scopeNote}
+FIELD_WORDS = {"label": "name", "synonyms": "synonyms", "definition": "definition", "example": "example",
+               "scope_note": "scope note", "broader": "broader term", "related": "related terms",
+               "status": "status", "replaced_by": "replacement", "see_also": "links"}
+
+
+class SheetError(Exception):
+    pass
+
+
+# -- reading a term ------------------------------------------------------------------------------------
+
+
+def fnv1a(text: str) -> str:
+    """A short checksum (32-bit FNV-1a of the UTF-8 bytes, 8 hex digits); sheet.js computes the same."""
+    h = 0x811C9DC5
+    for b in text.encode("utf-8"):
+        h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+    return f"{h:08x}"
+
+
+class Terms:
+    """The vocabulary's terms as the sheet shows them: names, references and values per column."""
+
+    def __init__(self, project: LoadedProject):
+        self.p = project
+        self.cfg = project.config
+        self.lang = self.cfg.default_language
+        g = project.data
+        self.concepts = sorted({s for s in g.subjects(RDF.type, SKOS.Concept) if isinstance(s, URIRef)}, key=str)
+        self.module: dict[URIRef, str] = {}
+        self.path: dict[URIRef, Path] = {}
+        for c in self.concepts:
+            # The file that says it is a term, as the editor reads it (a term may be mentioned elsewhere too).
+            typed = [p for p in project.subject_files[c] if (c, RDF.type, SKOS.Concept) in project.files[p]]
+            path = next((p for p in typed if self._module_of_path(p)), typed[0])  # a module's file first
+            self.path[c] = path
+            self.module[c] = self._module_of_path(path)
+        names: dict[str, list[URIRef]] = {}
+        for c in self.concepts:
+            names.setdefault(self.name(c).casefold(), []).append(c)
+        self.unique_names = {k: v[0] for k, v in names.items() if len(v) == 1}
+
+    def _module_of_path(self, path: Path) -> str:
+        rel = path.resolve().relative_to(self.cfg.root.resolve()).as_posix()
+        for m in self.cfg.modules:
+            if rel.startswith(m.path.strip("/") + "/"):
+                return m.id
+        return ""
+
+    def id(self, c) -> str:
+        s = str(c)
+        return s[len(self.cfg.base_iri):] if s.startswith(self.cfg.base_iri) else s
+
+    def graph(self, c) -> Graph:
+        return self.p.files[self.path[c]]
+
+    def texts(self, c, prop, lang: str) -> list[str]:
+        return sorted(str(o) for o in self.graph(c).objects(c, prop)
+                      if isinstance(o, Literal) and (o.language or "") == lang and o.datatype is None)
+
+    def name(self, c) -> str:
+        """The name the sheet shows and sorts by, as the editor's Vocabulary.label."""
+        for lang in (self.lang, ""):
+            found = self.texts(c, SKOS.prefLabel, lang)
+            if found:
+                return found[0]
+        others = sorted(str(o) for o in self.graph(c).objects(c, SKOS.prefLabel) if isinstance(o, Literal))
+        return others[0] if others else self.id(c)
+
+    def ref(self, node) -> str:
+        """How a reference to another term is written: its name if no other term has it, else its id."""
+        if node in self.module and self.unique_names.get(self.name(node).casefold()) == node:
+            return self.name(node)
+        return self.id(node)
+
+    def values(self, c) -> dict[str, str]:
+        """Every column's value for term `c`, in every language."""
+        g = self.graph(c)
+        first = lambda xs: xs[0] if xs else ""  # noqa: E731
+        iris = lambda p: [o for o in g.objects(c, p) if isinstance(o, URIRef)]  # noqa: E731
+        status = [STATUS_NAMES.get(o, str(o)) for o in iris(ADMS.status)]
+        out = {
+            "id": self.id(c),
+            "label": first(self.texts(c, SKOS.prefLabel, self.lang)),
+            "synonyms": SEPARATOR.join(self.texts(c, SKOS.altLabel, self.lang)),
+            "definition": first(self.texts(c, SKOS.definition, self.lang)),
+            "example": first(self.texts(c, SKOS.example, self.lang)),
+            "scope_note": first(self.texts(c, SKOS.scopeNote, self.lang)),
+            "broader": SEPARATOR.join(sorted(self.ref(o) for o in iris(SKOS.broader))),
+            "related": SEPARATOR.join(sorted(self.ref(o) for o in iris(SKOS.related))),
+            "status": sorted(status)[0] if status else "",
+            "replaced_by": first(sorted(self.ref(o) for o in iris(DCTERMS.isReplacedBy))),
+            "see_also": SEPARATOR.join(sorted(str(o) for o in iris(RDFS.seeAlso))),
+        }
+        for lang in self.cfg.languages:
+            if lang == self.lang:
+                continue
+            out[f"label@{lang}"] = first(self.texts(c, SKOS.prefLabel, lang))
+            out[f"synonyms@{lang}"] = SEPARATOR.join(self.texts(c, SKOS.altLabel, lang))
+            out[f"definition@{lang}"] = first(self.texts(c, SKOS.definition, lang))
+        return out
+
+    def version(self, values: dict[str, str]) -> str:
+        return fnv1a("\x1f".join(values[k] for k in all_columns(self.cfg)))
+
+    def in_order(self, module_id: str) -> list[URIRef]:
+        """A module's terms in the order of its tree: top terms by name, each followed by its narrower terms."""
+        mine = [c for c in self.concepts if self.module[c] == module_id]
+        key = lambda c: (self.name(c).lower(), str(c))  # noqa: E731
+        children: dict[URIRef, list[URIRef]] = {}
+        roots = []
+        for c in mine:
+            parents = [b for b in self.graph(c).objects(c, SKOS.broader) if self.module.get(b) == module_id]
+            if not parents:
+                roots.append(c)
+            for b in parents:
+                children.setdefault(b, []).append(c)
+        out: list[URIRef] = []
+        seen: set = set()
+
+        def walk(c):
+            if c in seen:
+                return
+            seen.add(c)
+            out.append(c)
+            for k in sorted(children.get(c, []), key=key):
+                walk(k)
+
+        for r in sorted(roots, key=key):
+            walk(r)
+        out += sorted((c for c in mine if c not in seen), key=key)  # terms in a loop
+        return out
+
+
+def all_columns(config: Config) -> list[str]:
+    return list(FIELDS) + [f"{f}@{lang}" for lang in config.languages if lang != config.default_language
+                           for f in TRANSLATED]
+
+
+def _stage_at_least(module: Module, stage: str) -> bool:
+    keys = list(STAGES)
+    return keys.index(module.stage if module.stage in keys else "ontology") >= keys.index(stage)
+
+
+# -- export --------------------------------------------------------------------------------------------
+
+
+@dataclass
+class Sheet:
+    columns: list[str]
+    rows: list[list[str]]
+    title: str = "Terms"
+
+
+def export(project: LoadedProject, module_ids: list[str] | None = None) -> Sheet:
+    """The sheet for some modules (all when None). Columns a module's stage doesn't use are left out,
+    unless a term uses them."""
+    cfg = project.config
+    terms = Terms(project)
+    modules = [cfg.module(m) for m in module_ids] if module_ids else list(cfg.modules)
+    order = [c for m in modules for c in terms.in_order(m.id)]
+    values = {c: terms.values(c) for c in order}
+    columns = []
+    for col in all_columns(cfg):
+        base = col.split("@")[0]
+        offered = any(_stage_at_least(m, FIELDS[base][1]) for m in modules)
+        if offered or any(values[c][col] for c in order):
+            columns.append(col)
+    if len(modules) > 1:
+        columns.insert(1, "module")
+    columns.append(VERSION)
+    rows = []
+    for c in order:
+        v = {**values[c], "module": terms.module[c], VERSION: terms.version(values[c])}
+        rows.append([v[col] for col in columns])
+    title = modules[0].title if len(modules) == 1 else cfg.title
+    return Sheet(columns, rows, title)
+
+
+def column_help(config: Config) -> list[list[str]]:
+    """The 'About' sheet: what each column means."""
+    langs = [lang for lang in config.languages if lang != config.default_language]
+    rows = [["Column", "What it holds"]]
+    rows += [[k, text] for k, (text, _) in FIELDS.items()]
+    for lang in langs:
+        rows += [[f"{f}@{lang}", f"The {FIELD_WORDS[f]} in '{lang}'."] for f in TRANSLATED]
+    rows += [["module", "The module of a new term (when the sheet has several modules)."],
+             [VERSION, "Leave as it is. It tells the import whether a term changed after this sheet was made."],
+             ["", ""],
+             ["How to use", "Change cells, add rows for new terms, then give the file back (or import it with "
+                            "'termloom import-sheet' or the editor). Removing a row doesn't delete the term."]]
+    return rows
+
+
+# -- files: CSV and Excel ------------------------------------------------------------------------------
+
+
+def write_csv(sheet: Sheet) -> bytes:
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow(sheet.columns)
+    w.writerows(sheet.rows)
+    return ("﻿" + buf.getvalue()).encode("utf-8")  # the BOM makes Excel read UTF-8
+
+
+def read_csv(data: bytes) -> list[list[str]]:
+    text = data.decode("utf-8-sig")
+    first = text.split("\n", 1)[0]
+    delimiter = max([",", ";", "\t"], key=first.count)  # Excel saves with ';' in many countries
+    return [row for row in csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)]
+
+
+def _col_name(n: int) -> str:
+    s = ""
+    n += 1
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def _col_index(ref: str) -> int:
+    n = 0
+    for ch in re.match(r"[A-Z]+", ref).group(0):
+        n = n * 26 + ord(ch) - 64
+    return n - 1
+
+
+_XML_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _sheet_xml(rows: list[list[str]], widths: list[int], freeze: bool) -> str:
+    out = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+           '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">']
+    if freeze:
+        out.append('<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" '
+                   'state="frozen"/></sheetView></sheetViews>')
+    out.append("<cols>" + "".join(f'<col min="{i + 1}" max="{i + 1}" width="{w}" customWidth="1"/>'
+                                  for i, w in enumerate(widths)) + "</cols><sheetData>")
+    for r, row in enumerate(rows, start=1):
+        cells = []
+        for c, value in enumerate(row):
+            if value == "":
+                continue
+            style = ' s="1"' if r == 1 else ' s="2"'
+            text = escape(_XML_BAD.sub("", value))
+            cells.append(f'<c r="{_col_name(c)}{r}" t="inlineStr"{style}><is><t xml:space="preserve">{text}</t></is></c>')
+        out.append(f'<row r="{r}">{"".join(cells)}</row>')
+    out.append("</sheetData></worksheet>")
+    return "".join(out)
+
+
+WIDTHS = {"id": 18, "label": 24, "synonyms": 24, "definition": 60, "example": 40, "scope_note": 40, "broader": 22,
+          "related": 22, "status": 12, "replaced_by": 18, "see_also": 30, "module": 14, VERSION: 10}
+
+STYLES = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+          '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+          '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+          '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+          '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+          '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+          '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+          '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+          '<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1">'
+          '<alignment vertical="top" wrapText="1"/></xf></cellXfs>'
+          '</styleSheet>')
+
+
+def write_xlsx(sheet: Sheet, about: list[list[str]] | None = None) -> bytes:
+    """A minimal Excel workbook: the terms, and an 'About' sheet explaining the columns. Cells are text
+    (format @), so Excel doesn't turn identifiers into numbers or dates."""
+    sheets = [(_safe_title(sheet.title), [sheet.columns, *sheet.rows],
+               [WIDTHS.get(c.split("@")[0], 20) for c in sheet.columns], True)]
+    if about:
+        sheets.append(("About", about, [18, 100], True))
+    files = {
+        "[Content_Types].xml": (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+            + "".join(f'<Override PartName="/xl/worksheets/sheet{i + 1}.xml" '
+                      'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                      for i in range(len(sheets)))
+            + "</Types>"),
+        "_rels/.rels": (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            "</Relationships>"),
+        "xl/workbook.xml": (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
+            + "".join(f'<sheet name="{escape(name, {chr(34): "&quot;"})}" sheetId="{i + 1}" r:id="rId{i + 1}"/>'
+                      for i, (name, *_) in enumerate(sheets))
+            + "</sheets></workbook>"),
+        "xl/_rels/workbook.xml.rels": (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            + "".join(f'<Relationship Id="rId{i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+                      f'Target="worksheets/sheet{i + 1}.xml"/>' for i in range(len(sheets)))
+            + f'<Relationship Id="rId{len(sheets) + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+            "</Relationships>"),
+        "xl/styles.xml": STYLES,
+    }
+    for i, (_, rows, widths, freeze) in enumerate(sheets):
+        files[f"xl/worksheets/sheet{i + 1}.xml"] = _sheet_xml(rows, widths, freeze)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, text in files.items():
+            info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))  # the same bytes for the same sheet
+            info.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(info, text.encode("utf-8"))
+    return buf.getvalue()
+
+
+def _safe_title(title: str) -> str:
+    return (re.sub(r"[\[\]:*?/\\]", " ", title).strip() or "Terms")[:31]
+
+
+_NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+       "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+       "rel": "http://schemas.openxmlformats.org/package/2006/relationships"}
+
+
+def read_xlsx(data: bytes) -> list[list[str]]:
+    """The cells of the first sheet of an Excel workbook, as text."""
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+        workbook = ET.fromstring(z.read("xl/workbook.xml"))
+        first = workbook.find("m:sheets/m:sheet", _NS)
+        rid = first.get(f"{{{_NS['r']}}}id")
+        rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+        target = next(r.get("Target") for r in rels if r.get("Id") == rid)
+        path = target.lstrip("/") if target.startswith("/") else "xl/" + target
+        shared = []
+        if "xl/sharedStrings.xml" in z.namelist():
+            for si in ET.fromstring(z.read("xl/sharedStrings.xml")).findall("m:si", _NS):
+                shared.append(_text_of(si))
+        sheet = ET.fromstring(z.read(path))
+    except (zipfile.BadZipFile, KeyError, ET.ParseError, StopIteration, AttributeError) as exc:
+        raise SheetError(f"This is not an Excel workbook termloom can read ({exc}).") from exc
+    rows: list[list[str]] = []
+    for row in sheet.iterfind("m:sheetData/m:row", _NS):
+        r = int(row.get("r") or len(rows) + 1)
+        while len(rows) < r:
+            rows.append([])
+        cells = rows[r - 1]
+        for n, cell in enumerate(row.iterfind("m:c", _NS)):
+            ref = cell.get("r")
+            col = _col_index(ref) if ref else n
+            kind = cell.get("t", "n")
+            if kind == "inlineStr":
+                value = _text_of(cell.find("m:is", _NS))
+            else:
+                v = cell.find("m:v", _NS)
+                value = v.text or "" if v is not None else ""
+                if kind == "s" and value:
+                    value = shared[int(value)]
+                elif kind == "b":
+                    value = "TRUE" if value == "1" else "FALSE"
+                elif kind == "n" and re.fullmatch(r"-?\d+\.0+", value):
+                    value = value.split(".")[0]
+            while len(cells) <= col:
+                cells.append("")
+            cells[col] = value
+    return rows
+
+
+def _text_of(el) -> str:
+    if el is None:
+        return ""
+    return "".join(t.text or "" for t in el.iter(f"{{{_NS['m']}}}t"))
+
+
+def read_table(path: Path) -> list[list[str]]:
+    data = path.read_bytes()
+    if data[:2] == b"PK":
+        return read_xlsx(data)
+    return read_csv(data)
+
+
+def save(sheet: Sheet, path: Path, config: Config) -> None:
+    path.write_bytes(write_csv(sheet) if path.suffix.lower() == ".csv" else write_xlsx(sheet, column_help(config)))
+
+
+# -- import --------------------------------------------------------------------------------------------
+
+
+@dataclass
+class Change:
+    label: str
+    id: str
+    new: bool = False
+    fields: list[str] = field(default_factory=list)
+
+    def sentence(self) -> str:
+        if self.new:
+            return f"New term: {self.label} ({self.id})"
+        return f"{self.label}: {', '.join(self.fields)} changed"
+
+
+@dataclass
+class ImportPlan:
+    files: dict[Path, str | None] = field(default_factory=dict)
+    changes: list[Change] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    unchanged: int = 0
+
+    def message(self) -> str:
+        new = sum(1 for c in self.changes if c.new)
+        changed = len(self.changes) - new
+        parts = ([f"change {changed} term{'s' if changed != 1 else ''}"] if changed else []) + \
+                ([f"add {new} term{'s' if new != 1 else ''}"] if new else [])
+        return ("Import a spreadsheet: " + " and ".join(parts)) if parts else "Import a spreadsheet: no changes"
+
+
+def records(table: list[list[str]]) -> list[tuple[int, dict[str, str]]]:
+    """(row number, {column: value}) for every row with something in it; columns by their key."""
+    if not table:
+        return []
+    header = []
+    for h in table[0]:
+        k = (h or "").strip().lower().replace(" ", "_")
+        base, _, lang = k.partition("@")
+        base = ALIASES.get(base.replace("_", ""), ALIASES.get(base, base))
+        header.append(f"{base}@{lang}" if lang else base)
+    out = []
+    for n, row in enumerate(table[1:], start=2):
+        values = {header[i]: (row[i] if i < len(row) else "").replace("\r\n", "\n").strip()
+                  for i in range(len(header)) if header[i]}
+        if any(v for k, v in values.items() if k != VERSION):
+            out.append((n, values))
+    return out
+
+
+def _items(value: str) -> list[str]:
+    return [v for v in _SPLIT.split(value or "") if v]
+
+
+def plan_import(project: LoadedProject, table: list[list[str]], module_id: str | None = None) -> ImportPlan:
+    """What importing `table` would change. Nothing is written; see apply_import."""
+    from .authoring import ConceptSpec, _case_clash, _Resolver, _target_problem, build_concept, concept_path, slugify
+    from .suggestions import _serialize
+
+    cfg = project.config
+    lang = cfg.default_language
+    terms = Terms(project)
+    plan = ImportPlan()
+    rows = records(table)
+    if not rows:
+        plan.problems.append("The sheet has no rows with terms.")
+        return plan
+    columns = set(rows[0][1])
+    if "label" not in columns and "id" not in columns:
+        plan.problems.append("The sheet needs at least an 'id' or a 'label' column.")
+        return plan
+    known = set(all_columns(cfg)) | {"module", VERSION}
+    for c in sorted(columns - known):
+        plan.notes.append(f"The column '{c}' isn't one termloom knows, so it was left out.")
+    by_id = {terms.id(c): c for c in terms.concepts}
+    by_iri = {str(c): c for c in terms.concepts}
+    # New rows may refer to each other, so collect their names first.
+    new_rows, seen_ids = [], {}
+    for n, r in rows:
+        rid = r.get("id", "")
+        existing = by_id.get(rid) or by_iri.get(rid)
+        if rid and rid in seen_ids:
+            plan.problems.append(f"Row {n}: the identifier '{rid}' is also on row {seen_ids[rid]}.")
+            continue
+        if not existing:
+            rid = rid or slugify(r.get("label", ""))
+            new_rows.append((n, r, rid))
+        seen_ids[rid] = n
+    new_names = {r.get("label", "").casefold(): cfg.concept_iri(rid) for _, r, rid in new_rows if r.get("label")}
+    new_ids = {rid: URIRef(cfg.concept_iri(rid)) for _, _, rid in new_rows}
+
+    def resolve(ref: str) -> URIRef | None:
+        if ref.startswith(("http://", "https://")):
+            return URIRef(ref)
+        if ref.startswith(cfg.prefix + ":"):
+            ref = ref[len(cfg.prefix) + 1:]
+        if ref in by_id:
+            return by_id[ref]
+        if ref in new_ids:
+            return new_ids[ref]
+        hit = terms.unique_names.get(ref.casefold())
+        if hit is not None:
+            return hit
+        if ref.casefold() in new_names:
+            return URIRef(new_names[ref.casefold()])
+        return None
+
+    def refs(n: int, col: str, value: str) -> list[URIRef] | None:
+        out = []
+        for item in _items(value):
+            target = resolve(item)
+            if target is None:
+                plan.problems.append(f"Row {n}: unknown term '{item}' in '{col}' (or more than one term has that name; "
+                                     "use its identifier).")
+                return None
+            out.append(target)
+        return out
+
+    graphs: dict[Path, Graph] = {}
+    broader_now: dict[URIRef, set] = {c: set(terms.graph(c).objects(c, SKOS.broader)) for c in terms.concepts}
+    loops_before = [set(x) for x in _loops(broader_now)]
+
+    for n, r in rows:
+        rid = r.get("id", "")
+        c = by_id.get(rid) or by_iri.get(rid)
+        if c is None:
+            continue
+        current = terms.values(c)
+        path = terms.path[c]
+        name = current["label"] or rid
+        if r.get("module") and r["module"] != terms.module[c]:
+            plan.problems.append(f"Row {n} ({name}): moving a term to another module isn't done by an import; "
+                                 "use the editor's Module field.")
+            continue
+        differs = [k for k in r if k in current and k != "id" and _differs(k, r[k], current[k], resolve)]
+        if not differs:
+            plan.unchanged += 1
+            continue
+        if r.get(VERSION) and r[VERSION] != terms.version(current):
+            plan.problems.append(f"Row {n} ({name}): the term was changed after this sheet was made. Export a new "
+                                 "sheet and make the change there, so the other change isn't undone.")
+            continue
+        g = graphs.setdefault(path, Graph() + project.files[path])
+        ok = True
+        for k in differs:
+            base, _, col_lang = k.partition("@")
+            col_lang = col_lang or lang
+            value = r[k]
+            if base in TEXT_PROPS:
+                if base == "label" and col_lang == lang and not value:
+                    plan.problems.append(f"Row {n} ({name}): the name can't be empty.")
+                    ok = False
+                    continue
+                old = terms.texts(c, TEXT_PROPS[base], col_lang)
+                if old:
+                    g.remove((c, TEXT_PROPS[base], Literal(old[0], lang=col_lang)))
+                if value:
+                    g.add((c, TEXT_PROPS[base], Literal(value, lang=col_lang)))
+            elif base == "synonyms":
+                want = set(_items(value))
+                have = set(terms.texts(c, SKOS.altLabel, col_lang))
+                for x in have - want:
+                    g.remove((c, SKOS.altLabel, Literal(x, lang=col_lang)))
+                for x in want - have:
+                    g.add((c, SKOS.altLabel, Literal(x, lang=col_lang)))
+            elif base in ("broader", "related"):
+                targets = refs(n, k, value)
+                if targets is None:
+                    ok = False
+                    continue
+                prop = SKOS.broader if base == "broader" else SKOS.related
+                if c in targets:
+                    plan.problems.append(f"Row {n} ({name}): a term can't be its own {FIELD_WORDS[base]}.")
+                    ok = False
+                    continue
+                for o in set(terms.graph(c).objects(c, prop)) - set(targets):
+                    g.remove((c, prop, o))
+                for o in targets:
+                    g.add((c, prop, o))
+                if base == "broader":
+                    broader_now[c] = set(targets)
+                    scheme = URIRef(cfg.scheme_iri(terms.module[c])) if terms.module[c] else None
+                    if scheme is not None:
+                        if targets:
+                            g.remove((c, SKOS.topConceptOf, scheme))
+                        else:
+                            g.add((c, SKOS.topConceptOf, scheme))
+            elif base == "status":
+                if value.lower() not in STATUSES:
+                    plan.problems.append(f"Row {n} ({name}): unknown status '{value}'. Use one of: {', '.join(STATUSES)}.")
+                    ok = False
+                    continue
+                g.remove((c, ADMS.status, None))
+                g.add((c, ADMS.status, STATUSES[value.lower()]))
+                true = Literal(True, datatype=XSD.boolean)
+                if value.lower() == "deprecated":
+                    g.add((c, OWL.deprecated, true))
+                else:
+                    g.remove((c, OWL.deprecated, true))
+            elif base == "replaced_by":
+                targets = refs(n, k, value)
+                if targets is None or len(targets) > 1:
+                    if targets:
+                        plan.problems.append(f"Row {n} ({name}): give one term in 'replaced_by'.")
+                    ok = False
+                    continue
+                g.remove((c, DCTERMS.isReplacedBy, None))
+                for o in targets:
+                    g.add((c, DCTERMS.isReplacedBy, o))
+            elif base == "see_also":
+                urls = _items(value)
+                bad = [u for u in urls if not re.fullmatch(r"https?://\S+", u)]
+                if bad:
+                    plan.problems.append(f"Row {n} ({name}): not a web address: {bad[0]}")
+                    ok = False
+                    continue
+                for o in set(o for o in terms.graph(c).objects(c, RDFS.seeAlso) if isinstance(o, URIRef)) - set(map(URIRef, urls)):
+                    g.remove((c, RDFS.seeAlso, o))
+                for u in urls:
+                    g.add((c, RDFS.seeAlso, URIRef(u)))
+        if ok:
+            words = []
+            for k in differs:
+                base, _, col_lang = k.partition("@")
+                word = FIELD_WORDS[base] + (f" ({col_lang})" if col_lang else "")
+                if word not in words:
+                    words.append(word)
+            plan.changes.append(Change(name, rid, fields=words))
+
+    # New terms.
+    resolver = _Resolver(cfg)
+    existing_ids = dict(resolver.by_id)
+    for _, r, rid in new_rows:
+        resolver.register(URIRef(cfg.concept_iri(rid)), r.get("label", ""))
+    for n, r, rid in new_rows:
+        label = r.get("label", "")
+        if not label:
+            plan.problems.append(f"Row {n}: there is no term '{r.get('id')}'; to add it, give it a name in 'label'.")
+            continue
+        mid = r.get("module") or module_id
+        if not mid:
+            plan.problems.append(f"Row {n} ({label}): which module? Add a 'module' column.")
+            continue
+        try:
+            module = cfg.module(mid)
+        except ConfigError:
+            plan.problems.append(f"Row {n} ({label}): unknown module '{mid}'.")
+            continue
+        path = concept_path(cfg, module, rid)
+        if path in graphs:
+            plan.problems.append(f"Row {n} ({label}): another row also makes a term '{rid}'.")
+            continue
+        clash = _case_clash(rid, existing_ids)
+        if clash:
+            plan.problems.append(f"Row {n} ({label}): there is already a term '{clash}'; identifiers that differ only "
+                                 "in upper/lower case are not allowed.")
+            continue
+        problem = _target_problem(cfg, resolver, rid, path, overwrite=False)
+        if problem:
+            plan.problems.append(f"Row {n} ({label}): {problem}")
+            continue
+        status = (r.get("status") or "draft").lower()
+        if status not in STATUSES:
+            plan.problems.append(f"Row {n} ({label}): unknown status '{r.get('status')}'. Use one of: {', '.join(STATUSES)}.")
+            continue
+        targets = {k: refs(n, k, r.get(k, "")) for k in ("broader", "related", "replaced_by")}
+        if any(v is None for v in targets.values()):
+            continue
+        if len(targets["replaced_by"]) > 1:
+            plan.problems.append(f"Row {n} ({label}): give one term in 'replaced_by'.")
+            continue
+        bad = [u for u in _items(r.get("see_also", "")) if not re.fullmatch(r"https?://\S+", u)]
+        if bad:
+            plan.problems.append(f"Row {n} ({label}): not a web address: {bad[0]}")
+            continue
+        translations = {}
+        for other in cfg.languages:
+            if other == lang:
+                continue
+            tr = {"label": r.get(f"label@{other}", ""), "definition": r.get(f"definition@{other}", ""),
+                  "synonyms": _items(r.get(f"synonyms@{other}", ""))}
+            if any(tr.values()):
+                translations[other] = tr
+        spec = ConceptSpec(
+            label=label, module=module.id, id=rid, definition=r.get("definition", ""),
+            broader=[str(t) for t in targets["broader"]], related=[str(t) for t in targets["related"]],
+            synonyms=_items(r.get("synonyms", "")), status=status, example=r.get("example", ""),
+            scope_note=r.get("scope_note", ""), see_also=_items(r.get("see_also", "")),
+            replaced_by=str(targets["replaced_by"][0]) if targets["replaced_by"] else "",
+            translations=translations)
+        c, g = build_concept(cfg, spec, resolver)
+        broader_now[c] = set(targets["broader"])
+        graphs[path] = g
+        existing_ids[rid] = None
+        plan.changes.append(Change(label, rid, new=True))
+
+    for loop in _loops(broader_now):
+        if set(loop) in loops_before:
+            continue
+        names = " → ".join(terms.name(x) if x in terms.module else str(x).rsplit("/", 1)[-1] for x in loop)
+        plan.problems.append(f"The broader terms would make a loop: {names}.")
+    if not plan.problems:
+        for path, g in graphs.items():
+            text = _serialize(cfg, g)
+            if not path.exists() or path.read_text(encoding="utf-8") != text:
+                plan.files[path] = text
+    return plan
+
+
+def _differs(key: str, cell: str, current: str, resolve) -> bool:
+    if key == VERSION or key == "module":
+        return False
+    base = key.split("@")[0]
+    if base in ("broader", "related", "replaced_by"):
+        mine = {resolve(x) or x for x in _items(cell)}
+        theirs = {resolve(x) or x for x in _items(current)}
+        return mine != theirs
+    if base in LIST_FIELDS:
+        return set(_items(cell)) != set(_items(current))
+    if base == "status":
+        return cell.lower() != current.lower()
+    return cell != current
+
+
+def _loops(broader: dict) -> list[list]:
+    """Loops in the hierarchy, each as the terms in it (starting and ending with the same term)."""
+    found, done = [], set()
+    for start in broader:
+        if start in done:
+            continue
+        stack, on_path = [(start, iter(sorted(broader.get(start, ()), key=str)))], [start]
+        visiting = {start}
+        while stack:
+            node, it = stack[-1]
+            nxt = next(it, None)
+            if nxt is None:
+                stack.pop()
+                on_path.pop()
+                visiting.discard(node)
+                done.add(node)
+                continue
+            if nxt in visiting:
+                cycle = on_path[on_path.index(nxt):] + [nxt]
+                if not any(set(cycle) == set(f) for f in found):
+                    found.append(cycle)
+                continue
+            if nxt in done or nxt not in broader:
+                continue
+            visiting.add(nxt)
+            on_path.append(nxt)
+            stack.append((nxt, iter(sorted(broader.get(nxt, ()), key=str))))
+    return found
+
+
+def apply_import(plan: ImportPlan) -> list[Path]:
+    if plan.problems:
+        raise SheetError("Nothing was imported:\n  - " + "\n  - ".join(plan.problems))
+    for path, text in plan.files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return list(plan.files)
