@@ -11,8 +11,8 @@ ROOT = Path(__file__).parents[1]
 
 
 def test_every_rule_validate_can_report_is_described():
-    source = (ROOT / "src/termloom/validate.py").read_text()
-    used = set(re.findall(r'(?:add\(\s*(?:"(?:error|warning)"|severity),\s*|Issue\([A-Z_ ]+(?:if[^,]+)?,\s*)"([a-z-]+)"', source))
+    source = (ROOT / "src/termloom/validate.py").read_text() + (ROOT / "src/termloom/pipeline.py").read_text()
+    used = set(re.findall(r'(?:add\(\s*(?:"(?:error|warning|info)"|severity),\s*|Issue\([A-Z_ ]+(?:if[^,]+)?,\s*)"([a-z-]+)"', source))
     assert used, "found no rules"
     assert used == set(validate.RULES), (used ^ set(validate.RULES))
 

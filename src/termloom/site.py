@@ -534,11 +534,16 @@ class SiteBuilder:
             item["properties"] = sum(1 for o in onto.values() if not o.is_class and o.module and o.module.id == m.id)
         self.render("index.html", "index.html", modules=modules, total=len(views),
                     n_classes=len(self.classes), n_properties=len(self.properties), downloads=self.write_downloads())
+        from .pipeline import readiness, run_questions
+
+        questions = run_questions(self.p)
+        ready = readiness(self.p, questions=questions)
         for item in modules:
             m = item["module"]
             props = sorted((o for o in onto.values() if not o.is_class and o.module and o.module.id == m.id),
                            key=lambda o: o.label.lower())
             self.render("module.html", f"m/{m.id}.html", module=m, tree=self.tree(m, "../"), count=item["count"],
+                        readiness=ready.get(m.id), questions=questions.get(m.id, []),
                         statuses=item["statuses"], scheme_definition=self._text(URIRef(self.cfg.scheme_iri(m.id)), SKOS.definition),
                         class_tree=self.class_tree(m, "../"), n_classes=item["classes"], properties=props)
         for s, o in onto.items():
@@ -564,7 +569,7 @@ class SiteBuilder:
         if self.cfg.github.enabled and not self.preview:
             from .editing import write_editor
 
-            write_editor(self.cfg, self.out / "edit")
+            write_editor(self.cfg, self.out / "edit", ready)
         return len(views)
 
     def write_downloads(self) -> list[dict]:

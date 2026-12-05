@@ -40,6 +40,14 @@
 | `concept-as-class` | warning | A resource is both a term (`skos:Concept`) and a class or property. | Keep them apart: `termloom add-class --term &lt;id&gt;` makes a class that is linked to the term. |
 | `class-namespace` | warning | A class or property has an identifier under `base_iri` but outside the ontology's namespace (`ontology.iri`). | Give it an identifier in the ontology's namespace. |
 | `ontology-header` | warning | A file contains an `owl:Ontology` header. | Remove it: termloom makes the header from `ontology` in `ontology.yaml` when publishing. |
+| `circular-definition` | warning | A term's definition uses the term's own name, so it explains nothing to someone who doesn't know it yet. | Say what kind of thing it is and what sets it apart, in other words. |
+| `compound-name` | info | A term's name contains *and*, *or* or */*, which often means it covers two things. | If it does, make two terms; if it is one thing, ignore this. |
+| `synonym-is-other-term` | warning | A term's synonym is the name of another term in the module, so people can't tell which one is meant. | Remove the synonym, or merge the two terms. |
+| `single-narrower` | info | From the *taxonomy* stage: a term has exactly one narrower term. | Check whether the two really differ, or whether other kinds are missing. |
+| `many-top-terms` | info | From the *taxonomy* stage: a module has more than 12 top terms. | Group them under a few broader terms, so the tree is easier to use. |
+| `missing-translation` | warning | From the *thesaurus* stage: a term has no name, or no definition, in one of the project's languages. | Add the translation, in the editor or the term's file. |
+| `property-domain-range` | warning | From the *ontology* stage: a property doesn't say which classes it is used for (`rdfs:domain`) or what its value is (`rdfs:range`). | Add both; they are what make the property usable in data. |
+| `competency-question` | error or warning | A competency question in `questions/&lt;module&gt;.yaml` is malformed or its query fails (error), or the ontology doesn't answer it as expected (warning). | Fix the question, or change the ontology or example data until it answers it. |
 
 ## The SHACL rules of a new project
 

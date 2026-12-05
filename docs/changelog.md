@@ -7,6 +7,18 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Added
 
+- **The ontology pipeline in the product** (see [The ontology pipeline](concepts/pipeline.md)). A
+  module's `stage` now decides what the editor offers (broader terms from *taxonomy*, related terms
+  and links from *thesaurus*, the *Ontology* tab from *ontology*; fields already in use always show).
+  New command `termloom readiness`, and on the module's page on the website and in the editor: what
+  the module still needs for its next stage.
+- **Competency questions** in `questions/<module>.yaml`, optionally with a SPARQL query, the expected
+  answers and example data; `validate` runs them, and the module's page shows which are answered. See
+  [Competency questions](guides/engineers/competency-questions.md).
+- New validation rules: `circular-definition`, `compound-name`, `synonym-is-other-term`, and from a
+  module's stage on: `single-narrower`, `many-top-terms` (taxonomy), `missing-translation`
+  (thesaurus), `property-domain-range` (ontology); `competency-question`.
+
 - **Experts in the loop without GitHub.** On a preview, every change and every changed term has
   **Looks good** and **Needs a change**; the [feedback bot](guides/admins/feedback-bot.md) adds the
   answer as a comment on the pull request (give the bot *Pull requests: read and write*). In the

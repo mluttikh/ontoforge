@@ -123,6 +123,49 @@ def cmd_validate(args) -> int:
     return 0
 
 
+def cmd_readiness(args) -> int:
+    import json
+
+    from .config import STAGES
+    from .pipeline import readiness, run_questions
+    from .project import load_project
+
+    cfg = _config(args)
+    if args.module and args.module not in {m.id for m in cfg.modules}:
+        print(f"Error: there is no module '{args.module}'.", file=sys.stderr)
+        return 1
+    project = load_project(cfg)
+    questions = run_questions(project)
+    result = {k: v for k, v in readiness(project, questions=questions).items() if not args.module or k == args.module}
+    if args.format == "json":
+        print(json.dumps({k: {**r.to_dict(), "questions": [q.to_dict() for q in questions.get(k, [])]}
+                          for k, r in result.items()}, indent=2, ensure_ascii=False))
+        return 0
+    marks = {"pass": "✓", "fail": "✗", "error": "!", "open": "–"}
+    for mid, r in result.items():
+        m = r.module
+        head = f"{m.title}: {m.stage_label}" + (f", next {STAGES[r.next].lower()}" if r.next else " (the last stage)")
+        print(head)
+        print("-" * len(head))
+        for stage, when, checks in r.groups():
+            print(f"  {STAGES[stage]}" + {"now": " (this stage)", "next": " (next stage)", "earlier": " (still open)"}[when])
+            for c in checks:
+                mark = "✓" if c.ok else "·" if c.advice else "✗"
+                print(f"    {mark} {c.text}{f' ({c.detail})' if c.detail else ''}{' (advice)' if c.advice and not c.ok else ''}")
+                for item in [] if c.ok else c.items:
+                    print(f"        {item}")
+        qs = questions.get(mid, [])
+        if qs:
+            print("  Competency questions")
+            for q in qs:
+                print(f"    {marks[q.status]} {q.question}" + ("" if q.status == "pass" else f" ({q.detail})"))
+        if r.next:
+            print(f"  {'Ready' if r.ready else 'Not yet ready'} for the {STAGES[r.next].lower()} stage."
+                  + (" Change the module's stage in ontology.yaml." if r.ready else ""))
+        print()
+    return 0
+
+
 def cmd_diff(args) -> int:
     from .diff import compute_changes, render_markdown
     from .project import load_project, load_project_at_revision
@@ -620,6 +663,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="text for people, github for annotations in workflows, markdown for comments, json for tools")
     s.add_argument("--strict", action="store_true", help="fail on warnings too")
     s.set_defaults(func=cmd_validate)
+
+    s = sub.add_parser("readiness", help="what each module still needs for its next stage (vocabulary, taxonomy, ..., "
+                       "ontology), and its competency questions")
+    s.add_argument("module", nargs="?", help="only this module (its id)")
+    s.add_argument("--format", default="text", choices=["text", "json"], help="text for people, json for tools")
+    s.set_defaults(func=cmd_readiness)
 
     s = sub.add_parser("diff", help="summarise changes against a Git revision")
     s.add_argument("--base", required=True, help="the revision to compare with, e.g. origin/main")

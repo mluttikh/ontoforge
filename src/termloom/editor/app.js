@@ -25,6 +25,19 @@ let suppressHash = false;
 let baseNotice = { text: "", error: false }; // what to show when no message is pending (e.g. "viewing only")
 const langName = (l) => (S.languageNames || {})[l] || l;
 
+// -- module stages --------------------------------------------------------------------------------
+// A module's stage (ontology.yaml) decides what the forms offer: a vocabulary has names and definitions,
+// a taxonomy adds the hierarchy, a thesaurus related terms and links, an ontology classes and properties.
+// A field that already has a value is always shown, so nothing in a file is hidden.
+const STAGE_ORDER = ["vocabulary", "metadata", "taxonomy", "thesaurus", "ontology", "knowledge-graph"];
+const moduleOf = (id) => S.modules.find((m) => m.id === id) || {};
+function atStage(id, stage) {
+  const m = moduleOf(id);
+  return STAGE_ORDER.indexOf(m.stage || "ontology") >= STAGE_ORDER.indexOf(stage);
+}
+/** Whether a module has an ontology to edit: from the ontology stage, or when it has classes anyway. */
+const hasOntology = (id) => atStage(id, "ontology") || O.classes(id).length > 0 || O.properties(id).length > 0;
+
 function termUrl(id) {
   return S.siteUrl ? `${S.siteUrl}c/${id}.html` : `../c/${id}.html`;
 }
@@ -279,13 +292,65 @@ function route() {
   if (params.new) { setModule(params.new); return openNew(params.new, params.under ? [S.baseIri + params.under] : []); }
   if (params.table) { setModule(params.table); return renderTable(params.table); }
   if (params.signin !== undefined || hash === "signin") return renderSignIn();
+  if (params.module) return renderModule(params.module);
   renderWelcome();
+}
+
+/** A module's page: its stage, what the editor offers at that stage, and what it needs for the next one. */
+function renderModule(id) {
+  const m = moduleOf(id);
+  if (!m.id) return renderWelcome();
+  renderTree();
+  const stages = S.stages || {};
+  const keys = STAGE_ORDER.filter((k) => k in stages);
+  const at = keys.indexOf(m.stage);
+  const offers = {
+    vocabulary: "names, synonyms, definitions, examples and statuses",
+    metadata: "names, synonyms, definitions, examples and statuses",
+    taxonomy: "everything of a vocabulary, plus broader and narrower terms",
+    thesaurus: "everything of a taxonomy, plus related terms and links to other vocabularies",
+    ontology: "everything of a thesaurus, plus classes and properties (the Ontology tab)",
+    "knowledge-graph": "everything of an ontology",
+  };
+  const r = m.readiness;
+  const n = [...V.terms.values()].filter((t) => t.module === id).length;
+  const parts = [
+    h("h1", {}, m.title),
+    h("p", { class: "ed-sub" }, `${n} terms${O.classes(id).length ? `, ${O.classes(id).length} classes` : ""}${m.steward ? ` · steward ${m.steward}` : ""}`),
+    h("ol", { class: "ladder", "aria-label": `Stage: ${m.stageLabel || m.stage}` }, keys.map((k, i) =>
+      h("li", { class: i < at ? "done" : i === at ? "current" : null }, stages[k]))),
+    h("p", {}, `This module is a `, h("strong", {}, (m.stageLabel || m.stage || "").toLowerCase()), `. The forms offer ${offers[m.stage] || offers.ontology}; fields of later stages appear when a term already uses them.`),
+  ];
+  if (r && r.next) {
+    const groups = [];
+    for (const k of keys) {
+      const when = k === m.stage ? "this stage" : k === r.next ? "next stage" : "still open";
+      const checks = r.checks.filter((c) => c.stage === k && (when !== "still open" || !c.ok));
+      if (checks.length) groups.push(h("h3", {}, stages[k], " ", h("span", { class: "muted small" }, when)),
+        h("ul", { class: "checks" }, checks.map((c) => h("li", { class: c.ok ? "ok" : c.advice ? "advice" : "todo" },
+          h("span", { class: "mark", "aria-hidden": "true" }, c.ok ? "✓" : c.advice ? "·" : "✗"), c.text,
+          c.detail ? h("span", { class: "muted small" }, ` (${c.detail})`) : null,
+          !c.ok && c.items.length ? h("span", { class: "muted small" }, ` · ${c.items.join(", ")}`) : null))));
+    }
+    const todo = r.checks.filter((c) => !c.ok && !c.advice).length;
+    parts.push(h("section", { class: "ed-section" },
+      h("h2", {}, r.ready ? `Ready to become a ${r.nextLabel.toLowerCase()}` : `Before it can become a ${r.nextLabel.toLowerCase()}: ${todo} to do`),
+      ...groups,
+      h("p", { class: "small muted" }, r.ready ? "A maintainer moves the module up by changing its stage in ontology.yaml."
+        : "These checks are as of the published version (or, on your computer, the files as they were when the editor started).")));
+  }
+  parts.push(h("div", { class: "ed-actions" },
+    canWrite ? h("button", { class: "ed-btn primary", type: "button", onclick: () => go(`new=${id}`) }, "+ New term") : null,
+    h("button", { class: "ed-btn", type: "button", onclick: () => go(`table=${id}`) }, "Table of all terms"),
+    hasOntology(id) ? h("button", { class: "ed-btn", type: "button", onclick: () => go(`onto=${id}`) }, "Ontology") : null));
+  $("#ed-content").replaceChildren(h("div", { class: "ed-welcome" }, ...parts));
 }
 
 function setModule(id) {
   if (!S.modules.some((m) => m.id === id) || module === id) { renderTree(); return; }
   module = id;
   $("#ed-module").value = id;
+  $("#ed-tab-onto").hidden = !hasOntology(id);
   renderTree();
 }
 
@@ -346,7 +411,7 @@ function renderWelcome() {
       ? "Pick a term on the left, or add a new one. What you save is your own draft, which only you see; nothing changes in the published vocabulary until you submit it for review and a maintainer accepts it."
       : "Pick a term on the left, or add a new one. Changes are saved straight into the project's files."),
     h("div", { class: "cards" }, S.modules.map((m) => h("a", { class: "card", href: `#module=${m.id}` },
-      h("h3", {}, m.title), h("p", { class: "muted" }, `${counts[m.id] || 0} terms${O.classes(m.id).length ? `, ${O.classes(m.id).length} classes` : ""}${m.steward ? ` · steward ${m.steward}` : ""}`))))));
+      h("h3", {}, m.title), h("p", { class: "muted" }, `${m.stageLabel || ""}${m.stageLabel ? " · " : ""}${counts[m.id] || 0} terms${O.classes(m.id).length ? `, ${O.classes(m.id).length} classes` : ""}${m.steward ? ` · steward ${m.steward}` : ""}`))))));
 }
 
 function renderSignIn() {
@@ -465,6 +530,13 @@ function renderForm() {
   editor.statusEl = status;
 
   const view = form.isNew ? null : h("a", { href: termUrl(editor.id), target: "_blank", rel: "noopener", class: "small" }, "View on the website");
+  // What the module's stage offers, plus whatever the term already has.
+  const show = {
+    broader: atStage(form.module, "taxonomy") || form.broader.length > 0,
+    related: atStage(form.module, "thesaurus") || form.related.length > 0,
+    links: atStage(form.module, "thesaurus") || form.links.length > 0,
+    ontology: hasOntology(form.module) || O.classesOfTerm(form.iri).length > 0,
+  };
   $("#ed-content").replaceChildren(h("form", { class: "ed-form", onsubmit: (e) => { e.preventDefault(); save(); } },
     h("h1", {}, form.isNew ? `New term in ${moduleTitle}` : name || editor.id),
     h("p", { class: "ed-sub" }, form.isNew ? "Fill in at least a name; a definition helps everyone." : [`${moduleTitle}`, view ? " · " : "", view]),
@@ -476,30 +548,30 @@ function renderForm() {
       h("div", { class: "ed-grid2" },
         field("Example", "", text("examples", lang, { long: true, rows: 2 })),
         field("Scope", "When to use it, and when not.", text("scopeNotes", lang, { long: true, rows: 2 })))),
-    h("section", { class: "ed-section" }, h("h2", {}, "Place in the hierarchy"),
+    S.modules.length > 1 || show.broader || show.related ? h("section", { class: "ed-section" }, h("h2", {}, show.broader ? "Place in the hierarchy" : "Module"),
       S.modules.length > 1 ? field("Module", form.isNew ? "" : "Moving a term keeps its identifier; its narrower terms stay where they are.",
         h("select", { disabled: ro, name: "module", onchange: (e) => { form.module = e.target.value; markDirty(); } },
           S.modules.map((m) => h("option", { value: m.id, selected: m.id === form.module }, m.title))), "module") : null,
-      field("Broader term", "The more general term this one is a kind or part of. Leave empty for a top term.", picker(form, "broader", { ro }), "broader"),
-      field("Related terms", "Terms in other branches that are closely connected.", picker(form, "related", { ro }), "related")),
+      show.broader ? field("Broader term", "The more general term this one is a kind or part of. Leave empty for a top term.", picker(form, "broader", { ro }), "broader") : null,
+      show.related ? field("Related terms", "Terms in other branches that are closely connected.", picker(form, "related", { ro }), "related") : null) : null,
     others.length ? h("section", { class: "ed-section" }, h("h2", {}, "Other languages"),
       others.map((l) => h("div", { class: "ed-lang" }, h("h3", {}, langName(l)),
         h("div", { class: "ed-grid2" }, field("Name", "", text("labels", l)), field("Other names", "", chips(form, l, ro))),
         field("Definition", "", text("definitions", l, { long: true, rows: 2 }))))) : null,
-    h("section", { class: "ed-section" }, h("h2", {}, "Status and links"),
+    h("section", { class: "ed-section" }, h("h2", {}, show.links ? "Status and links" : "Status"),
       field("Status", "", h("select", { disabled: ro, name: "status", onchange: (e) => { form.status = e.target.value; replaced.hidden = form.status !== "deprecated"; hint.textContent = statusHelp[form.status] || ""; markDirty(); } },
         Object.keys(S.statuses).map((k) => h("option", { value: k, selected: k === form.status }, k[0].toUpperCase() + k.slice(1)))), "status"),
       h("p", { class: "ed-hint" }), replaced,
-      field("Links", "Web pages or terms in other vocabularies about the same thing.", linkRows, "links"),
-      ro ? null : h("button", { class: "ed-btn", type: "button", onclick: () => { form.links.push({ kind: Object.keys(LINK_KINDS)[0], url: "" }); drawLinks(); markDirty(); } }, "+ Add link")),
-    form.isNew ? null : ontologySection(form, ro),
+      show.links ? field("Links", "Web pages or terms in other vocabularies about the same thing.", linkRows, "links") : null,
+      ro || !show.links ? null : h("button", { class: "ed-btn", type: "button", onclick: () => { form.links.push({ kind: Object.keys(LINK_KINDS)[0], url: "" }); drawLinks(); markDirty(); } }, "+ Add link")),
+    form.isNew || !show.ontology ? null : ontologySection(form, ro),
     form.isNew ? null : historySection(editor.file.path),
     sourceBox,
     problems,
     ro ? h("p", { class: "muted" }, B ? "You can't change this term here." : ["Viewing only. ", h("a", { href: "#signin" }, "Sign in"), " to make changes."])
       : h("div", { class: "ed-actions" }, saveBtn,
         h("button", { class: "ed-btn", type: "button", onclick: discard }, form.isNew ? "Cancel" : "Undo changes"),
-        form.isNew ? null : h("button", { class: "ed-btn", type: "button", onclick: () => go(`new=${form.module}&under=${encodeURIComponent(editor.id)}`) }, "+ Narrower term"),
+        form.isNew || !atStage(form.module, "taxonomy") ? null : h("button", { class: "ed-btn", type: "button", onclick: () => go(`new=${form.module}&under=${encodeURIComponent(editor.id)}`) }, "+ Narrower term"),
         status,
         form.isNew ? null : h("button", { class: "ed-btn link danger", type: "button", onclick: askDelete }, "Delete term…"))));
   const hint = $(".ed-form .ed-hint:not(label .ed-hint)");

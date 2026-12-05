@@ -22,6 +22,7 @@ terms healthy. Stewards work on GitHub and on the website; no command line neede
 - [Grow a large module](engineers/large-modules.md)
 - [Tidy hand-written files](engineers/tidy.md)
 - [Build an ontology on top of the vocabulary](engineers/ontology.md)
+- [Competency questions](engineers/competency-questions.md): what the ontology must answer, checked on every change
 
 ## GitHub administrators
 

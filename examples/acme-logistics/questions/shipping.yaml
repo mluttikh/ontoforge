@@ -1,0 +1,29 @@
+# Competency questions: what the Shipping ontology must be able to answer. Each with a query is checked
+# by `termloom validate` on every change. See the guide "Competency questions".
+
+- question: Which kinds of shipping unit are there?
+  query: SELECT ?unit WHERE { ?unit rdfs:subClassOf acmeo:ShippingUnit }
+  expect: [Pallet, Parcel, Container]
+
+- question: Which parties can be involved in a shipment?
+  query: SELECT ?party WHERE { ?party rdfs:subClassOf acmeo:Party }
+  expect: [Shipper, Consignee, Carrier]
+
+- question: Which carrier handles shipment ACME-1001?
+  query: |
+    SELECT ?carrier WHERE { ?s acmeo:trackingNumber "ACME-1001" ; acmeo:hasCarrier ?carrier }
+  expect: [https://example.org/acme/data/speedy-freight]
+  data: examples/shipments.ttl
+
+- question: Which shipments go to Contoso?
+  query: |
+    SELECT ?s WHERE { ?s acmeo:hasConsignee ?c . ?c rdfs:label "Contoso Ltd" }
+  data: examples/shipments.ttl
+
+- question: Which shipments weigh more than 100 kg?
+  query: |
+    SELECT ?s WHERE { ?s acmeo:grossWeight ?w . FILTER(?w > 100) }
+  expect: [https://example.org/acme/data/S-1001]
+  data: examples/shipments.ttl
+
+- question: Which shipments contain dangerous goods?

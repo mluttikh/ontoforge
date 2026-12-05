@@ -43,6 +43,7 @@ nav = [
       "guides/engineers/large-modules.md",
       "guides/engineers/tidy.md",
       "guides/engineers/ontology.md",
+      "guides/engineers/competency-questions.md",
     ] },
     { "GitHub administrators" = [
       "guides/admins/company-github.md",
@@ -58,6 +59,7 @@ nav = [
     "concepts/one-term-per-file.md",
     "concepts/file-structure.md",
     "concepts/terms-and-classes.md",
+    "concepts/pipeline.md",
     "concepts/statuses.md",
     "concepts/how-changes-flow.md",
     "concepts/previews.md",

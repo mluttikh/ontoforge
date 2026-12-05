@@ -21,8 +21,10 @@ SITE_STATIC = Path(__file__).parent / "templates" / "site" / "static"
 EDITOR_FILES = ["index.html", "app.js", "ui.js", "model.js", "ontology.js", "backends.js", "turtle.js", "editor.css"]
 
 
-def settings(config: Config, mode: str) -> dict:
-    """What the editor needs to know about the project (settings.json)."""
+def settings(config: Config, mode: str, readiness: dict | None = None) -> dict:
+    """What the editor needs to know about the project (settings.json). `readiness`: per module, what it
+    still needs for its next stage (pipeline.readiness), shown on the module's page in the editor."""
+    from .config import STAGES
     from .ontology import DATATYPE_NAMES, DATATYPES
     from .pages import public_url
     from .site import LANGUAGE_NAMES
@@ -44,7 +46,10 @@ def settings(config: Config, mode: str) -> dict:
                                                              "duration", "link")],
         "statuses": {name: str(iri) for name, iri in STATUSES.items()},
         "modules": [{"id": m.id, "title": m.title, "path": m.path.strip("/"), "steward": m.steward,
-                     "layout": m.layout} for m in config.modules],
+                     "layout": m.layout, "stage": m.stage, "stageLabel": m.stage_label,
+                     **({"readiness": readiness[m.id].to_dict()} if readiness and m.id in readiness else {})}
+                    for m in config.modules],
+        "stages": STAGES,
         "siteUrl": public_url(config),
         "feedbackEndpoint": config.feedback.endpoint if config.feedback.enabled else "",
         "github": {"repo": gh.repo, "branch": gh.branch, "path": gh.path.strip("/"), "apiUrl": gh.api_url,
@@ -68,12 +73,13 @@ def snapshot(config: Config) -> dict:
     return {"files": {p.relative_to(config.root).as_posix(): p.read_text(encoding="utf-8") for p in module_files(config)}}
 
 
-def write_editor(config: Config, out: Path) -> None:
+def write_editor(config: Config, out: Path, readiness: dict | None = None) -> None:
     """Put the editor at <site>/edit/, for editing on GitHub from the published website."""
     out.mkdir(parents=True, exist_ok=True)
     for name in EDITOR_FILES:
         shutil.copy(EDITOR_DIR / name, out / name)
-    (out / "settings.json").write_text(json.dumps(settings(config, "github"), ensure_ascii=False), encoding="utf-8")
+    (out / "settings.json").write_text(json.dumps(settings(config, "github", readiness), ensure_ascii=False),
+                                       encoding="utf-8")
     (out / "snapshot.json").write_text(json.dumps(snapshot(config), ensure_ascii=False), encoding="utf-8")
 
 
@@ -258,7 +264,10 @@ def make_handler(editor: LocalEditor, port: int):
                     self.send_header("Location", "/edit/")
                     self.end_headers()
                 elif p == "/edit/settings.json":
-                    self.send_json(settings(editor.cfg, "local"))
+                    from .pipeline import readiness
+                    from .project import load_project
+
+                    self.send_json(settings(editor.cfg, "local", readiness(load_project(editor.cfg))))
                 elif p == "/edit/snapshot.json":
                     self.send_json(snapshot(editor.cfg))
                 elif p == "/edit/api/file":

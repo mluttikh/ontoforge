@@ -42,3 +42,33 @@
 <p class="muted small">{% if people %}Contributors: {{ people | join(", ") }}. {% endif %}{% if repo %}<a href="{{ repo.history }}">All changes</a>{% endif %}</p>
 {% endif %}
 {% endmacro %}
+
+{# What a module still needs for its next stage, and its competency questions (pipeline.py). #}
+{% macro readiness_block(r, questions, stages) %}
+{% if r %}
+<details class="readiness panel"{% if not r.ready %} open{% endif %}>
+  <summary>{% if r.next %}{% if r.ready %}Ready for the next stage: <strong>{{ stages[r.next] }}</strong>{% else %}Before the next stage, <strong>{{ stages[r.next] }}</strong>: {{ r.checks | rejectattr("ok") | rejectattr("advice") | list | length }} to do{% endif %}{% else %}Checks for this stage{% endif %}</summary>
+  {% for stage, when, checks in r.groups() %}
+  <h3>{{ stages[stage] }} <span class="muted small">{{ {"now": "this stage", "next": "next stage", "earlier": "still open"}[when] }}</span></h3>
+  <ul class="checks">
+    {% for c in checks %}
+    <li class="{{ 'ok' if c.ok else 'advice' if c.advice else 'todo' }}"><span class="mark" aria-hidden="true">{{ '✓' if c.ok else '·' if c.advice else '✗' }}</span>
+      {{ c.text }}{% if c.detail %} <span class="muted small">({{ c.detail }})</span>{% endif %}{% if c.advice and not c.ok %} <span class="muted small">advice</span>{% endif %}
+      {% if not c.ok and c.items %}<span class="muted small"> · {{ c.items | join(", ") }}</span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endfor %}
+  {% if r.next and r.ready %}<p class="muted small">A maintainer moves the module up by changing its <code>stage</code> in <code>ontology.yaml</code>.</p>{% endif %}
+</details>
+{% endif %}
+{% if questions %}
+<h2 id="questions">Competency questions</h2>
+<p class="muted">The questions this module's data must be able to answer. Each with a query is checked on every change.</p>
+<ul class="checks questions">
+  {% for q in questions %}
+  <li class="{{ {'pass': 'ok', 'fail': 'todo', 'error': 'todo', 'open': 'advice'}[q.status] }}"><span class="mark" aria-hidden="true">{{ {'pass': '✓', 'fail': '✗', 'error': '!', 'open': '–'}[q.status] }}</span>
+    {{ q.question }} <span class="muted small">{{ {'pass': 'answered', 'fail': 'not answered: ' ~ q.detail, 'error': 'the query fails', 'open': 'no query yet'}[q.status] }}</span></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endmacro %}

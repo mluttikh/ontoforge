@@ -98,7 +98,12 @@ def load_texts(config: Config, texts: dict[Path, str]) -> LoadedProject:
     data, shapes = Graph(), Graph()
     prefixes = config.all_prefixes()
     project = LoadedProject(config=config, data=data, shapes=shapes, prefixes=prefixes)
+    from .pipeline import example_files
+
+    examples = example_files(config)  # example data of competency questions: not part of the vocabulary
     for path, text in sorted(texts.items()):
+        if Path(path).resolve() in examples:
+            continue
         try:
             g = parse_turtle(text, str(path))
         except Exception as exc:  # rdflib raises several exception types

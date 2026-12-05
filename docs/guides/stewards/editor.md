@@ -37,6 +37,11 @@ pull request says *Closes #n*), and the sender is told.
 **History.** *History* at the bottom of a form lists the earlier changes to it: when, what and by
 whom, with your draft's changes marked.
 
+**What the form shows depends on the module's [stage](../../concepts/pipeline.md).** A vocabulary
+has names, synonyms, definitions and status; a taxonomy adds the broader term; a thesaurus adds
+related terms and links; an ontology gets the *Ontology* tab. A field that a term already uses is
+always shown. Pick a module in the sidebar to see its stage and what it still needs for the next one.
+
 The editor checks while you type: a missing name or definition, a name another term in the module
 already has, a loop in the hierarchy, related terms in the same branch, malformed links. The pull
 request's checks run the full [rules](../../reference/validation-rules.md).

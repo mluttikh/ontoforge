@@ -161,6 +161,19 @@ termloom validate [--format {text,github,markdown,json}] [--strict]
 | `--format` `FORMAT` | Text for people, github for annotations in workflows, markdown for comments, json for tools. One of: `text`, `github`, `markdown`, `json`. Default: `text`. |
 | `--strict` | Fail on warnings too. |
 
+## readiness
+
+What each module still needs for its next stage (vocabulary, taxonomy, ..., ontology), and its competency questions.
+
+```
+termloom readiness [--format {text,json}] [module]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `module` | Only this module (its id) |
+| `--format` `FORMAT` | Text for people, json for tools. One of: `text`, `json`. Default: `text`. |
+
 ## diff
 
 Summarise changes against a Git revision.

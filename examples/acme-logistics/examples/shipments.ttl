@@ -1,0 +1,47 @@
+@prefix acmeo: <https://example.org/acme/def/ontology/> .
+@prefix data: <https://example.org/acme/data/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+data:S-1001
+    a acmeo:Shipment ;
+    acmeo:containsUnit data:pallet-77 ;
+    acmeo:grossWeight 412.5 ;
+    acmeo:hasCarrier data:speedy-freight ;
+    acmeo:hasConsignee data:contoso ;
+    acmeo:hasShipper data:northwind ;
+    acmeo:trackingNumber "ACME-1001" .
+
+data:S-1002
+    a acmeo:Shipment ;
+    acmeo:containsUnit data:parcel-12,
+        data:parcel-13 ;
+    acmeo:grossWeight 7.2 ;
+    acmeo:hasCarrier data:speedy-freight ;
+    acmeo:hasConsignee data:fabrikam ;
+    acmeo:hasShipper data:northwind ;
+    acmeo:trackingNumber "ACME-1002" .
+
+data:contoso
+    a acmeo:Consignee ;
+    rdfs:label "Contoso Ltd" .
+
+data:fabrikam
+    a acmeo:Consignee ;
+    rdfs:label "Fabrikam" .
+
+data:northwind
+    a acmeo:Shipper ;
+    rdfs:label "Northwind Traders" .
+
+data:pallet-77
+    a acmeo:Pallet .
+
+data:parcel-12
+    a acmeo:Parcel .
+
+data:parcel-13
+    a acmeo:Parcel .
+
+data:speedy-freight
+    a acmeo:Carrier ;
+    rdfs:label "Speedy Freight" .
