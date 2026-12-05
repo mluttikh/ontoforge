@@ -103,3 +103,37 @@ def test_from_env_uses_the_workflow_settings(monkeypatch, config):
     monkeypatch.delenv("GITHUB_REPOSITORY")
     config.github.host = "octocorp.ghe.com"
     assert GitHubAPI.from_env(config).api_url == "https://api.octocorp.ghe.com"
+
+
+def test_temporary_server_errors_are_retried():
+    from termloom.github_api import GitHubAPI, GitHubError
+
+    answers = [(502, b"<html>Bad gateway</html>"), (503, b""), (200, b'{"ok": true}')]
+    calls = []
+
+    def transport(method, url, headers, body):
+        calls.append(method)
+        return answers.pop(0)
+
+    api = GitHubAPI("https://api.example", "t", "acme/vocab", transport, retry_delays=(0, 0, 0))
+    assert api.request("GET", "") == {"ok": True}
+    assert len(calls) == 3
+
+    api = GitHubAPI("https://api.example", "t", "acme/vocab", lambda *a: (502, b"down"), retry_delays=(0, 0))
+    try:
+        api.request("GET", "")
+        raise AssertionError("expected an error")
+    except GitHubError as e:
+        assert e.status == 502
+
+
+def test_creating_issues_is_not_retried():
+    from termloom.github_api import GitHubAPI, GitHubError
+
+    calls = []
+    api = GitHubAPI("https://api.example", "t", "acme/vocab", lambda *a: calls.append(1) or (502, b"<html>"), retry_delays=(0, 0))
+    try:
+        api.request("POST", "issues", {"title": "x"})
+    except GitHubError:
+        pass
+    assert len(calls) == 1

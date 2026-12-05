@@ -43,6 +43,7 @@ class GitHubAPI:
     token: str
     repo: str
     transport: Transport = _urllib_transport
+    retry_delays: tuple = (1, 3, 8)  # seconds to wait before retrying a temporary server error
 
     @classmethod
     def from_env(cls, config: Config | None = None, transport: Transport | None = None) -> "GitHubAPI":
@@ -73,8 +74,26 @@ class GitHubAPI:
         if data is not None:
             body = json.dumps(data).encode()
             headers["Content-Type"] = "application/json"
-        status, raw = self.transport(method, url, headers, body)
-        payload = json.loads(raw) if raw else None
+        import time
+
+        # Retry only what is safe to repeat: reads, updates, and Git objects (content-addressed). A POST
+        # that creates an issue or comment might have succeeded despite the error.
+        safe = method != "POST" or any(f"/git/{k}" in url for k in ("blobs", "trees", "commits"))
+        for delay in (*(self.retry_delays if safe else ()), None):
+            try:
+                status, raw = self.transport(method, url, headers, body)
+            except OSError:  # connection reset, timeout
+                if delay is None:
+                    raise
+                status, raw = 0, b""
+            # 502/503/504: GitHub (or a proxy in between) is briefly unavailable.
+            if status not in (0, 502, 503, 504) or delay is None:
+                break
+            time.sleep(delay)
+        try:
+            payload = json.loads(raw) if raw else None
+        except ValueError:  # an HTML error page from a proxy or load balancer
+            payload = None
         if status not in ok:
             message = payload.get("message", "") if isinstance(payload, dict) else raw[:200].decode(errors="replace")
             raise GitHubError(status, message)

@@ -149,3 +149,9 @@ def test_website_includes_the_editor(project_dir, tmp_path):
     assert settings["mode"] == "github" and settings["github"]["repo"] == "acme/test-vocab"
     assert any(p.endswith("truck.ttl") for p in json.loads((out / "edit" / "snapshot.json").read_text())["files"])
     assert 'href="../edit/#term=truck"' in (out / "c" / "truck.html").read_text()
+
+
+def test_editor_javascript_tests():
+    r = subprocess.run(["node", "--test", *sorted(str(p) for p in (ROOT / "tests" / "js").glob("*.test.mjs"))],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]

@@ -108,7 +108,8 @@ A form-based editor for people who don't want to see RDF, following the plan in 
   the full validation.
 - **Locally:** `termloom edit` serves it on `127.0.0.1` and writes straight into the files.
 - **On the website** (`<site>/edit/`, and *Edit this term* on every term page): people sign in with
-  GitHub; the first save creates their branch `edit/<user>-<time>`, every save is a commit on it,
+  GitHub; the first save creates their branch `edit/<user>-<time>`, every save is a commit on it
+  (signed by GitHub, so rules that require signed commits are fine),
   and *Submit for review* opens a pull request, which gets the change summary, the checks and a
   preview website. Sign-in uses an access token, or *Sign in with GitHub* through the feedback bot
   (`feedback-bot/README.md`).

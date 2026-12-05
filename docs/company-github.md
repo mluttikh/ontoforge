@@ -117,7 +117,9 @@ company allows (a container with Node.js, Deno, Bun).
 The editor at `<site>/edit/` talks to the GitHub API from the browser with the signed-in person's
 own token, so it works on every host (including Enterprise Server, whose API allows this) and needs
 no server of its own. People need write access to the repository; their saves go to their own
-`edit/<user>-<time>` branch, never to `main`. With an IP allow list, the editor only works from
+`edit/<user>-<time>` branch, never to `main`. Saves are commits signed by GitHub, so a ruleset that
+requires signed commits on all branches is fine; one that requires pull requests for *every* branch
+would block the editor's branches, so exclude `edit/**` from it. With an IP allow list, the editor only works from
 allowed networks, like GitHub itself. If personal access tokens are restricted, offer
 *Sign in with GitHub* through the feedback bot's GitHub App (see `feedback-bot/README.md`).
 

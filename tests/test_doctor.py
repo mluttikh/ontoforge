@@ -34,6 +34,7 @@ def healthy(**changes):
         "rules/branches/gh-pages": (200, [{"type": "non_fast_forward", "ruleset_source_type": "Organization", "ruleset_id": 7},
                                           {"type": "required_signatures", "ruleset_source_type": "Organization", "ruleset_id": 7}]),
         "rulesets/7": (200, {"name": "All branches"}),
+        "rules/branches/edit%2Fprobe": (200, [{"type": "non_fast_forward", "ruleset_source_type": "Organization", "ruleset_id": 7}]),
         "actions/permissions": (200, {"enabled": True, "allowed_actions": "selected"}),
         "actions/permissions/selected-actions": (200, {"github_owned_allowed": True}),
         "actions/variables": (200, {"variables": []}),
@@ -64,6 +65,7 @@ def test_healthy_repository(config):
     assert by_status(checks, FAIL) == [], render(config, checks)
     assert any("organisation ruleset 'All branches' requires signed commits: fine" in m for m in by_status(checks, OK))
     assert any("Nothing stops the workflows" in m for m in by_status(checks, OK))
+    assert any("editor can save" in m for m in by_status(checks, OK))
     assert any("is online" in m for m in by_status(checks, OK))
 
 
@@ -74,6 +76,7 @@ def test_locked_down_company_repository(config):
         "labels": (200, [{"name": "feedback"}]),
         "pages": (200, {"build_type": "workflow", "html_url": "https://zx81.pages.github.io/", "public": False}),
         "rules/branches/gh-pages": (200, [{"type": "pull_request", "ruleset_source_type": "Organization", "ruleset_id": 9}]),
+        "rules/branches/edit%2Fprobe": (200, [{"type": "pull_request", "ruleset_source_type": "Organization", "ruleset_id": 9}]),
         "rulesets/9": (404, {"message": "Not Found"}),  # organisation rulesets aren't readable from the repository
         "branches/gh-pages/protection": (403, {"message": "Must have admin rights"}),
         "actions/permissions": (403, {"message": "Must have admin rights"}),
@@ -88,6 +91,7 @@ def test_locked_down_company_repository(config):
     assert any("not published from the gh-pages branch" in m for m in fails)
     assert any("organisation ruleset 9 requires a pull request" in m for m in fails)
     assert any("TERMLOOM_RUNS_ON is not valid JSON" in m for m in fails)
+    assert any("editor's branches (edit/...), a ruleset requires a pull request" in m for m in by_status(checks, WARN))
     assert any("'Publish website' last ended with 'failure'" in m for m in fails)
     assert any("published privately" in m for m in by_status(checks, INFO))
     assert any("asks visitors to sign in" in m for m in by_status(checks, INFO))

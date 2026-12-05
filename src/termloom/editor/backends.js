@@ -74,6 +74,17 @@ function fromBase64(b64) {
 
 export const BRANCH_PREFIX = "edit/";
 
+/** Git's object id for a file's content, as GitHub reports it for files. */
+export async function blobSha(text) {
+  const body = enc.encode(text);
+  const head = enc.encode(`blob ${body.length}\0`);
+  const all = new Uint8Array(head.length + body.length);
+  all.set(head);
+  all.set(body, head.length);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-1", all));
+  return [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export class GitHubBackend {
   constructor(settings, token) {
     this.s = settings;
@@ -94,7 +105,8 @@ export class GitHubBackend {
   }
 
   async api(method, path, body, ok = []) {
-    const url = path.startsWith("/") ? this.gh.apiUrl + path : `${this.gh.apiUrl}/repos/${this.gh.repo}/${path}`;
+    const repo = `${this.gh.apiUrl}/repos/${this.gh.repo}`;
+    const url = path.startsWith("/") ? this.gh.apiUrl + path : path ? `${repo}/${path}` : repo;
     const r = await fetch(url, {
       method,
       headers: {
@@ -146,13 +158,7 @@ export class GitHubBackend {
   }
 
   async read(path) {
-    const r = await fetch(`${this.gh.apiUrl}/repos/${this.gh.repo}/contents/${encodeURI(this.repoPath(path))}?ref=${encodeURIComponent(this.ref())}`, {
-      headers: { Authorization: `Bearer ${this.token}`, Accept: "application/vnd.github+json" },
-      cache: "no-store",
-    });
-    if (r.status === 404) return null;
-    const data = await (await check(r, "Reading " + path)).json();
-    return { text: fromBase64(data.content), sha: data.sha };
+    return this.readAt(path, this.ref());
   }
 
   async ensureBranch() {
@@ -164,18 +170,50 @@ export class GitHubBackend {
     this.branch = name;
   }
 
+  graphqlUrl() {
+    // github.com and ghe.com: <api>/graphql; Enterprise Server: https://host/api/graphql
+    return /\/api\/v3\/?$/.test(this.gh.apiUrl) ? this.gh.apiUrl.replace(/\/v3\/?$/, "/graphql") : this.gh.apiUrl + "/graphql";
+  }
+
+  /** Commits made through GraphQL are signed by GitHub, so branch rules that require signed commits accept them. */
   async write(path, text, sha, message) {
     await this.ensureBranch();
-    const body = { message, content: toBase64(text), branch: this.branch, ...(sha ? { sha } : {}) };
-    try {
-      const r = await this.api("PUT", `contents/${encodeURI(this.repoPath(path))}`, body);
-      return { sha: r.content.sha };
-    } catch (e) {
-      if (e.status === 409 || e.status === 422) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const head = (await this.api("GET", `git/ref/heads/${encodeURIComponent(this.branch)}`)).object.sha;
+      const current = await this.readAt(path, head);
+      if ((current ? current.sha : null) !== (sha || null)) {
         throw new ConflictError("Someone else changed this term in the meantime. It has been reloaded; please make your change again.");
       }
-      throw e;
+      const r = await fetch(this.graphqlUrl(), {
+        method: "POST",
+        headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+          variables: { input: {
+            branch: { repositoryNameWithOwner: this.gh.repo, branchName: this.branch },
+            expectedHeadOid: head,
+            message: { headline: message },
+            fileChanges: { additions: [{ path: this.repoPath(path), contents: toBase64(text) }] },
+          } },
+        }),
+      });
+      const result = await (await check(r, "Saving")).json();
+      if (!result.errors) return { sha: await blobSha(text) };
+      const msg = result.errors.map((e) => e.message).join(" ");
+      if (!/expected|head/i.test(msg)) throw new Error(`Saving failed: ${msg}`);
+      // The branch moved (a save from another tab); check the file again and retry.
     }
+    throw new Error("Saving failed: the branch keeps changing. Please reload the editor.");
+  }
+
+  async readAt(path, ref) {
+    const r = await fetch(`${this.gh.apiUrl}/repos/${this.gh.repo}/contents/${encodeURI(this.repoPath(path))}?ref=${encodeURIComponent(ref)}`, {
+      headers: { Authorization: `Bearer ${this.token}`, Accept: "application/vnd.github+json" },
+      cache: "no-store",
+    });
+    if (r.status === 404) return null;
+    const data = await (await check(r, "Reading " + path)).json();
+    return { text: fromBase64(data.content), sha: data.sha };
   }
 
   async compare() {

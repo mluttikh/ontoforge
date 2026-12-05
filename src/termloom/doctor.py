@@ -108,6 +108,7 @@ class Doctor:
         self.check_pages()
         if self.cfg.site_publishing == "branch":
             self.check_branch_rules()
+        self.check_editor_branches()
         self.check_actions()
         self.check_runs()
         self.check_website()
@@ -258,6 +259,24 @@ class Doctor:
                 self.add(area, SKIP, "Could not read classic branch protection (needs admin rights).")
         if not blocking and not unknown:
             self.add(area, OK, "Nothing stops the workflows from publishing to gh-pages.")
+
+    def check_editor_branches(self):
+        """The website's editor saves to branches edit/<user>-<time>; rules on all branches apply to them too."""
+        area = "Editor"
+        status, rules = self.get("rules/branches/edit%2Fprobe")
+        if status != 200:
+            self.add(area, SKIP, f"Could not read the rules for the editor's branches ({rules}).")
+            return
+        blocking = {"pull_request": "requires a pull request for every change", "update": "restricts who may update branches",
+                    "creation": "blocks creating branches", "required_status_checks": "requires status checks first",
+                    "merge_queue": "requires a merge queue"}
+        found = [f"a ruleset {blocking[r.get('type')]}" for r in rules if r.get("type") in blocking]
+        if found:
+            self.add(area, WARN, f"On the editor's branches (edit/...), {'; '.join(sorted(set(found)))}, so saving from "
+                     "the website's editor will fail.", "Ask for edit/** to be excluded from that ruleset. "
+                     "'termloom edit' on a computer is not affected.", admin=True)
+        else:
+            self.add(area, OK, "The website's editor can save to its own branches (edit/...).")
 
     def check_actions(self):
         area = "GitHub Actions"

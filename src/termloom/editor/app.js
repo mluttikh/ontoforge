@@ -161,6 +161,10 @@ function isDirty() {
 let lastHash = "";
 function route() {
   if (suppressHash) { suppressHash = false; return; }
+  if (/(?:^#|&)token=/.test(location.hash) && S.mode !== "local") {
+    connect().then(() => route()); // connect() takes the token out of the address
+    return;
+  }
   const hash = location.hash.slice(1);
   if (isDirty() && hash !== lastHash) {
     suppressHash = true;
@@ -689,6 +693,7 @@ function renderTable(moduleId) {
 // -- changes and review ------------------------------------------------------------------------------
 
 async function showChanges() {
+  if (!B) return go("signin");
   const dlg = $("#ed-dialog");
   await refreshChanges();
   const byPath = new Map([...V.terms.values()].map((t) => [t.path, t]));
