@@ -12,7 +12,7 @@ requests, a static website with feedback buttons, and GitHub workflows that tie 
 ## Try the demo
 
 ```bash
-uv sync                                   # or: pip install -e .
+uv sync                                   # or: pip install -e .   (or: pip install "ontoforge @ git+https://github.com/mluttikh/ontoforge")
 cd examples/acme-logistics                # a fictional logistics company, 39 terms, English and Dutch
 uv run ontoforge validate
 uv run ontoforge serve                    # builds the site and opens it in your browser
@@ -30,7 +30,9 @@ ontoforge add --module products --label "Bundle" --definition "A product sold as
 ontoforge fmt && ontoforge validate && ontoforge serve
 ```
 
-Push the folder to GitHub, enable GitHub Pages (source: GitHub Actions) and the workflows do the rest.
+Push the folder to GitHub and run `ontoforge setup-github` (creates the feedback labels and enables
+GitHub Pages); the workflows do the rest. Live demo: https://mluttikh.github.io/acme-logistics-demo/
+(source: https://github.com/mluttikh/acme-logistics-demo).
 
 ## Commands
 
@@ -44,6 +46,7 @@ Push the folder to GitHub, enable GitHub Pages (source: GitHub Actions) and the 
 | `validate` | SHACL rules plus SKOS quality checks (duplicate names, loops, unknown links, orphans), reported in plain language; `--format github/markdown/json` |
 | `diff --base origin/main` | Summarise a change by term name, for pull-request comments |
 | `build` / `serve` | Generate the static website (works from `file://` too) |
+| `setup-github` | Create the feedback labels and enable GitHub Pages for the repository (uses `gh`) |
 | `triage ISSUE.md` | Find the term and steward behind a feedback issue (used by the triage workflow) |
 
 ## Repository conventions

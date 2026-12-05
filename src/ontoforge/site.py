@@ -242,11 +242,7 @@ class SiteBuilder:
         gh = self.cfg.github
         if not gh.enabled or not v.file:
             return {}
-        try:
-            top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=self.cfg.root, capture_output=True, text=True, check=True).stdout.strip()
-            rel = str((self.cfg.root / v.file).resolve().relative_to(Path(top).resolve()))
-        except Exception:
-            rel = v.file
+        rel = f"{gh.path}/{v.file}" if gh.path else v.file
         return {
             "view": f"https://github.com/{gh.repo}/blob/{gh.branch}/{rel}",
             "edit": f"https://github.com/{gh.repo}/edit/{gh.branch}/{rel}",

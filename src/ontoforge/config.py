@@ -47,6 +47,7 @@ class Module:
 class GitHubConfig:
     repo: str = ""  # "owner/name"
     branch: str = "main"
+    path: str = ""  # folder of this project inside the repository ("" = repository root)
 
     @property
     def enabled(self) -> bool:
@@ -161,7 +162,8 @@ def load_config(root: Path | None = None) -> Config:
         languages=[str(x) for x in raw.get("languages") or ["en"]],
         prefixes={str(k): str(v) for k, v in (raw.get("prefixes") or {}).items()},
         modules=modules,
-        github=GitHubConfig(repo=str(gh.get("repo", "")), branch=str(gh.get("branch", "main"))),
+        github=GitHubConfig(repo=str(gh.get("repo", "")), branch=str(gh.get("branch", "main")),
+                            path=str(gh.get("path", "") or "").strip("/")),
         shapes=[str(x) for x in raw.get("shapes") or ["shapes"]],
         site_url=str(site.get("url", "")),
     )

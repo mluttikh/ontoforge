@@ -10,7 +10,7 @@ permissions:
   issues: write
 
 env:
-  ONTOFORGE_SPEC: "ontoforge @ git+https://github.com/example-org/ontoforge"
+  ONTOFORGE_SPEC: "ontoforge @ git+https://github.com/mluttikh/ontoforge"
 
 jobs:
   triage:

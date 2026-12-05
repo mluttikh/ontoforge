@@ -11,7 +11,7 @@ permissions:
 
 env:
   # How to install the toolkit, e.g. "ontoforge @ git+https://github.com/<owner>/ontoforge"
-  ONTOFORGE_SPEC: "ontoforge @ git+https://github.com/example-org/ontoforge"
+  ONTOFORGE_SPEC: "ontoforge @ git+https://github.com/mluttikh/ontoforge"
 
 jobs:
   check:

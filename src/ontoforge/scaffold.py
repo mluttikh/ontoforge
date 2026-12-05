@@ -6,7 +6,7 @@ from pathlib import Path
 
 TEMPLATE_DIR = Path(__file__).parent / "templates" / "project"
 RENAMES = {"_github": ".github", "gitignore": ".gitignore", "pre-commit-config.yaml": ".pre-commit-config.yaml"}
-DEFAULT_SPEC = "ontoforge"
+DEFAULT_SPEC = "ontoforge @ git+https://github.com/mluttikh/ontoforge"
 
 
 def _target_name(rel: Path) -> Path:

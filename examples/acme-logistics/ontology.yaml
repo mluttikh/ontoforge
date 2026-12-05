@@ -10,11 +10,12 @@ prefix: acme
 languages: [en, nl]
 
 github:
-  repo: example-org/acme-logistics   # owner/name; enables the feedback buttons and "view on GitHub" links
+  repo: mluttikh/acme-logistics-demo   # owner/name; enables the feedback buttons and "view on GitHub" links
   branch: main
+  path: ""         # folder of this project inside the repository, if not the root
 
 site:
-  url: ""   # public address of the published site, e.g. https://owner.github.io/repo/
+  url: "https://mluttikh.github.io/acme-logistics-demo/"   # public address of the published site, e.g. https://owner.github.io/repo/
 
 # Folders with SHACL rules that every term must satisfy.
 shapes: [shapes]
@@ -29,9 +30,9 @@ modules:
     title: Shipping
     path: vocab/shipping
     stage: thesaurus
-    steward: "@shipping-steward"
+    steward: "@mluttikh"
   - id: warehousing
     title: Warehousing
     path: vocab/warehousing
     stage: taxonomy
-    steward: "@warehouse-steward"
+    steward: "@mluttikh"

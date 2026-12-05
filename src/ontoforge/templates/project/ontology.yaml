@@ -12,6 +12,7 @@ languages: [en]
 github:
   repo: __REPO__   # owner/name; enables the feedback buttons and "view on GitHub" links
   branch: main
+  path: ""         # folder of this project inside the repository, if not the root
 
 site:
   url: ""   # public address of the published site, e.g. https://owner.github.io/repo/

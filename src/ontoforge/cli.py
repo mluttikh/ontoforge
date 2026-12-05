@@ -19,16 +19,17 @@ def _config(args):
 
 
 def cmd_init(args) -> int:
-    from .scaffold import init_project
+    from .scaffold import DEFAULT_SPEC, init_project
 
     target = Path(args.directory).resolve()
     target.mkdir(parents=True, exist_ok=True)
     written = init_project(
         target, title=args.title, base_iri=args.base_iri, prefix=args.prefix, repo=args.repo or "",
-        description=args.description or "", tool_spec=args.tool_spec, force=args.force,
+        description=args.description or "", tool_spec=args.tool_spec or DEFAULT_SPEC, force=args.force,
     )
     print(f"Created {len(written)} files in {target}")
     print("Next: ontoforge add-module <id> --title \"...\"  then  ontoforge add --module <id> --label \"...\"")
+    print("On GitHub: push the folder, then run 'ontoforge setup-github' (labels and Pages).")
     return 0
 
 
@@ -166,6 +167,19 @@ def cmd_triage(args) -> int:
     return 0
 
 
+def cmd_setup_github(args) -> int:
+    from .github_setup import setup_github
+
+    cfg = _config(args)
+    try:
+        for line in setup_github(cfg, pages=not args.no_pages):
+            print(line)
+    except RuntimeError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ontoforge", description="Build, check, publish and review Git-based ontologies.")
     p.add_argument("--version", action="version", version=f"ontoforge {__version__}")
@@ -179,7 +193,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--prefix", required=True, help="short prefix, e.g. ex")
     s.add_argument("--repo", help="GitHub repository owner/name, enables feedback buttons")
     s.add_argument("--description")
-    s.add_argument("--tool-spec", default="ontoforge", help="pip requirement used in the GitHub workflows")
+    s.add_argument("--tool-spec", default=None, help="pip requirement used in the GitHub workflows")
     s.add_argument("--force", action="store_true")
     s.set_defaults(func=cmd_init)
 
@@ -233,6 +247,10 @@ def build_parser() -> argparse.ArgumentParser:
             s.add_argument("--port", type=int, default=8000)
             s.add_argument("--no-browser", action="store_true")
         s.set_defaults(func=func)
+
+    s = sub.add_parser("setup-github", help="create feedback labels and enable GitHub Pages (uses gh)")
+    s.add_argument("--no-pages", action="store_true")
+    s.set_defaults(func=cmd_setup_github)
 
     s = sub.add_parser("triage", help="find the term and steward for a feedback issue body")
     s.add_argument("file")
