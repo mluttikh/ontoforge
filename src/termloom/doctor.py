@@ -20,13 +20,14 @@ from .pages import public_url
 
 OK, INFO, WARN, FAIL, SKIP = "ok", "info", "warn", "fail", "skip"
 SYMBOLS = {OK: "✓", INFO: "i", WARN: "!", FAIL: "✗", SKIP: "–"}
-FEEDBACK_LABELS = ["feedback", "comment", "change", "new-term", "review"]
+FEEDBACK_LABELS = ["feedback", "comment", "change", "new-term", "accepted", "review"]
 WORKFLOWS = {
     "ontology-checks.yml": "Ontology checks",
     "publish-site.yml": "Publish website",
     "pr-preview.yml": "Preview",
     "feedback-triage.yml": "Feedback triage",
     "review-campaigns.yml": "Review campaigns",
+    "accept-suggestion.yml": "Accept suggestion",
 }
 # Branch rules and what they mean for publishing to gh-pages with signed, forward-only API commits.
 RULES_FINE = {
@@ -305,6 +306,15 @@ class Doctor:
             self.add(area, SKIP, "Could not read the Actions policy (needs admin rights). The workflows need GitHub's "
                      "own actions to be allowed.")
 
+        s, wf = self.get("actions/permissions/workflow")
+        if s == 200 and wf.get("can_approve_pull_request_reviews"):
+            self.add(area, OK, "Workflows may open pull requests, so accepted suggestions become pull requests.")
+        elif s == 200:
+            self.add(area, WARN, "Workflows may not open pull requests. Accepting a suggestion (label 'accepted') then "
+                     "posts a link on the issue to open the pull request by hand, instead of opening it.",
+                     "Settings → Actions → General → Workflow permissions → 'Allow GitHub Actions to create and approve "
+                     "pull requests' (if it is greyed out, the organisation has switched it off).",
+                     admin=not self.is_admin)
         for path in ("actions/variables", "actions/organization-variables"):
             s, data = self.get(f"{path}?per_page=30")
             if s == 200:

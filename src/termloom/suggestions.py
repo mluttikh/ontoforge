@@ -1,0 +1,507 @@
+"""Turn an accepted suggestion into a pull request.
+
+A maintainer adds the label `accepted` to a feedback issue (a suggested change, or a proposed new
+term); the accept-suggestion workflow then runs `termloom suggestion apply`, which:
+
+1. reads the suggestion from the issue (the layout of the website's forms and the issue forms),
+2. makes the change in the term files (or explains why it can't be done automatically),
+3. commits it on the branch `suggestion/issue-N` (GitHub signs the commit; the person who made the
+   suggestion is credited as co-author), and opens a pull request that closes the issue,
+4. starts the checks and the preview on it (GitHub doesn't run workflows for pull requests that a
+   workflow opened).
+
+If the repository doesn't let workflows open pull requests, the issue gets a link that opens the
+pull request with one click instead.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import quote, urlencode
+
+from rdflib import Graph, Literal, URIRef
+from rdflib.namespace import SKOS
+
+from .config import Config
+from .project import LoadedProject
+from .reviews import parse_sections
+from .triage import WEBSITE_MARKER, triage
+
+ACCEPT_LABEL = "accepted"
+MARKER = "suggestion"  # the sticky comment on the issue
+WORKFLOWS_TO_START = ("ontology-checks.yml", "pr-preview.yml")
+APPLICABLE = {"definition": "Definition", "name": "Name", "synonyms": "Synonyms",
+              "broader": "Broader term (place in the hierarchy)", "related": "Related terms"}
+
+
+class SuggestionError(Exception):
+    """The suggestion can't be applied automatically; the message is shown on the issue."""
+
+
+def branch_name(issue: int | str) -> str:
+    return f"suggestion/issue-{issue}"
+
+
+@dataclass
+class Suggestion:
+    issue: int
+    kind: str  # "change" or "new-term"
+    term: URIRef | None  # the term to change; for a new term, its broader term (if any)
+    what: str = ""  # change: one of APPLICABLE's keys, or the form's text
+    text: str = ""
+    why: str = ""
+    label: str = ""  # new term
+    definition: str = ""
+    synonyms: list[str] = field(default_factory=list)
+    example: str = ""
+    author: str = ""  # GitHub login, "" when sent from the website
+    author_id: int = 0
+    website_name: str = ""
+
+
+@dataclass
+class Plan:
+    files: dict[Path, str]  # absolute path -> new content
+    title: str  # commit headline and pull request title
+    details: list[str]  # markdown lines for the pull request
+
+
+def _clean(text: str) -> str:
+    """Undo the feedback bot's protection against mentions, and drop wrapping quotes."""
+    s = (text or "").replace("@​", "@").strip()
+    pairs = {'"': '"', "'": "'", "“": "”", "‘": "’", "„": "“"}
+    if len(s) > 1 and s[0] in pairs and s[-1] == pairs[s[0]] and s[0] not in s[1:-1]:
+        s = s[1:-1].strip()
+    return s
+
+
+def _one_line(text: str) -> str:
+    return re.sub(r"\s+", " ", _clean(text))
+
+
+def _items(text: str) -> list[str]:
+    """Names separated by semicolons or lines (or commas, when neither is used)."""
+    s = _clean(text)
+    parts = re.split(r"[;\n]", s) if re.search(r"[;\n]", s) else s.split(",")
+    out = []
+    for p in parts:
+        p = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", p)  # list bullets
+        p = _one_line(p)
+        if p and p not in out:
+            out.append(p)
+    return out
+
+
+def quote_user_text(text: str) -> str:
+    """Text from an issue, shown in a pull request: as a quote, and without notifying anyone."""
+    s = re.sub(r"@(?=[A-Za-z0-9])", "@​", (text or "").strip())
+    return "\n".join("> " + line for line in s.splitlines()) or "> (empty)"
+
+
+def _field_key(text: str) -> str:
+    t = text.strip().lower()
+    for key in APPLICABLE:
+        if t.startswith(key) or t.startswith(key.rstrip("s")):
+            return key
+    return t
+
+
+def parse_suggestion(project: LoadedProject, issue: dict) -> Suggestion:
+    labels = {lab["name"] if isinstance(lab, dict) else lab for lab in issue.get("labels", [])}
+    body, title = issue.get("body") or "", issue.get("title") or ""
+    sections = parse_sections(body)
+    user = issue.get("user") or {}
+    from_website = WEBSITE_MARKER in body
+    s = Suggestion(issue=int(issue["number"]), kind="", term=None)
+    if not from_website and not str(user.get("login", "")).endswith("[bot]"):
+        s.author, s.author_id = user.get("login", ""), int(user.get("id") or 0)
+    m = re.search(r"_Sent from the website by (.+?), without a GitHub account", body)
+    s.website_name = _one_line(m.group(1)) if m else ""
+
+    if "new-term" in labels:
+        s.kind = "new-term"
+        s.label = _one_line(sections.get("Name of the new term", ""))
+        s.definition = _one_line(sections.get("What does it mean?", ""))
+        s.synonyms = _items(sections.get("Other names people use", ""))
+        s.example = _clean(sections.get("Example or source", ""))
+        parent = sections.get("Broader term", "").strip()
+        if parent:
+            s.term = find_term(project, parent)
+        if not s.label:
+            raise SuggestionError("The name of the new term is missing.")
+        if not s.definition:
+            raise SuggestionError("The definition of the new term is missing.")
+    elif "change" in labels:
+        s.kind = "change"
+        result = triage(project, body, title)
+        if not result.found:
+            raise SuggestionError("I can't tell which term this suggestion is about. Put the term's name or "
+                                  "address in the *Term* field of the issue.")
+        s.term = URIRef(result.concept)
+        s.what = _field_key(sections.get("What should change?", ""))
+        s.text = sections.get("Your suggestion", "")
+        s.why = sections.get("Why?", "")
+        if not _clean(s.text):
+            raise SuggestionError("The suggestion itself (*Your suggestion*) is empty.")
+    else:
+        raise SuggestionError("Only suggested changes and proposed new terms can be turned into a pull request.")
+    return s
+
+
+def find_term(project: LoadedProject, ref: str) -> URIRef:
+    """A term named in an issue: its address, id, or name in any language (also 'Name (address)')."""
+    cfg = project.config
+    concepts = set(project.concepts())
+    ref = _one_line(ref)
+    for iri in re.findall(re.escape(cfg.base_iri) + r"[A-Za-z0-9_\-.]+", ref):
+        if URIRef(iri.rstrip(".")) in concepts:
+            return URIRef(iri.rstrip("."))
+    name = re.sub(r"\s*\(https?://[^)]*\)\s*$", "", ref).strip()
+    key = name.casefold()
+    if cfg.prefix and key.startswith(cfg.prefix.casefold() + ":"):
+        key = key[len(cfg.prefix) + 1:]
+    by_id = [c for c in concepts if str(c)[len(cfg.base_iri):].casefold() == key]
+    if len(by_id) == 1:
+        return by_id[0]
+    found = sorted({c for c in concepts for p in (SKOS.prefLabel, SKOS.altLabel)
+                    for o in project.data.objects(c, p) if str(o).strip().casefold() == key}, key=str)
+    preferred = [c for c in found if any(str(o).strip().casefold() == key for o in project.data.objects(c, SKOS.prefLabel))]
+    if len(preferred) == 1:
+        return preferred[0]
+    if len(found) == 1:
+        return found[0]
+    if found:
+        names = ", ".join(f"{project.label(c)} ({project.curie(c)})" for c in found)
+        raise SuggestionError(f"'{name}' could mean more than one term: {names}. Write the one that is meant.")
+    raise SuggestionError(f"There is no term called '{name}'.")
+
+
+# -- making the change ------------------------------------------------------------------------------
+
+def _serialize(config: Config, g: Graph) -> str:
+    from .fmt import prefixes_for
+    from .turtle import serialize
+
+    return serialize(g, prefixes_for(config, g), config.languages)
+
+
+def _literals(g: Graph, s, p, lang: str) -> list[Literal]:
+    return [o for o in g.objects(s, p) if isinstance(o, Literal) and (o.language or "") == lang]
+
+
+def _descendants(project: LoadedProject, term: URIRef) -> set:
+    out, todo = set(), [term]
+    while todo:
+        for child in project.data.subjects(SKOS.broader, todo.pop()):
+            if child not in out:
+                out.add(child)
+                todo.append(child)
+    return out
+
+
+def plan_change(project: LoadedProject, s: Suggestion) -> Plan:
+    if s.kind == "new-term":
+        return _plan_new_term(project, s)
+    cfg = project.config
+    lang = cfg.default_language
+    path = project.file_of(s.term)
+    if path is None or path not in project.files:
+        raise SuggestionError("The term's file can't be found.")
+    g = Graph() + project.files[path]
+    t = s.term
+    name = project.label(t)
+    details: list[str] = []
+
+    if s.what == "definition":
+        new = _one_line(s.text)
+        old = _literals(g, t, SKOS.definition, lang)
+        if old and str(old[0]) == new:
+            raise SuggestionError("The suggested definition is the same as the current one.")
+        for o in old:
+            g.remove((t, SKOS.definition, o))
+        g.add((t, SKOS.definition, Literal(new, lang=lang)))
+        title = f'Change the definition of "{name}"'
+        details += ["**Definition**", "", f"- Before: {old[0] if old else '(none)'}", f"- After: {new}"]
+    elif s.what == "name":
+        new = _one_line(s.text)
+        if len(new) > 120:
+            raise SuggestionError("The suggested name is very long; put only the new name in *Your suggestion*.")
+        old = _literals(g, t, SKOS.prefLabel, lang)
+        if old and str(old[0]) == new:
+            raise SuggestionError("The suggested name is the same as the current one.")
+        for o in old:
+            g.remove((t, SKOS.prefLabel, o))
+        g.add((t, SKOS.prefLabel, Literal(new, lang=lang)))
+        for o in _literals(g, t, SKOS.altLabel, lang):
+            if str(o).casefold() == new.casefold():
+                g.remove((t, SKOS.altLabel, o))
+        kept = [str(o) for o in old if str(o).casefold() != new.casefold()]
+        for o in kept:  # people still search for the old name
+            g.add((t, SKOS.altLabel, Literal(o, lang=lang)))
+        title = f'Rename "{name}" to "{new}"'
+        details += ["**Name**", "", f"- Before: {', '.join(map(str, old)) or '(none)'}", f"- After: {new}"]
+        if kept:
+            details.append("- The old name stays as a synonym, so people still find the term under it.")
+    elif s.what == "synonyms":
+        existing = {str(o).casefold() for p in (SKOS.prefLabel, SKOS.altLabel) for o in _literals(g, t, p, lang)}
+        added = [x for x in _items(s.text) if x.casefold() not in existing]
+        if not added:
+            raise SuggestionError("The suggested synonyms are already there.")
+        for x in added:
+            g.add((t, SKOS.altLabel, Literal(x, lang=lang)))
+        title = f'Add {"synonyms" if len(added) > 1 else "a synonym"} to "{name}"'
+        details += ["**Synonyms added**", "", *(f"- {x}" for x in added)]
+    elif s.what == "broader":
+        refs = _items(s.text)
+        if not refs:
+            raise SuggestionError("Name the broader term in *Your suggestion*.")
+        parents = [find_term(project, r) for r in refs]
+        below = _descendants(project, t)
+        for p in parents:
+            if p == t or p in below:
+                raise SuggestionError(f"'{project.label(p)}' is {'the term itself' if p == t else 'below this term'}; "
+                                      "putting the term under it would make a loop.")
+        before = sorted(project.label(o) for o in g.objects(t, SKOS.broader))
+        g.remove((t, SKOS.broader, None))
+        g.remove((t, SKOS.topConceptOf, None))
+        for p in parents:
+            g.add((t, SKOS.broader, p))
+        after = [project.label(p) for p in parents]
+        title = f'Move "{name}" under "{after[0]}"' if len(after) == 1 else f'Change the broader terms of "{name}"'
+        details += ["**Broader term**", "", f"- Before: {', '.join(before) or '(none: a top term)'}",
+                    f"- After: {', '.join(after)}"]
+    elif s.what == "related":
+        others = [find_term(project, r) for r in _items(s.text)]
+        new = [o for o in others if o != t and (t, SKOS.related, o) not in g and (o, SKOS.related, t) not in project.data]
+        if not new:
+            raise SuggestionError("These terms are already related.")
+        for o in new:
+            g.add((t, SKOS.related, o))
+        title = f'Relate "{name}" to ' + ", ".join(f'"{project.label(o)}"' for o in new)
+        details += ["**Related terms added**", "", *(f"- {project.label(o)}" for o in new)]
+    else:
+        kinds = ", ".join(v.split(" (")[0].lower() for v in APPLICABLE.values())
+        raise SuggestionError(f"Suggestions of the kind *{s.what or 'unknown'}* can't be applied automatically "
+                              f"(only {kinds}).")
+    return Plan({path: _serialize(cfg, g)}, title, details)
+
+
+def _plan_new_term(project: LoadedProject, s: Suggestion) -> Plan:
+    from .authoring import AuthoringError, ConceptSpec, _case_clash, _Resolver, build_concept, slugify
+
+    cfg = project.config
+    if s.term is not None:
+        module = cfg.module_for_path(project.file_of(s.term))
+    elif len(cfg.modules) == 1:
+        module = cfg.modules[0]
+    else:
+        raise SuggestionError("Fill in the *Broader term*, so the new term gets a place (and a module).")
+    if module is None:
+        raise SuggestionError("The broader term's module can't be found.")
+    cid = slugify(s.label)
+    existing = {str(c)[len(cfg.base_iri):] for c in project.concepts()}
+    if not cid:
+        raise SuggestionError("The name of the new term has no letters or digits.")
+    if cid in existing or _case_clash(cid, existing):
+        raise SuggestionError(f"There is already a term with the identifier '{cid}'. Is it the same term?")
+    same_name = [c for c in project.concepts() if any(str(o).casefold() == s.label.casefold()
+                                                      for o in project.data.objects(c, SKOS.prefLabel))]
+    if same_name:
+        raise SuggestionError(f"There is already a term called '{s.label}' ({project.curie(same_name[0])}).")
+    example, see_also = s.example, []
+    if re.fullmatch(r"https?://\S+", example):
+        example, see_also = "", [example]
+    spec = ConceptSpec(label=s.label, module=module.id, id=cid, definition=s.definition,
+                       broader=[str(s.term)] if s.term is not None else [], synonyms=s.synonyms,
+                       example=example, see_also=see_also)
+    try:
+        _, g = build_concept(cfg, spec, _Resolver(cfg))
+    except AuthoringError as e:
+        raise SuggestionError(str(e)) from e
+    path = cfg.root / module.term_file(cid)
+    details = [f"**New term** in the *{module.title}* module, as a draft", "",
+               f"- Name: {s.label}", f"- Definition: {s.definition}"]
+    if s.term is not None:
+        details.append(f"- Broader term: {project.label(s.term)}")
+    if s.synonyms:
+        details.append(f"- Synonyms: {', '.join(s.synonyms)}")
+    if example or see_also:
+        details.append(f"- {'Example' if example else 'See also'}: {example or see_also[0]}")
+    return Plan({path: _serialize(cfg, g)}, f'Add the term "{s.label}"', details)
+
+
+# -- on GitHub --------------------------------------------------------------------------------------
+
+def _repo_path(config: Config, path: Path) -> str:
+    rel = path.resolve().relative_to(config.root.resolve()).as_posix()
+    prefix = config.github.path.strip("/")
+    return f"{prefix}/{rel}" if prefix else rel
+
+
+def _credit(s: Suggestion) -> str:
+    if s.author:
+        return f"@{s.author}"
+    return f"{s.website_name} (through the website)" if s.website_name else "someone through the website"
+
+
+def _commit_message(s: Suggestion, plan: Plan) -> str:
+    msg = f"{plan.title} (#{s.issue})\n\nSuggested in #{s.issue}"
+    msg += f" by {s.website_name}, through the website." if s.website_name and not s.author else "."
+    if s.author and s.author_id:
+        msg += f"\n\nCo-authored-by: {s.author} <{s.author_id}+{s.author}@users.noreply.github.com>"
+    return msg
+
+
+def _pr_body(s: Suggestion, plan: Plan, by: str) -> str:
+    lines = [f"<!-- termloom:suggestion {s.issue} -->",
+             f"Made from the suggestion in #{s.issue} by {_credit(s)}"
+             + (f", accepted by @{by}." if by else "."), "", *plan.details]
+    if s.why.strip():
+        lines += ["", "**Why** (from the suggestion)", "", quote_user_text(s.why)]
+    lines += ["", "Review it like any other change: the checks and the preview follow below. To adjust it, "
+              "push to this branch or use the editor. Merging publishes it and closes the suggestion.",
+              "", f"Closes #{s.issue}"]
+    return "\n".join(lines)
+
+
+def _may_accept(api, user: str) -> bool:
+    from .github_api import GitHubError
+
+    try:
+        perm = api.request("GET", f"collaborators/{quote(user)}/permission")
+    except GitHubError:
+        return False
+    return perm.get("permission") in ("admin", "write") or perm.get("role_name") in ("admin", "maintain", "write")
+
+
+def _remove_label(api, issue: int) -> None:
+    from .github_api import GitHubError
+
+    try:
+        api.request("DELETE", f"issues/{issue}/labels/{ACCEPT_LABEL}")
+    except GitHubError:
+        pass
+
+
+def _editor_link(config: Config, s: Suggestion) -> str:
+    from .pages import public_url
+
+    site = public_url(config)
+    if not site or s.term is None:
+        return ""
+    cid = str(s.term)[len(config.base_iri):]
+    return f"{site}edit/#term={cid}" if s.kind == "change" else f"{site}edit/#new={cid}"
+
+
+def apply_suggestion(api, config: Config, project: LoadedProject, number: int, by: str = "",
+                     dry_run: bool = False) -> list[str]:
+    """Do everything for one accepted issue. Returns a log; problems are explained on the issue."""
+    from .github_api import GitHubError, upsert_comment
+
+    log = []
+    issue = api.request("GET", f"issues/{number}")
+    if issue.get("state") != "open":
+        return ["The issue is closed; nothing to do."]
+    if by and not _may_accept(api, by):
+        if not dry_run:
+            _remove_label(api, number)
+            upsert_comment(api, number, MARKER, f"Only people who may change this repository can accept a "
+                           f"suggestion, so the label *{ACCEPT_LABEL}* was removed.")
+        return [f"{by} may not accept suggestions."]
+    s = None
+    try:
+        s = parse_suggestion(project, issue)
+        plan = plan_change(project, s)
+    except SuggestionError as e:
+        link = _editor_link(config, s) if s else ""
+        text = (f"**This suggestion can't be turned into a pull request automatically.** {e}\n\n"
+                f"Edit the suggestion in this issue and add the label *{ACCEPT_LABEL}* again, or make the change "
+                f"yourself{f' in the [editor]({link})' if link else ' (termloom edit)'}.")
+        if not dry_run:
+            _remove_label(api, number)
+            upsert_comment(api, number, MARKER, text)
+        return [f"Not applied: {e}"]
+    log.append(plan.title)
+    for path, text in plan.files.items():
+        log.append(f"{_repo_path(config, path)}:\n{text}")
+    if dry_run:
+        return log
+
+    repo = api.request("GET", "")
+    base = config.github.branch or repo["default_branch"]
+    head = api.request("GET", f"git/ref/heads/{quote(base)}")["object"]["sha"]
+    tree = api.request("GET", f"git/commits/{head}")["tree"]["sha"]
+    entries = [{"path": _repo_path(config, p), "mode": "100644", "type": "blob", "content": t}
+               for p, t in plan.files.items()]
+    new_tree = api.request("POST", "git/trees", {"base_tree": tree, "tree": entries})["sha"]
+    # No author: GitHub signs commits made with the workflow's token.
+    commit = api.request("POST", "git/commits", {"message": _commit_message(s, plan), "tree": new_tree,
+                                                 "parents": [head]})["sha"]
+    branch = branch_name(number)
+    try:
+        api.request("GET", f"git/ref/heads/{branch}")
+        api.request("PATCH", f"git/refs/heads/{branch}", {"sha": commit, "force": True})
+        log.append(f"updated branch {branch}")
+    except GitHubError as e:
+        if e.status != 404:
+            raise
+        api.request("POST", "git/refs", {"ref": f"refs/heads/{branch}", "sha": commit})
+        log.append(f"created branch {branch}")
+
+    title = f"{plan.title} (suggestion #{number})"
+    body = _pr_body(s, plan, by)
+    owner = api.repo.split("/")[0]
+    open_prs = api.request("GET", f"pulls?state=open&head={quote(owner + ':' + branch)}")
+    try:
+        if open_prs:
+            pr = api.request("PATCH", f"pulls/{open_prs[0]['number']}", {"title": title, "body": body})
+        else:
+            pr = api.request("POST", "pulls", {"title": title, "body": body, "head": branch, "base": base})
+    except GitHubError as e:
+        if e.status not in (403, 422):
+            raise
+        # The repository (or organisation) doesn't let workflows open pull requests.
+        web = config.github.web_url.rstrip("/")
+        short = body if len(body) < 3000 else body[:3000] + "\n\n…"
+        url = (f"{web}/{api.repo}/compare/{quote(base)}...{quote(branch)}?"
+               + urlencode({"quick_pull": "1", "title": title, "body": short}))
+        upsert_comment(api, number, MARKER,
+                       f"**Accepted.** The change is ready on the branch `{branch}`: **[open the pull request]({url})** "
+                       f"to have it checked and reviewed.\n\n_(This repository doesn't let workflows open pull requests "
+                       f"themselves: {e}.)_")
+        log.append(f"could not open the pull request ({e}); posted a link instead")
+        return log
+    log.append(f"pull request #{pr['number']}: {pr['html_url']}")
+
+    # Workflows don't start for pull requests opened with the workflow's own token, so start them.
+    for workflow in WORKFLOWS_TO_START:
+        try:
+            api.request("POST", f"actions/workflows/{workflow}/dispatches",
+                        {"ref": branch, "inputs": {"pr": str(pr["number"]), "base": base}})
+            log.append(f"started {workflow}")
+        except GitHubError as e:
+            log.append(f"could not start {workflow}: {e}")
+
+    upsert_comment(api, number, MARKER,
+                   f"**Accepted.** Pull request #{pr['number']} makes this change: {plan.title.lower()}. "
+                   "It is published on the website once it has been reviewed and merged; this issue is then closed.")
+    return log
+
+
+def accept_hint(project: LoadedProject, body: str, title: str) -> str:
+    """For the acknowledgement on a new feedback issue: how maintainers turn it into a pull request."""
+    t = title.lower()
+    if t.startswith("[new term]"):
+        kind = "new-term"
+    elif t.startswith("[change]"):
+        kind = "change"
+        key = _field_key(parse_sections(body).get("What should change?", ""))
+        if key not in APPLICABLE:
+            return ("_Maintainers: make this change in the editor; this kind of suggestion can't be applied "
+                    "automatically._")
+    else:
+        return ""
+    return (f"_Maintainers: add the label **{ACCEPT_LABEL}** to turn this {'proposal' if kind == 'new-term' else 'suggestion'} "
+            "into a pull request. You can edit it in this issue first._")

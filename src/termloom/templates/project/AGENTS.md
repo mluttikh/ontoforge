@@ -49,6 +49,10 @@ termloom build && open dist/site/index.html
 Issues labelled `feedback` come from domain experts via the website. The form fields include the
 term's identifier (`Term`), the current definition and the suggestion.
 
+Simple suggestions (a new definition, name, synonyms, broader or related terms, or a new term) don't
+need you: when a maintainer adds the label `accepted`, a workflow opens the pull request. Work on
+the others (and on pull requests on `suggestion/issue-<n>` branches, if asked) like this:
+
 1. Read the suggestion and the term file (`vocab/<module>/<id>.ttl`).
 2. Make the smallest change that addresses it; keep the expert's wording where it is accurate.
 3. Open a pull request whose description says, in plain language, what changed and includes

@@ -3,14 +3,14 @@
 import subprocess
 
 import pytest
-from rdflib import Graph, URIRef
+from rdflib import URIRef
 from rdflib.namespace import OWL, RDF, SKOS
 
 from termloom.authoring import ConceptSpec, add_concept
 from termloom.bundle import BundleError, check_output, merge, split
 from termloom.cli import main
 from termloom.config import load_config
-from termloom.layout import planned_moves, relayout
+from termloom.layout import relayout
 from termloom.project import load_project
 from termloom.turtle import parse_turtle
 from termloom.validate import validate
@@ -117,7 +117,7 @@ def protege_like(text):
 
 def test_split_takes_back_edits_from_a_tool(config, tmp_path):
     g = protege_like(merge(config))
-    truck, vehicle = URIRef(T + "truck"), URIRef(T + "vehicle")
+    truck = URIRef(T + "truck")
     from rdflib import Literal
 
     g.set((truck, SKOS.definition, Literal("A heavy motor vehicle for transporting goods.", lang="en")))
@@ -129,7 +129,9 @@ def test_split_takes_back_edits_from_a_tool(config, tmp_path):
     g.add((truck, SKOS.narrower, lorry))
     r = split(config, g.serialize(format="turtle"))
     assert r.problems == []
-    rel = lambda ps: [p.relative_to(config.root).as_posix() for p in ps]
+    def rel(ps):
+        return [p.relative_to(config.root).as_posix() for p in ps]
+
     assert rel(r.changed) == ["vocab/fleet/truck.ttl"]
     assert rel(r.added) == ["vocab/fleet/articulated-lorry.ttl"]
     assert any("owl:NamedIndividual" in x for x in r.ignored) and any("ontology header" in x for x in r.ignored)

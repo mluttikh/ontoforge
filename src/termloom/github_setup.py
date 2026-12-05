@@ -15,6 +15,7 @@ LABELS = {
     "comment": ("C5DEF5", "Comment or question about a term"),
     "change": ("FBCA04", "Suggested change to a term"),
     "new-term": ("1D76DB", "Proposed new term"),
+    "accepted": ("2EA44F", "A maintainer accepted this suggestion; a pull request makes the change"),
     "review": ("5319E7", "A reviewer's verdict on a term, in a review campaign"),
     "review-campaign": ("5319E7", "Tracks a review campaign"),
 }

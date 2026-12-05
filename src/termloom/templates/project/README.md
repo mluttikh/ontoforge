@@ -8,7 +8,9 @@ files, one term per file, and published as a website where anyone can browse it 
 ## For domain experts
 
 Open the website, find a term and use the buttons **Comment**, **Suggest a change** or
-**Propose a narrower term**. No technical knowledge is needed. If you may change the vocabulary
+**Propose a narrower term**. No technical knowledge is needed. When a maintainer accepts your
+suggestion (label `accepted`), a pull request makes the change, and the issue is closed once it is
+published. If you may change the vocabulary
 yourself, use **Edit this term** on a term's page.
 
 A **review** asks you to check a set of terms: open it from *Reviews* on the website and click

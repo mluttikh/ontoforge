@@ -4,6 +4,14 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:  # started by the accept-suggestion workflow for the pull requests it opens
+    inputs:
+      pr:
+        description: Pull request number
+        required: false
+      base:
+        description: Its base branch
+        required: false
 
 permissions:
   contents: read
@@ -38,9 +46,9 @@ jobs:
           echo "$RUNNER_TEMP/termloom/bin" >> "$GITHUB_PATH"
 
       - name: Summarise changes for reviewers
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.pr)
         env:
-          BASE_REF: ${{ github.base_ref }}
+          BASE_REF: ${{ github.base_ref || inputs.base }}
         run: |
           {
             echo "<!-- termloom:checks -->"
@@ -51,10 +59,13 @@ jobs:
           cat summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post summary on the pull request
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: >-
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+          (github.event_name == 'workflow_dispatch' && inputs.pr)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: termloom comment "${{ github.event.pull_request.number }}" --marker checks --body-file summary.md
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: termloom comment "$PR" --marker checks --body-file summary.md
 
       - name: Formatting
         if: always()

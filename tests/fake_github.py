@@ -27,12 +27,17 @@ class FakeGitHub:
         self._next_id = 1
         self.issues: dict[int, dict] = {}
         self._next_issue = 1
+        self.pulls: dict[int, dict] = {}
+        self.permissions: dict[str, str] = {}  # login -> admin/write/read
+        self.dispatches: list[tuple[str, dict]] = []
+        self.block_pull_requests = False  # "Allow GitHub Actions to create ... pull requests" is off
 
-    def open_issue(self, body, title="", labels=(), user="someone") -> int:
+    def open_issue(self, body, title="", labels=(), user="someone", user_id=0) -> int:
         n = self._next_issue
         self._next_issue += 1
         self.issues[n] = {"number": n, "title": title, "body": body, "state": "open", "state_reason": None,
-                          "user": {"login": user}, "html_url": f"https://github.example/{self.repo}/issues/{n}"}
+                          "user": {"login": user, "id": user_id},
+                          "html_url": f"https://github.example/{self.repo}/issues/{n}"}
         self.issue_labels[n] = set(labels)
         return n
 
@@ -44,9 +49,9 @@ class FakeGitHub:
         assert headers["Authorization"].startswith("Bearer ")
         u = urlparse(url)
         path = u.path[len(urlparse(self.api).path):]
-        prefix = f"/repos/{self.repo}/"
-        assert path.startswith(prefix), path
-        route = path[len(prefix):]
+        prefix = f"/repos/{self.repo}"
+        assert path == prefix or path.startswith(prefix + "/"), path
+        route = path[len(prefix) + 1:]
         data = json.loads(body) if body else None
         self.calls.append((method, route))
         status, payload = self.route(method, route, data, u.query)
@@ -54,6 +59,20 @@ class FakeGitHub:
 
     def blob_sha(self, data: bytes) -> str:
         return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+    def seed(self, files: dict[str, str], branch="main") -> str:
+        """A branch whose last commit holds these files."""
+        tree = {}
+        for p, text in files.items():
+            raw = text.encode()
+            tree[p] = self.blob_sha(raw)
+            self.blobs[tree[p]] = raw
+        tree_sha = _sha(sorted(tree.items()))
+        self.trees[tree_sha] = tree
+        commit = _sha("seed", tree_sha, len(self.commits))
+        self.commits[commit] = {"tree": tree_sha, "parents": [], "message": "start"}
+        self.refs[f"heads/{branch}"] = commit
+        return commit
 
     def files(self, branch="gh-pages") -> dict[str, bytes]:
         tree = self.trees[self.commits[self.refs[f"heads/{branch}"]]["tree"]]
@@ -160,4 +179,46 @@ class FakeGitHub:
             store = self.issue_labels if kind == "labels" else self.assignees
             store.setdefault(n, set()).update(data[kind])
             return 200 if kind == "labels" else 201, {}
+        if method == "GET" and route == "":
+            return 200, {"full_name": self.repo, "default_branch": "main"}
+        m = re.fullmatch(r"issues/(\d+)", route)
+        if method == "GET" and m:
+            return (200, self.issue(int(m.group(1)))) if int(m.group(1)) in self.issues else (404, {"message": "Not Found"})
+        m = re.fullmatch(r"issues/(\d+)/labels/(.+)", route)
+        if method == "DELETE" and m:
+            labels = self.issue_labels.get(int(m.group(1)), set())
+            if m.group(2) not in labels:
+                return 404, {"message": "Label does not exist"}
+            labels.discard(m.group(2))
+            return 200, []
+        m = re.fullmatch(r"collaborators/([^/]+)/permission", route)
+        if method == "GET" and m:
+            perm = self.permissions.get(m.group(1), "none")
+            return 200, {"permission": perm, "role_name": perm}
+        if route == "pulls" and method == "GET":
+            from urllib.parse import parse_qs
+
+            q = {k: v[0] for k, v in parse_qs(query).items()}
+            owner = self.repo.split("/")[0]
+            return 200, [p for p in self.pulls.values() if p["state"] == q.get("state", "open")
+                         and (not q.get("head") or q["head"] == f"{owner}:{p['head']['ref']}")]
+        if route == "pulls" and method == "POST":
+            if self.block_pull_requests:
+                return 403, {"message": "GitHub Actions is not permitted to create or approve pull requests."}
+            if f"heads/{data['head']}" not in self.refs:
+                return 422, {"message": "Validation Failed"}
+            n = self._next_issue
+            self._next_issue += 1
+            self.pulls[n] = {"number": n, "title": data["title"], "body": data["body"], "state": "open",
+                             "head": {"ref": data["head"]}, "base": {"ref": data["base"]},
+                             "html_url": f"https://github.example/{self.repo}/pull/{n}"}
+            return 201, self.pulls[n]
+        m = re.fullmatch(r"pulls/(\d+)", route)
+        if method == "PATCH" and m:
+            self.pulls[int(m.group(1))].update(data)
+            return 200, self.pulls[int(m.group(1))]
+        m = re.fullmatch(r"actions/workflows/([^/]+)/dispatches", route)
+        if method == "POST" and m:
+            self.dispatches.append((m.group(1), data))
+            return 204, None
         raise AssertionError(f"unexpected call {method} {route}")

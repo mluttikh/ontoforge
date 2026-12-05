@@ -1,0 +1,53 @@
+name: Accept suggestion
+
+# When a maintainer adds the label "accepted" to a suggested change or a proposed new term, this
+# makes the change on the branch suggestion/issue-N and opens a pull request for it, which closes
+# the issue when merged. Opening it needs "Allow GitHub Actions to create and approve pull requests"
+# (Settings > Actions > General); without it, the issue gets a link to open the pull request.
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  actions: write  # to start the checks and preview on the new pull request
+
+concurrency:
+  group: suggestion-${{ github.event.issue.number }}
+
+env:
+  # Company settings, as repository or organisation variables (Settings > Secrets and variables >
+  # Actions > Variables); see README.md:
+  #   TERMLOOM_SPEC          what to install, e.g. "termloom==0.2.0" from an internal mirror
+  #   PIP_INDEX_URL          internal package index (Artifactory, Nexus, ...)
+  #   TERMLOOM_RUNS_ON       runner as JSON, e.g. ["self-hosted", "linux"]
+  #   TERMLOOM_SETUP_PYTHON  "false" on runners that already have Python 3.11+
+  TERMLOOM_SPEC: ${{ vars.TERMLOOM_SPEC || 'termloom @ git+https://github.com/mluttikh/termloom' }}
+  PIP_INDEX: ${{ vars.PIP_INDEX_URL }}
+
+jobs:
+  accept:
+    if: >-
+      github.event.label.name == 'accepted' && github.event.issue.state == 'open' &&
+      (contains(github.event.issue.labels.*.name, 'change') || contains(github.event.issue.labels.*.name, 'new-term'))
+    runs-on: ${{ fromJSON(vars.TERMLOOM_RUNS_ON || '"ubuntu-latest"') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        if: vars.TERMLOOM_SETUP_PYTHON != 'false'
+        with:
+          python-version: "3.12"
+      - name: Install termloom
+        run: |
+          python3 -m venv "$RUNNER_TEMP/termloom"
+          if [ -n "$PIP_INDEX" ]; then export PIP_INDEX_URL="$PIP_INDEX"; fi
+          "$RUNNER_TEMP/termloom/bin/python" -m pip install --quiet "$TERMLOOM_SPEC"
+          echo "$RUNNER_TEMP/termloom/bin" >> "$GITHUB_PATH"
+      - name: Open a pull request with the change
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+          SENDER: ${{ github.event.sender.login }}
+        run: termloom suggestion apply "$ISSUE" --by "$SENDER"

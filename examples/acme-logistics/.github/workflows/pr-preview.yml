@@ -6,6 +6,14 @@ name: Preview
 on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
+  workflow_dispatch:  # started by the accept-suggestion workflow for the pull requests it opens
+    inputs:
+      pr:
+        description: Pull request number
+        required: false
+      base:
+        description: Its base branch
+        required: false
 
 permissions:
   contents: write
@@ -13,7 +21,7 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: preview-${{ github.event.pull_request.number }}
+  group: preview-${{ github.event.pull_request.number || inputs.pr }}
   cancel-in-progress: true
 
 env:
@@ -25,12 +33,14 @@ env:
   #   TERMLOOM_SETUP_PYTHON  "false" on runners that already have Python 3.11+
   TERMLOOM_SPEC: ${{ vars.TERMLOOM_SPEC || 'termloom @ git+https://github.com/mluttikh/termloom' }}
   PIP_INDEX: ${{ vars.PIP_INDEX_URL }}
-  PR: ${{ github.event.pull_request.number }}
+  PR: ${{ github.event.pull_request.number || inputs.pr }}
   GITHUB_TOKEN: ${{ github.token }}
 
 jobs:
   preview:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      (github.event_name == 'workflow_dispatch' && inputs.pr)
     runs-on: ${{ fromJSON(vars.TERMLOOM_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
@@ -52,8 +62,8 @@ jobs:
       - name: Build and publish the preview
         if: steps.mode.outputs.mode == 'branch' && github.event.action != 'closed'
         env:
-          BASE_REF: ${{ github.base_ref }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.base_ref || inputs.base }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           url="$(termloom pages url --preview "$PR")"
           termloom build --out "$RUNNER_TEMP/preview" --preview-base "origin/$BASE_REF" --preview-number "$PR" \

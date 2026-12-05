@@ -84,7 +84,7 @@ def set_layout_in_config(config: Config, module_id: str, layout: str) -> None:
     """Write `layout:` into the module's entry in ontology.yaml, keeping the file's comments."""
     path = config.root / CONFIG_FILE
     lines = path.read_text(encoding="utf-8").split("\n")
-    start = next((i for i, l in enumerate(lines) if re.match(rf"^\s*-\s+id:\s*['\"]?{re.escape(module_id)}['\"]?\s*$", l)), None)
+    start = next((i for i, line in enumerate(lines) if re.match(rf"^\s*-\s+id:\s*['\"]?{re.escape(module_id)}['\"]?\s*$", line)), None)
     if start is None:
         raise ConfigError(f"Module '{module_id}' not found in {CONFIG_FILE}")
     indent = " " * (len(lines[start]) - len(lines[start].lstrip()) + 2)

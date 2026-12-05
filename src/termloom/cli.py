@@ -209,6 +209,11 @@ def cmd_triage(args) -> int:
             if not result.found:
                 print("No known term found; nothing to do.")
                 return 0
+            from .suggestions import accept_hint
+
+            hint = accept_hint(project, body, args.title or "")
+            if hint:
+                result.message += "\n\n" + hint
             for line in apply_triage(api, args.apply, result):
                 print(line)
         except GitHubError as exc:
@@ -358,7 +363,9 @@ def cmd_split(args) -> int:
 
     cfg = _config(args)
     r = split(cfg, read_edited(Path(args.file)), args.module, args.allow_delete, args.dry_run)
-    rel = lambda p: p.relative_to(cfg.root).as_posix()
+    def rel(p):
+        return p.relative_to(cfg.root).as_posix()
+
     if r.problems:
         print("Nothing was changed, because:")
         for p in r.problems:
@@ -392,6 +399,22 @@ def cmd_layout(args) -> int:
         print(f"{'Would move' if args.dry_run else 'Moved'} {m.source.relative_to(cfg.root)} -> {m.target.relative_to(cfg.root)}")
     if not args.dry_run:
         print(f"Module '{args.module}' now uses the layout '{args.layout}' ({len(moves)} file(s) moved; ids are unchanged).")
+    return 0
+
+
+def cmd_suggestion(args) -> int:
+    from .github_api import GitHubAPI, GitHubError
+    from .project import load_project
+    from .suggestions import apply_suggestion
+
+    cfg = _config(args)
+    try:
+        api = GitHubAPI.from_env(cfg)
+        for line in apply_suggestion(api, cfg, load_project(cfg), args.issue, args.by or "", args.dry_run):
+            print(line)
+    except GitHubError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -496,6 +519,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--marker", required=True, help="name of the comment, e.g. checks or preview")
     s.add_argument("--body-file", required=True)
     s.set_defaults(func=cmd_comment)
+
+    s = sub.add_parser("suggestion", help="turn an accepted suggestion (a feedback issue) into a pull request")
+    s.add_argument("action", choices=["apply"])
+    s.add_argument("issue", type=int)
+    s.add_argument("--by", help="who accepted it (must have write access)")
+    s.add_argument("--dry-run", action="store_true", help="only show the change")
+    s.set_defaults(func=cmd_suggestion)
 
     s = sub.add_parser("merge", help="write all terms into one Turtle file, for tools like Protégé")
     s.add_argument("-o", "--output", help="where to write it (default: dist/edit/<prefix>.ttl)")

@@ -88,6 +88,18 @@ site version filled in. The `feedback-triage` workflow labels the issue with its
 steward and thanks the contributor. A pull request then gets a plain-language change summary
 from the `ontology-checks` workflow; merging republishes the site.
 
+**Accepting a suggestion.** For a suggested change (definition, name, synonyms, broader or related
+terms) or a proposed new term, the steward doesn't retype anything: they add the label **`accepted`**
+to the issue, after editing the suggestion in the issue if needed. The `accept-suggestion` workflow
+then makes the change on the branch `suggestion/issue-<n>`, opens a pull request with before and after
+that closes the issue when merged, and starts the checks and the preview on it. The commit is signed
+by GitHub and credits the person who made the suggestion as co-author (or names them, when they used
+the website without an account). A renamed term keeps its old name as a synonym; a new term starts as
+a draft. If a suggestion can't be applied automatically (a translation, a vague text, a broader term
+that would make a loop, a name that already exists), the issue says why and the label is removed.
+Only people with write access can accept. If the organisation doesn't let workflows open pull requests,
+the issue gets a link that opens the pull request with one click instead.
+
 **Previews of proposed changes.** Every pull request gets its own preview website at
 `<site>/preview/pr-<number>/`, linked from a comment on the pull request. It opens on a "what
 changes" page (new, changed and removed terms, with only the changed words marked), shows badges and

@@ -95,6 +95,14 @@ and `PIP_CERT` on the runner.
 runners can't reach the repository. Use self-hosted runners or larger runners with static IP
 addresses, and set `TERMLOOM_RUNS_ON`.
 
+**Accepted suggestions** become pull requests opened by the `accept-suggestion` workflow. That needs
+*Allow GitHub Actions to create and approve pull requests* (Settings → Actions → General → Workflow
+permissions; organisations can switch it off for all repositories). Some companies keep it off, because
+it also lets workflows approve pull requests; then the issue gets a link that opens the pull request
+with one click, and the person who clicks it becomes its author. The workflow starts the checks and
+the preview itself (`workflow_dispatch`), because GitHub doesn't run workflows for pull requests opened
+with a workflow's token; those runs still count as the required status checks.
+
 **Pull requests from forks** get the checks but no preview, because their workflows may not write
 to the repository. Within a company, contributors normally work on branches, where previews work.
 
@@ -131,6 +139,8 @@ allowed networks, like GitHub itself. If personal access tokens are restricted, 
 - Rulesets that cover all branches don't require pull requests for `gh-pages` (or use
   `site.publishing: actions`).
 - GitHub's own actions are allowed (and, on Enterprise Server, available).
+- Optional: *Allow GitHub Actions to create and approve pull requests*, so accepted suggestions are
+  opened as pull requests automatically (otherwise the steward opens them with one click).
 - Runners: GitHub-hosted, or self-hosted with bash, git and Python 3.11+; with an IP allow list,
   runners whose addresses are on the list.
 - If installing from the internet is blocked: termloom in the internal package index, and
