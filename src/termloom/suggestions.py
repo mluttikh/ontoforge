@@ -37,7 +37,12 @@ APPLICABLE = {"definition": "Definition", "name": "Name", "synonyms": "Synonyms"
 
 
 class SuggestionError(Exception):
-    """The suggestion can't be applied automatically; the message is shown on the issue."""
+    """The suggestion can't be applied automatically; the message is shown on the issue.
+    `editable`: whether editing the suggestion in the issue could make it work."""
+
+    def __init__(self, message: str, editable: bool = True):
+        super().__init__(message)
+        self.editable = editable
 
 
 def branch_name(issue: int | str) -> str:
@@ -146,7 +151,8 @@ def parse_suggestion(project: LoadedProject, issue: dict) -> Suggestion:
         if not _clean(s.text):
             raise SuggestionError("The suggestion itself (*Your suggestion*) is empty.")
     else:
-        raise SuggestionError("Only suggested changes and proposed new terms can be turned into a pull request.")
+        raise SuggestionError("Only suggested changes and proposed new terms can be turned into a pull request.",
+                              editable=False)
     return s
 
 
@@ -284,7 +290,7 @@ def plan_change(project: LoadedProject, s: Suggestion) -> Plan:
     else:
         kinds = ", ".join(v.split(" (")[0].lower() for v in APPLICABLE.values())
         raise SuggestionError(f"Suggestions of the kind *{s.what or 'unknown'}* can't be applied automatically "
-                              f"(only {kinds}).")
+                              f"(only {kinds}).", editable=False)
     return Plan({path: _serialize(cfg, g)}, title, details)
 
 
@@ -416,9 +422,10 @@ def apply_suggestion(api, config: Config, project: LoadedProject, number: int, b
         plan = plan_change(project, s)
     except SuggestionError as e:
         link = _editor_link(config, s) if s else ""
-        text = (f"**This suggestion can't be turned into a pull request automatically.** {e}\n\n"
-                f"Edit the suggestion in this issue and add the label *{ACCEPT_LABEL}* again, or make the change "
-                f"yourself{f' in the [editor]({link})' if link else ' (termloom edit)'}.")
+        where = f" in the [editor]({link})" if link else " (termloom edit)"
+        text = f"**This suggestion can't be turned into a pull request automatically.** {e}\n\n" + (
+            f"Edit the suggestion in this issue and add the label *{ACCEPT_LABEL}* again, or make the change yourself{where}."
+            if e.editable else f"Please make the change yourself{where}.")
         if not dry_run:
             _remove_label(api, number)
             upsert_comment(api, number, MARKER, text)

@@ -134,6 +134,7 @@ def test_what_cant_be_applied_is_explained_and_the_label_removed(gh, config, iss
     assert "can't be turned into a pull request automatically" in comment(gh, n) and reason in comment(gh, n)
     assert "accepted" not in gh.issue_labels[n]
     assert not gh.pulls and not any(r.startswith("heads/suggestion/") for r in gh.refs)
+    assert ("Edit the suggestion in this issue" in comment(gh, n)) == ("Translation" not in issue)
 
 
 def test_only_maintainers_can_accept(gh, config):
