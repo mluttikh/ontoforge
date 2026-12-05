@@ -54,6 +54,10 @@ def validate(project: LoadedProject) -> list[Issue]:
     _shacl(project, add)
     _skos_checks(project, add)
     _structure_checks(project, add)
+    from .reviews import load_campaigns
+
+    for problem in load_campaigns(project)[1]:
+        issues.append(Issue(ERROR, "review-campaign", f"Review campaign {problem.file}: {problem.message}", "", problem.file))
 
     order = {ERROR: 0, WARNING: 1, INFO: 2}
     issues.sort(key=lambda i: (order[i.severity], i.file, i.message))

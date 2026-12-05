@@ -110,6 +110,16 @@ class SiteBuilder:
             lstrip_blocks=True,
         )
         self.env.filters["change_html"] = change_html
+        self.env.filters["day"] = lambda d, year=True: f"{d.day} {d:%B}" + (f" {d.year}" if year else "")
+        from .reviews import load_campaigns
+
+        # Review campaigns aren't shown in previews of pull requests: verdicts belong to the official site.
+        self.campaigns = [] if preview else load_campaigns(project)[0]
+        self.reviews_of: dict[URIRef, list] = {}
+        for c in self.campaigns:
+            if c.active():
+                for t in c.terms:
+                    self.reviews_of.setdefault(t, []).append(c)
 
     # -- indexes ---------------------------------------------------------------
     def _make_slugs(self) -> dict[URIRef, str]:
@@ -260,6 +270,20 @@ class SiteBuilder:
             "new": url("new-term.yml", f"[new term] under {v.label}", parent=term),
         }
 
+    def review_links(self, v: ConceptView, campaign) -> dict[str, str]:
+        """GitHub issue-form links for each verdict on a term in a campaign."""
+        gh = self.cfg.github
+        if not gh.enabled:
+            return {}
+        page = (self.cfg.site_url.rstrip("/") + "/" + v.url) if self.cfg.site_url else v.url
+        common = {"template": "review.yml", "title": f"[review] {v.label}", "review": campaign.id,
+                  "concept": f"{v.label} ({v.iri})", "page": page, "version": self.version or "unknown"}
+        return {verdict: f"{gh.url}/issues/new?" + urlencode({**common, "verdict": verdict})
+                for verdict in ("Looks good", "Needs a change", "Not sure")}
+
+    def review_items(self, views: dict, campaign) -> list[dict]:
+        return [{"c": views[t], "links": self.review_links(views[t], campaign)} for t in campaign.terms if t in views]
+
     def repo_links(self, v: ConceptView) -> dict[str, str]:
         gh = self.cfg.github
         if not gh.enabled or not v.file:
@@ -288,7 +312,7 @@ class SiteBuilder:
         root = "../" * depth
         html_text = self.env.get_template(template).render(
             cfg=self.cfg, root=root, stages=STAGES, version=self.version, tool_version=__version__,
-            preview=self.preview,
+            preview=self.preview, active_campaigns=[c for c in self.campaigns if c.active()],
             built=datetime.now(timezone.utc).strftime("%Y-%m-%d"), **ctx,
         )
         path = self.out / target
@@ -320,9 +344,14 @@ class SiteBuilder:
                         statuses=item["statuses"], scheme_definition=self._text(URIRef(self.cfg.scheme_iri(m.id)), SKOS.definition))
         for c, v in views.items():
             change = self.preview.by_subject.get(v.iri) if self.preview else None
+            reviews = [{"campaign": rc, "links": self.review_links(v, rc)} for rc in self.reviews_of.get(c, [])]
             self.render("concept.html", v.url, c=v, feedback=self.feedback_links(v), repo=self.repo_links(v), change=change,
-                        graph=Markup(neighbourhood_svg(v)), language_names=LANGUAGE_NAMES)
+                        graph=Markup(neighbourhood_svg(v)), language_names=LANGUAGE_NAMES, reviews=reviews)
         self.render("feedback.html", "feedback.html")
+        if self.campaigns:
+            self.render("reviews.html", "reviews.html", campaigns=self.campaigns)
+            for rc in self.campaigns:
+                self.render("review.html", rc.page, campaign=rc, items=self.review_items(views, rc))
         if self.preview:
             self.render("changes.html", "changes.html", items=self.preview.items,
                         urls={c: v.url for c, v in views.items()})

@@ -15,17 +15,18 @@ from pathlib import Path
 from typing import Callable
 
 from .config import Config
-from .github_api import GitHubAPI, GitHubError
+from .github_api import GitHubAPI, GitHubError, login  # noqa: F401  (login: used by the CLI)
 from .pages import public_url
 
 OK, INFO, WARN, FAIL, SKIP = "ok", "info", "warn", "fail", "skip"
 SYMBOLS = {OK: "✓", INFO: "i", WARN: "!", FAIL: "✗", SKIP: "–"}
-FEEDBACK_LABELS = ["feedback", "comment", "change", "new-term"]
+FEEDBACK_LABELS = ["feedback", "comment", "change", "new-term", "review"]
 WORKFLOWS = {
     "ontology-checks.yml": "Ontology checks",
     "publish-site.yml": "Publish website",
     "pr-preview.yml": "Preview",
     "feedback-triage.yml": "Feedback triage",
+    "review-campaigns.yml": "Review campaigns",
 }
 # Branch rules and what they mean for publishing to gh-pages with signed, forward-only API commits.
 RULES_FINE = {
@@ -366,25 +367,6 @@ class Doctor:
 def _repo_top(root: Path) -> Path:
     r = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, text=True)
     return Path(r.stdout.strip()) if r.returncode == 0 else root
-
-
-def login(config: Config) -> GitHubAPI | None:
-    """GitHub login from GITHUB_TOKEN/GH_TOKEN, or from the GitHub CLI for the configured host."""
-    import os
-
-    if not (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")):
-        try:
-            r = subprocess.run(["gh", "auth", "token", "--hostname", config.github.hostname],
-                               capture_output=True, text=True)
-        except FileNotFoundError:
-            return None
-        if r.returncode != 0 or not r.stdout.strip():
-            return None
-        token = r.stdout.strip()
-    else:
-        token = os.environ.get("GITHUB_TOKEN") or os.environ["GH_TOKEN"]
-    # The configured repository and server, also when run inside a workflow of another repository.
-    return GitHubAPI(config.github.api_url, token, config.github.repo)
 
 
 def render(config: Config, checks: list[Check]) -> str:

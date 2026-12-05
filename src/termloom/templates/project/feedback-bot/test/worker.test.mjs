@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { handle } from "../worker.js";
+import { handle, buildIssue } from "../worker.js";
 
 const env = {
   GITHUB_REPO: "owner/vocab",
@@ -135,4 +135,21 @@ test("reports GitHub failures without leaking details", async () => {
   const r = await handle(post(form()), env, failing);
   assert.equal(r.status, 502);
   assert.ok(!(await r.text()).includes("secret-token"));
+});
+
+test("review verdicts use the layout of the review issue form", () => {
+  const env = { BASE_IRI: "https://example.org/def/" };
+  const issue = buildIssue({ kind: "review", term: "https://example.org/def/truck", label: "Truck",
+    fields: { review: "fleet-2027", verdict: "Looks good", comment: "" }, page: "p", version: "v" }, env);
+  assert.equal(issue.title, "[review] Truck");
+  assert.deepEqual(issue.labels, ["feedback", "review"]);
+  assert.match(issue.body, /^### Review\n\nfleet-2027\n\n### Term\n\nTruck \(https:\/\/example.org\/def\/truck\)\n\n### Verdict\n\nLooks good\n\n### Comment\n\n_No response_/);
+});
+
+test("review verdicts are checked", () => {
+  const env = { BASE_IRI: "https://example.org/def/" };
+  const base = { kind: "review", term: "https://example.org/def/truck", label: "Truck" };
+  assert.throws(() => buildIssue({ ...base, fields: { review: "x", verdict: "Needs a change", comment: " " } }, env), /what should change/);
+  assert.throws(() => buildIssue({ ...base, fields: { review: "x", verdict: "Great!" } }, env), /choose a verdict/);
+  assert.throws(() => buildIssue({ ...base, fields: { review: "../x", verdict: "Looks good" } }, env), /Unknown review/);
 });

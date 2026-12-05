@@ -1,0 +1,15 @@
+{# Verdict buttons for one term in one campaign: a form on this site (feedback bot) or GitHub's issue form. #}
+{% macro verdict_buttons(campaign, c, links, root) %}
+<div class="rv-buttons" data-rv-mark="{{ campaign.id }}|{{ c.iri }}">
+  {% if cfg.feedback.enabled %}
+  {% for verdict in ["Looks good", "Needs a change"] %}
+  <button type="button" class="btn{% if loop.first %} primary{% endif %}" data-rv-open="{{ verdict }}" data-campaign="{{ campaign.id }}"
+          data-term="{{ c.iri }}" data-label="{{ c.label }}" data-definition="{{ c.definition }}" data-url="{{ c.url }}">{{ verdict }}</button>
+  {% endfor %}
+  {% elif links %}
+  <a class="btn primary" href="{{ links['Looks good'] }}" target="_blank" rel="noopener" data-rv-link="Looks good">Looks good</a>
+  <a class="btn" href="{{ links['Needs a change'] }}" target="_blank" rel="noopener" data-rv-link="Needs a change">Needs a change</a>
+  {% endif %}
+  <span class="rv-mine muted small" hidden></span>
+</div>
+{% endmacro %}

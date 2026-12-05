@@ -1,0 +1,44 @@
+name: Review a term
+description: Your verdict on a term in a review campaign.
+title: "[review] "
+labels: [feedback, review]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reviewing! A short verdict is enough; add a comment if something should change.
+  - type: input
+    id: review
+    attributes:
+      label: Review
+      description: Filled in automatically; no need to change this.
+    validations:
+      required: true
+  - type: input
+    id: concept
+    attributes:
+      label: Term
+      description: Filled in automatically; no need to change this.
+    validations:
+      required: true
+  - type: input
+    id: verdict
+    attributes:
+      label: Verdict
+      description: "Looks good, Needs a change, or Not sure."
+    validations:
+      required: true
+  - type: textarea
+    id: comment
+    attributes:
+      label: Comment
+      description: What should change, and why? Optional if the term looks good.
+  - type: input
+    id: page
+    attributes:
+      label: Page
+      description: Filled in automatically; no need to change this.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Filled in automatically; no need to change this.

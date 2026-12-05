@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "macros.html" import status_badge, ref_list %}
+{% from "macros-review.html" import verdict_buttons with context %}
 {% block title %}{{ c.label }} · {{ cfg.title }}{% endblock %}
 {% block content %}
 <nav class="crumbs">
@@ -70,6 +71,13 @@
   </article>
 
   <aside class="feedback" aria-labelledby="fb-title">
+    {% for r in reviews %}
+    <div class="rv-banner"{% if r.campaign.deadline %} data-until="{{ r.campaign.deadline.isoformat() }}"{% endif %}>
+      <h2>Under review</h2>
+      <p>This term is part of <a href="{{ root }}{{ r.campaign.page }}">{{ r.campaign.title }}</a>{% if r.campaign.deadline %}, until {{ r.campaign.deadline|day(false) }}{% endif %}. Does it look good to you?</p>
+      {{ verdict_buttons(r.campaign, c, r.links, root) }}
+    </div>
+    {% endfor %}
     <h2 id="fb-title">Is this right?</h2>
     {% if preview %}
     <p>This page shows a <strong>proposed</strong> version. Tell the authors what you think of the proposal before it is accepted.</p>
@@ -93,5 +101,6 @@
     {% endif %}
   </aside>
   {% if cfg.feedback.enabled and not preview %}{% include "feedback-form.html" %}{% endif %}
+  {% if reviews and cfg.feedback.enabled %}{% include "review-form.html" %}{% endif %}
 </div>
 {% endblock %}

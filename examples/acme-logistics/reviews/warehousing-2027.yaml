@@ -1,0 +1,11 @@
+# A review campaign: the people below are asked to check these terms before the deadline.
+# Each term gets "Looks good" / "Needs a change" buttons on the website; progress is tracked in a
+# GitHub issue that the review-campaigns workflow opens, updates and closes.
+title: Warehousing terms, first review
+description: >-
+  The warehousing module is new. Before we mark its terms as approved, we'd like people who work in
+  our warehouses to check that each term means what they'd expect.
+deadline: 2027-01-31
+reviewers: ["@mluttikh"]
+terms:
+  module: warehousing

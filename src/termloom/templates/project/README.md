@@ -10,6 +10,9 @@ files, one term per file, and published as a website where anyone can browse it 
 Open the website, find a term and use the buttons **Comment**, **Suggest a change** or
 **Propose a narrower term**. No technical knowledge is needed.
 
+A **review** asks you to check a set of terms: open it from *Reviews* on the website and click
+**Looks good** or **Needs a change** for each term.
+
 ## For maintainers
 
 ```bash
@@ -20,6 +23,20 @@ termloom import-csv glossary.csv --module <id>
 termloom fmt && termloom validate
 termloom serve                  # build the website and open it locally
 ```
+
+To ask experts to review terms, add a file `reviews/<name>.yaml` and push it:
+
+```yaml
+title: Warehousing terms, first review
+description: Please check that each term means what you'd expect.
+deadline: 2027-01-31
+reviewers: ["@alice", "@bob"]   # optional; they are mentioned in the tracking issue
+terms:
+  module: warehousing           # any of: module, status (e.g. draft), ids: [picking, packing]
+```
+
+The website then lists the terms with *Looks good* / *Needs a change* buttons, and a GitHub issue
+tracks the progress; it is closed after the deadline. `termloom review list` shows the campaigns.
 
 ## Setting up GitHub (once)
 

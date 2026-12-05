@@ -185,3 +185,139 @@
     if (m) open(m[1]);
   }
 })();
+
+// ---- review campaigns ---------------------------------------------------------------
+(function () {
+  const today = new Date().toISOString().slice(0, 10);
+  // Pages are built ahead of time; hide what has ended since.
+  document.querySelectorAll("[data-until]").forEach((el) => {
+    const until = el.dataset.until;
+    if (!until || today <= until) return;
+    if (el.classList.contains("rv-intro")) {
+      el.querySelectorAll(".rv-open, .rv-progress").forEach((p) => { p.hidden = true; });
+      const ended = el.querySelector(".rv-ended");
+      if (ended) ended.hidden = false;
+      document.querySelectorAll(".rv-buttons").forEach((b) => { b.hidden = true; });
+    } else if (!el.classList.contains("card")) {
+      el.hidden = true;
+    }
+  });
+
+  // What this visitor answered, remembered on this device only.
+  const KEY = "termloom-reviews";
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { return {}; } };
+  const save = (marks) => { try { localStorage.setItem(KEY, JSON.stringify(marks)); } catch (e) { /* private mode */ } };
+
+  function show() {
+    const marks = load();
+    document.querySelectorAll("[data-rv-mark]").forEach((box) => {
+      const mark = marks[box.dataset.rvMark];
+      const mine = box.querySelector(".rv-mine");
+      box.classList.toggle("answered", !!mark);
+      if (!mine) return;
+      mine.hidden = !mark;
+      if (mark) mine.textContent = mark.github ? `You opened "${mark.verdict}" on GitHub; submit the form there to send it.` : `✓ You answered: ${mark.verdict}`;
+    });
+    document.querySelectorAll("[data-rv-progress]").forEach((p) => {
+      const id = p.dataset.rvProgress + "|";
+      const n = Object.keys(marks).filter((k) => k.startsWith(id) && !marks[k].github).length;
+      p.hidden = n === 0;
+      p.textContent = `You have reviewed ${n} of ${p.dataset.total} terms on this device.`;
+    });
+  }
+  function mark(key, verdict, github) {
+    const marks = load();
+    marks[key] = { verdict, github: !!github, at: Date.now() };
+    save(marks);
+    show();
+  }
+  document.querySelectorAll("[data-rv-link]").forEach((a) => a.addEventListener("click", () => {
+    mark(a.closest("[data-rv-mark]").dataset.rvMark, a.dataset.rvLink, true);
+  }));
+  show();
+
+  const dialog = document.getElementById("rv-dialog");
+  const form = document.getElementById("rv-form");
+  if (!dialog || !form) return;
+  const done = dialog.querySelector(".fb-done");
+  const status = form.querySelector(".fb-status");
+  const submit = form.querySelector("[type=submit]");
+  const comment = form.elements.comment;
+  let ctx = null;
+  let started = 0;
+
+  function sync() {
+    const verdict = (form.querySelector("[name=verdict]:checked") || {}).value;
+    comment.required = !!verdict && verdict !== "Looks good";
+    form.querySelector(".rv-hint").textContent = comment.required
+      ? "What should change, and why? Examples and sources help." : "Optional.";
+  }
+  form.querySelectorAll("[name=verdict]").forEach((r) => r.addEventListener("change", sync));
+
+  function open(b) {
+    ctx = { ...b.dataset, key: b.closest("[data-rv-mark]").dataset.rvMark };
+    document.getElementById("rv-heading").textContent = `Review: ${ctx.label}`;
+    const current = form.querySelector(".fb-current");
+    current.hidden = !ctx.definition;
+    form.querySelector(".rv-definition").textContent = ctx.definition || "";
+    form.querySelectorAll("[name=verdict]").forEach((r) => { r.checked = r.value === b.dataset.rvOpen; });
+    try { form.elements.name.value = localStorage.getItem("termloom-name") || ""; } catch (e) { /* ignore */ }
+    sync();
+    form.hidden = false;
+    done.hidden = true;
+    status.textContent = "";
+    status.className = "fb-status";
+    started = Date.now();
+    if (typeof dialog.showModal === "function") dialog.showModal(); else dialog.setAttribute("open", "");
+    (comment.required ? comment : submit).focus();
+  }
+  function close() {
+    if (typeof dialog.close === "function") dialog.close(); else dialog.removeAttribute("open");
+  }
+  document.querySelectorAll("[data-rv-open]").forEach((b) => b.addEventListener("click", () => open(b)));
+  dialog.querySelectorAll("[data-rv-close]").forEach((b) => b.addEventListener("click", close));
+  dialog.addEventListener("click", (ev) => { if (ev.target === dialog) close(); });
+
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const verdict = (form.querySelector("[name=verdict]:checked") || {}).value;
+    comment.removeAttribute("aria-invalid");
+    if (!verdict || (comment.required && !comment.value.trim())) {
+      status.className = "fb-status error";
+      status.textContent = verdict ? "Please say what should change." : "Please choose a verdict.";
+      if (verdict) { comment.setAttribute("aria-invalid", "true"); comment.focus(); }
+      return;
+    }
+    const data = new FormData(form);
+    const name = data.get("name") || "";
+    try { localStorage.setItem("termloom-name", name); } catch (e) { /* ignore */ }
+    const d = form.dataset;
+    const payload = {
+      kind: "review", term: ctx.term, label: ctx.label, page: d.site + ctx.url, version: d.version,
+      fields: { review: ctx.campaign, verdict, comment: comment.value },
+      name, website: data.get("website") || "", started, turnstile: data.get("cf-turnstile-response") || "",
+    };
+    submit.disabled = true;
+    status.className = "fb-status";
+    status.textContent = "Sending…";
+    try {
+      const r = await fetch(d.endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const result = await r.json().catch(() => ({}));
+      if (!r.ok || !result.ok) throw new Error(result.error || "Your verdict could not be sent.");
+      mark(ctx.key, verdict, false);
+      comment.value = "";
+      status.textContent = "";
+      form.hidden = true;
+      done.hidden = false;
+      const link = done.querySelector(".fb-done-link");
+      link.hidden = !result.url;
+      if (result.url) link.querySelector("a").href = result.url;
+      done.querySelector("[data-rv-close]").focus();
+    } catch (e) {
+      status.className = "fb-status error";
+      status.textContent = e && e.message && e.message !== "Failed to fetch" ? e.message : "Your verdict could not be sent. Check your connection and try again.";
+    } finally {
+      submit.disabled = false;
+    }
+  });
+})();

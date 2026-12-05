@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Reviews · {{ cfg.title }}{% endblock %}
+{% block content %}
+<h1>Reviews</h1>
+<p class="lead">The maintainers ask experts to check sets of terms. Pick a review, read each term and say whether it looks good. It takes a few minutes, and every answer helps.</p>
+{% set open = [] %}{% set ended = [] %}
+{% for c in campaigns %}{% if c.active() %}{% set _ = open.append(c) %}{% else %}{% set _ = ended.append(c) %}{% endif %}{% endfor %}
+{% for group, title in [(open, "Open"), (ended, "Ended")] if group %}
+<h2>{{ title }}</h2>
+<div class="cards">
+  {% for c in group %}
+  <a class="card" href="{{ c.page }}"{% if c.deadline %} data-until="{{ c.deadline.isoformat() }}"{% endif %}>
+    <h3>{{ c.title }}</h3>
+    {% if c.description %}<p>{{ c.description }}</p>{% endif %}
+    <p class="muted">{{ c.terms|length }} terms{% if c.deadline %} · {{ "until" if c.active() else "ended" }} {{ c.deadline|day }}{% endif %}</p>
+  </a>
+  {% endfor %}
+</div>
+{% endfor %}
+{% endblock %}

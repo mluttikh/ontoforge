@@ -50,6 +50,7 @@ GitHub Pages); the workflows do the rest. Live demo: https://mluttikh.github.io/
 | `pages publish/remove/url` | Put the website, or a pull request's preview under `preview/pr-N/`, on the `gh-pages` branch |
 | `doctor` | Check the repository's GitHub settings (Pages, branch rules, Actions policy, labels, runners, bot) and explain what to change or whom to ask |
 | `setup-github` | Create the feedback labels, set up GitHub Pages and store the site's address (uses `gh`) |
+| `review list/sync` | Review campaigns: list them, or open, update and close their tracking issues |
 | `triage ISSUE.md [--apply N]` | Find the term and steward behind a feedback issue; `--apply` labels, assigns and replies |
 | `comment N --marker NAME` | Create or update a bot comment on an issue or pull request (used by the workflows) |
 
@@ -94,6 +95,33 @@ forms. Spam protection: a hidden trap field, a minimum fill-in time, only your o
 post, length limits, defused `@mentions`, and optional Cloudflare Turnstile. See
 `feedback-bot/README.md`; `node dev.mjs` runs it locally without any account.
 
+## Review campaigns
+
+A steward asks experts to check a set of terms by a deadline. Add `reviews/<name>.yaml`:
+
+```yaml
+title: Warehousing terms, first review
+description: Before we approve these terms, please check that each means what you'd expect.
+deadline: 2027-01-31
+reviewers: ["@alice", "@bob"]   # optional; mentioned in the tracking issue
+terms:
+  module: warehousing           # any of: module, status (e.g. draft), ids: [picking, packing]
+```
+
+Push it, and:
+
+- the website gets a **Reviews** page and a page per campaign listing every term with
+  **Looks good** / **Needs a change** buttons; terms under review show a banner. Buttons open the
+  GitHub issue form, or the on-page form when the feedback bot is set up. Visitors see which terms
+  they have answered (remembered on their device).
+- the `review-campaigns` workflow opens a **tracking issue** that mentions the reviewers and shows a
+  progress table per term. After the deadline (or `closed: true`) it closes it with a summary.
+- each verdict is its own small issue. Triage counts it in the table; a plain *Looks good* is thanked
+  and closed, while *Needs a change* and *Not sure* go to the module steward like other feedback.
+  A GitHub user's latest verdict on a term replaces their earlier ones.
+
+`termloom validate` checks campaign files (unknown terms, modules, statuses, dates).
+
 ## Development
 
 ```bash
@@ -103,4 +131,4 @@ uv sync && uv run pytest
 
 ## Roadmap
 
-Next steps from the report: review campaigns, then the browser-based editor (concept pages, grid, tree) writing to the same files.
+Next step from the report: the browser-based editor (concept pages, grid, tree) writing to the same files.

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import functools
 import http.server
+import os
 import socketserver
 import sys
 import webbrowser
@@ -177,15 +178,23 @@ def cmd_triage(args) -> int:
 
     cfg = _config(args)
     body = Path(args.file).read_text(encoding="utf-8")
-    result = triage(load_project(cfg), body, title=args.title or "")
+    project = load_project(cfg)
+    result = triage(project, body, title=args.title or "")
     if args.apply:
-        if not result.found:
-            print("No known term found; nothing to do.")
-            return 0
         from .github_api import GitHubAPI, GitHubError
+        from .pages import public_url
+        from .reviews import apply_verdict
 
         try:
-            for line in apply_triage(GitHubAPI.from_env(cfg), args.apply, result):
+            api = GitHubAPI.from_env(cfg)
+            done = apply_verdict(api, project, args.apply, body, public_url(cfg))
+            if done is not None:  # a verdict in a review campaign
+                print("\n".join(done))
+                return 0
+            if not result.found:
+                print("No known term found; nothing to do.")
+                return 0
+            for line in apply_triage(api, args.apply, result):
                 print(line)
         except GitHubError as exc:
             print(f"Error: {exc}", file=sys.stderr)
@@ -198,6 +207,47 @@ def cmd_triage(args) -> int:
         if result.found:
             print(f"term: {result.concept}\nmodule: {result.module}\nsteward: {result.steward}")
     return 0
+
+
+def cmd_review(args) -> int:
+    from .project import load_project
+    from .reviews import load_campaigns, sync_campaign
+
+    cfg = _config(args)
+    project = load_project(cfg)
+    campaigns, problems = load_campaigns(project)
+    for p in problems:
+        print(f"Problem in {p.file}: {p.message}", file=sys.stderr)
+    if args.action == "list":
+        if not campaigns:
+            print("No review campaigns. Add one as reviews/<name>.yaml; see 'termloom review --help'.")
+        for c in campaigns:
+            state = "active" if c.active() else "ended"
+            until = f", until {c.deadline}" if c.deadline else ""
+            print(f"{c.id}: {c.title} ({len(c.terms)} terms, {state}{until})")
+        return 1 if problems else 0
+
+    from .github_api import GitHubAPI, GitHubError, login
+    from .pages import public_url
+
+    chosen = [c for c in campaigns if not args.names or c.id in args.names]
+    unknown = set(args.names) - {c.id for c in campaigns}
+    if unknown:
+        print(f"Error: unknown campaign(s): {', '.join(sorted(unknown))}", file=sys.stderr)
+        return 2
+    api = GitHubAPI.from_env(cfg) if os.environ.get("GITHUB_ACTIONS") else login(cfg)
+    if api is None:
+        print(f"Error: no GitHub login. Run 'gh auth login --hostname {cfg.github.hostname}' or set GITHUB_TOKEN.",
+              file=sys.stderr)
+        return 2
+    failed = False
+    for c in chosen:
+        try:
+            print(f"{c.id}: {sync_campaign(api, project, c, public_url(cfg))}")
+        except GitHubError as exc:
+            print(f"{c.id}: Error: {exc}", file=sys.stderr)
+            failed = True
+    return 1 if failed or problems else 0
 
 
 def cmd_comment(args) -> int:
@@ -376,6 +426,17 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("setup-github", help="create feedback labels and enable GitHub Pages (uses gh)")
     s.add_argument("--no-pages", action="store_true")
     s.set_defaults(func=cmd_setup_github)
+
+    s = sub.add_parser(
+        "review", help="review campaigns: list them, or open/update/close their tracking issues on GitHub",
+        description="A review campaign asks people to review a set of terms by a deadline. Define one as "
+                    "reviews/<name>.yaml with title, description, deadline (YYYY-MM-DD), reviewers (optional) and "
+                    "terms (module, status and/or ids). 'sync' opens the tracking issue, which mentions the "
+                    "reviewers and shows the progress; after the deadline it closes it. The review-campaigns "
+                    "workflow runs 'sync' for you.")
+    s.add_argument("action", choices=["list", "sync"])
+    s.add_argument("names", nargs="*", help="campaigns to sync (default: all)")
+    s.set_defaults(func=cmd_review)
 
     s = sub.add_parser("triage", help="find the term and steward for a feedback issue body")
     s.add_argument("file")

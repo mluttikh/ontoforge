@@ -1,6 +1,7 @@
 name: Feedback triage
 
 # Links each feedback issue to its term, labels it with the module and assigns the steward.
+# Verdicts in a review campaign are counted in the campaign's tracking issue.
 on:
   issues:
     types: [opened]

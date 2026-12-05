@@ -25,6 +25,19 @@ class FakeGitHub:
         self.block_ref_updates = False  # simulate a ruleset that forbids updating the branch
         self.before_ref_update = None  # hook to simulate a concurrent publish
         self._next_id = 1
+        self.issues: dict[int, dict] = {}
+        self._next_issue = 1
+
+    def open_issue(self, body, title="", labels=(), user="someone") -> int:
+        n = self._next_issue
+        self._next_issue += 1
+        self.issues[n] = {"number": n, "title": title, "body": body, "state": "open", "state_reason": None,
+                          "user": {"login": user}, "html_url": f"https://github.example/{self.repo}/issues/{n}"}
+        self.issue_labels[n] = set(labels)
+        return n
+
+    def issue(self, n) -> dict:
+        return {**self.issues[n], "labels": [{"name": x} for x in sorted(self.issue_labels.get(n, ()))]}
 
     # transport(method, url, headers, body) -> (status, bytes)
     def __call__(self, method, url, headers, body):
@@ -104,6 +117,20 @@ class FakeGitHub:
                 return 422, {"message": "Reference already exists"}
             self.refs[name] = data["sha"]
             return 201, {}
+        if route == "issues":
+            if method == "POST":
+                n = self.open_issue(data["body"], data["title"], data.get("labels", ()), user="github-actions[bot]")
+                return 201, self.issue(n)
+            q = dict(p.split("=", 1) for p in query.split("&")) if query else {}
+            want = set(filter(None, q.get("labels", "").split(",")))
+            page = int(q.get("page", 1))
+            found = [self.issue(n) for n in sorted(self.issues)
+                     if want <= self.issue_labels.get(n, set()) and (q.get("state") == "all" or self.issues[n]["state"] == "open")]
+            return 200, found[(page - 1) * 100: page * 100]
+        m = re.fullmatch(r"issues/(\d+)", route)
+        if m and method == "PATCH":
+            self.issues[int(m.group(1))].update(data)
+            return 200, self.issue(int(m.group(1)))
         m = re.fullmatch(r"issues/(\d+)/comments", route)
         if m:
             n = int(m.group(1))

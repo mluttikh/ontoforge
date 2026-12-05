@@ -8,6 +8,7 @@ Configuration is in `ontology.yaml`; the published website is generated from the
 - `vocab/<module>/_scheme.ttl`: the module (a `skos:ConceptScheme`).
 - `vocab/<module>/<id>.ttl`: **one term per file**. The file name is the term's id.
 - `shapes/`: SHACL rules every term must satisfy.
+- `reviews/<name>.yaml`: review campaigns (title, deadline, reviewers, which terms).
 - `dist/`: generated output. Never edit it.
 
 ## Rules
@@ -48,3 +49,7 @@ term's identifier (`Term`), the current definition and the suggestion.
    `Closes #<issue>`. Ask the module steward (see `ontology.yaml`) to review.
 4. Never merge your own pull request. If the request is unclear or conflicts with other terms,
    comment on the issue instead of guessing.
+
+Issues labelled `review` are verdicts in a review campaign. A plain *Looks good* is closed
+automatically; handle *Needs a change* like any other suggestion. Don't edit the tracking issues
+(label `review-campaign`): a workflow rewrites them.

@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "macros.html" import status_badge %}
+{% from "macros-review.html" import verdict_buttons with context %}
+{% block title %}{{ campaign.title }} · {{ cfg.title }}{% endblock %}
+{% block content %}
+<nav class="crumbs"><a href="{{ root }}index.html">Home</a> › <a href="{{ root }}reviews.html">Reviews</a></nav>
+<h1>{{ campaign.title }}</h1>
+{% if campaign.description %}<p class="lead">{{ campaign.description }}</p>{% endif %}
+<div class="rv-intro"{% if campaign.deadline %} data-until="{{ campaign.deadline.isoformat() }}"{% endif %}>
+  {% if campaign.active() %}
+  <p class="rv-open">{% if campaign.deadline %}<strong>Please respond by {{ campaign.deadline|day }}.</strong> {% endif %}
+    Read each term below. If it is right, click <em>Looks good</em>; if not, click <em>Needs a change</em> and say what should be different.
+    {% if not cfg.feedback.enabled %}Each button opens a short form on GitHub with everything filled in; submit it to send your verdict.{% endif %}</p>
+  <p class="rv-progress muted" data-rv-progress="{{ campaign.id }}" data-total="{{ items|length }}" hidden></p>
+  {% endif %}
+  <p class="notice rv-ended"{% if campaign.active() %} hidden{% endif %}>This review has ended. Thanks to everyone who took part. You can still comment on any term from its page.</p>
+</div>
+
+<ol class="rv-list">
+{% for item in items %}
+  {% set c = item.c %}
+  <li class="rv-item" id="t-{{ c.slug }}">
+    <h2><a href="{{ root }}{{ c.url }}">{{ c.label }}</a> {{ status_badge(c.status) }}</h2>
+    {% if c.path %}<p class="muted small">{% for p in c.path %}{{ p.label }}{% if not loop.last %} › {% endif %}{% endfor %} › {{ c.label }}</p>{% endif %}
+    {% if c.definition %}<p class="definition">{{ c.definition }}</p>{% else %}<p class="definition muted">No definition yet.</p>{% endif %}
+    {% set own_syns = c.synonyms.get(cfg.default_language, []) + c.synonyms.get('', []) %}
+    {% if own_syns %}<p><span class="label">Also called</span> {% for s in own_syns %}<span class="chip">{{ s }}</span>{% endfor %}</p>{% endif %}
+    {% if c.example %}<p><span class="label">Example</span> {{ c.example }}</p>{% endif %}
+    {% if campaign.active() %}{{ verdict_buttons(campaign, c, item.links, root) }}{% endif %}
+  </li>
+{% endfor %}
+</ol>
+{% if campaign.active() and cfg.feedback.enabled %}{% include "review-form.html" %}{% endif %}
+{% endblock %}

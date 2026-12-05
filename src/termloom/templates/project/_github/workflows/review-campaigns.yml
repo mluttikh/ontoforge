@@ -1,0 +1,50 @@
+name: Review campaigns
+
+# Opens a tracking issue for each review campaign in reviews/, keeps its progress table current and
+# closes it after the deadline. Verdicts themselves are handled by the feedback-triage workflow.
+on:
+  push:
+    branches: [main]
+    paths: ["reviews/**"]
+  schedule:
+    - cron: "17 5 * * *"   # daily, to close campaigns whose deadline has passed
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: review-campaigns
+
+env:
+  # Company settings, as repository or organisation variables (Settings > Secrets and variables >
+  # Actions > Variables); see README.md:
+  #   TERMLOOM_SPEC          what to install, e.g. "termloom==0.2.0" from an internal mirror
+  #   PIP_INDEX_URL          internal package index (Artifactory, Nexus, ...)
+  #   TERMLOOM_RUNS_ON       runner as JSON, e.g. ["self-hosted", "linux"]
+  #   TERMLOOM_SETUP_PYTHON  "false" on runners that already have Python 3.11+
+  TERMLOOM_SPEC: ${{ vars.TERMLOOM_SPEC || '__TERMLOOM_SPEC__' }}
+  PIP_INDEX: ${{ vars.PIP_INDEX_URL }}
+
+jobs:
+  sync:
+    runs-on: ${{ fromJSON(vars.TERMLOOM_RUNS_ON || '"ubuntu-latest"') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        if: vars.TERMLOOM_SETUP_PYTHON != 'false' && hashFiles('reviews/*.yaml') != ''
+        with:
+          python-version: "3.12"
+      - name: Install termloom
+        if: hashFiles('reviews/*.yaml') != ''
+        run: |
+          python3 -m venv "$RUNNER_TEMP/termloom"
+          if [ -n "$PIP_INDEX" ]; then export PIP_INDEX_URL="$PIP_INDEX"; fi
+          "$RUNNER_TEMP/termloom/bin/python" -m pip install --quiet "$TERMLOOM_SPEC"
+          echo "$RUNNER_TEMP/termloom/bin" >> "$GITHUB_PATH"
+      - name: Update the tracking issues
+        if: hashFiles('reviews/*.yaml') != ''
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: termloom review sync

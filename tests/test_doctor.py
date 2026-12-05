@@ -26,7 +26,7 @@ def healthy(**changes):
     routes = {
         "": (200, {"full_name": REPO, "visibility": "internal", "has_issues": True, "default_branch": "main",
                    "permissions": {"admin": True}}),
-        "labels": (200, [{"name": n} for n in ("feedback", "comment", "change", "new-term")]),
+        "labels": (200, [{"name": n} for n in ("feedback", "comment", "change", "new-term", "review")]),
         "pages": (200, {"build_type": "legacy", "source": {"branch": "gh-pages", "path": "/"},
                         "html_url": "https://acme.github.io/test-vocab/", "public": True}),
         "branches/gh-pages": (200, {"name": "gh-pages"}),
@@ -84,7 +84,7 @@ def test_locked_down_company_repository(config):
     checks = run(config, routes, http=lambda m, u, h: (302, {"Location": "https://github.com/login"}, b""))
     report = render(config, checks)
     fails = by_status(checks, FAIL)
-    assert any("Missing labels: comment, change, new-term" in m for m in fails)
+    assert any("Missing labels: comment, change, new-term, review" in m for m in fails)
     assert any("not published from the gh-pages branch" in m for m in fails)
     assert any("organisation ruleset 9 requires a pull request" in m for m in fails)
     assert any("TERMLOOM_RUNS_ON is not valid JSON" in m for m in fails)

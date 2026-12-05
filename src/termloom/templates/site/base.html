@@ -15,6 +15,7 @@
     <a class="brand" href="{{ root }}index.html">{{ cfg.title }}</a>
     <nav class="modules">
       {% for m in cfg.modules %}<a href="{{ root }}m/{{ m.id }}.html">{{ m.title }}</a>{% endfor %}
+      {% if active_campaigns %}<a href="{{ root }}reviews.html" class="nav-review">Reviews <span class="count">{{ active_campaigns|length }}</span></a>{% endif %}
     </nav>
     <div class="search">
       <input id="q" type="search" placeholder="Search terms and synonyms…" autocomplete="off" aria-label="Search terms">

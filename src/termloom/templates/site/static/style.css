@@ -169,3 +169,24 @@ ul.changes p { margin: 6px 0 0; }
   del { background: #4a2020; color: #ffb4ab; }
   ins { background: #1d3a2a; color: #9fe0b8; }
 }
+
+/* review campaigns */
+.nav-review .count { display: inline-block; min-width: 1.4em; padding: 0 5px; margin-left: 4px; border-radius: 99px; background: #5319e7; color: #fff; font-size: 0.75rem; text-align: center; }
+.rv-callout { border: 1px solid #d4c5f9; background: #f6f2ff; border-radius: var(--radius); padding: 14px 20px; margin: 0 0 24px; }
+.rv-callout h2 { margin: 0 0 6px; font-size: 1.1rem; }
+.rv-callout p { margin: 4px 0; }
+.rv-banner { border: 1px solid #d4c5f9; background: #f6f2ff; border-radius: 10px; padding: 12px 14px; margin: 0 0 18px; }
+.rv-banner h2 { margin: 0 0 4px; font-size: 1rem; color: #5319e7; }
+.rv-banner p { margin: 0 0 8px; font-size: 0.93rem; }
+.rv-list { list-style: none; padding: 0; margin: 20px 0; counter-reset: rv; }
+.rv-item { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 20px; margin: 0 0 14px; }
+.rv-item h2 { margin: 0 0 4px; font-size: 1.2rem; }
+.rv-item .definition { margin: 8px 0; }
+.rv-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.rv-buttons .btn { margin: 0; width: auto; padding-inline: 16px; }
+.rv-buttons.answered .btn { opacity: .75; }
+.rv-item:has(.rv-buttons.answered) { border-left: 4px solid var(--good, #2e7d32); }
+.rv-choices { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 6px 0 14px; }
+.rv-choices label { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 400; }
+.rv-choices input { width: auto; margin: 0; display: inline; }
+.fb-form legend { padding: 0; }

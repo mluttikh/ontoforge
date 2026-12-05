@@ -58,7 +58,27 @@ export const FORMS = {
       ["example", "Example or source", "long"],
     ],
   },
+  // A verdict in a review campaign (reviews/<name>.yaml); same layout as .github/ISSUE_TEMPLATE/review.yml.
+  review: {
+    title: (label) => `[review] ${label}`,
+    labels: ["feedback", "review"],
+    fields: [
+      ["review", "Review", "short", true],
+      ["concept", "Term", "short"],
+      ["verdict", "Verdict", "short", true],
+      ["comment", "Comment", "long"],
+    ],
+    check(values) {
+      if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(String(values.review || ""))) throw new InputError("Unknown review.");
+      if (!VERDICTS.includes(values.verdict)) throw new InputError("Please choose a verdict.");
+      if (values.verdict !== "Looks good" && !String(values.comment || "").trim()) {
+        throw new InputError("Please say what should change.");
+      }
+    },
+  },
 };
+
+const VERDICTS = ["Looks good", "Needs a change", "Not sure"];
 
 class InputError extends Error {}
 
@@ -98,6 +118,7 @@ export function buildIssue(data, env) {
   }
   const label = clean(data.label, "short") || term.slice(base.length);
   const values = { ...(data.fields || {}), concept: `${label} (${term})`, parent: `${label} (${term})`, current: data.current };
+  if (form.check) form.check(values);
   const sections = [];
   for (const [id, heading, kind, required] of form.fields) {
     const value = clean(values[id], kind);

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -88,6 +89,23 @@ class GitHubAPI:
             if len(batch) < 100:
                 return items
             page += 1
+
+
+def login(config: Config) -> GitHubAPI | None:
+    """GitHub login from GITHUB_TOKEN/GH_TOKEN, or from the GitHub CLI for the configured host."""
+    if not (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")):
+        try:
+            r = subprocess.run(["gh", "auth", "token", "--hostname", config.github.hostname],
+                               capture_output=True, text=True)
+        except FileNotFoundError:
+            return None
+        if r.returncode != 0 or not r.stdout.strip():
+            return None
+        token = r.stdout.strip()
+    else:
+        token = os.environ.get("GITHUB_TOKEN") or os.environ["GH_TOKEN"]
+    # The configured repository and server, also when run inside a workflow of another repository.
+    return GitHubAPI(config.github.api_url, token, config.github.repo)
 
 
 def upsert_comment(api: GitHubAPI, number: int | str, marker: str, body: str) -> str:
