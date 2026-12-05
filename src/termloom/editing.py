@@ -1,0 +1,238 @@
+"""The browser editor (src/termloom/editor/): its settings and data, for the website and for
+``termloom edit``, which serves it locally and saves straight into the project's files."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from .config import Config
+from .namespaces import STATUSES
+
+EDITOR_DIR = Path(__file__).parent / "editor"
+SITE_STATIC = Path(__file__).parent / "templates" / "site" / "static"
+EDITOR_FILES = ["index.html", "app.js", "model.js", "backends.js", "turtle.js", "editor.css"]
+
+
+def settings(config: Config, mode: str) -> dict:
+    """What the editor needs to know about the project (settings.json)."""
+    from .pages import public_url
+    from .site import LANGUAGE_NAMES
+
+    gh = config.github
+    return {
+        "mode": mode,
+        "title": config.title,
+        "baseIri": config.base_iri,
+        "prefix": config.prefix,
+        "languages": config.languages,
+        "defaultLanguage": config.default_language,
+        "languageNames": {lang: LANGUAGE_NAMES.get(lang, lang) for lang in config.languages},
+        "prefixes": config.all_prefixes(),
+        "statuses": {name: str(iri) for name, iri in STATUSES.items()},
+        "modules": [{"id": m.id, "title": m.title, "path": m.path.strip("/"), "steward": m.steward} for m in config.modules],
+        "siteUrl": public_url(config),
+        "feedbackEndpoint": config.feedback.endpoint if config.feedback.enabled else "",
+        "github": {"repo": gh.repo, "branch": gh.branch, "path": gh.path.strip("/"), "apiUrl": gh.api_url,
+                   "webUrl": gh.web_url} if gh.enabled else None,
+    }
+
+
+def module_files(config: Config) -> list[Path]:
+    files = []
+    for m in config.modules:
+        folder = config.root / m.path
+        if folder.is_dir():
+            files += sorted(folder.rglob("*.ttl"))
+    return files
+
+
+def snapshot(config: Config) -> dict:
+    """The Turtle of every module file (snapshot.json)."""
+    return {"files": {p.relative_to(config.root).as_posix(): p.read_text(encoding="utf-8") for p in module_files(config)}}
+
+
+def write_editor(config: Config, out: Path) -> None:
+    """Put the editor at <site>/edit/, for editing on GitHub from the published website."""
+    out.mkdir(parents=True, exist_ok=True)
+    for name in EDITOR_FILES:
+        shutil.copy(EDITOR_DIR / name, out / name)
+    (out / "settings.json").write_text(json.dumps(settings(config, "github"), ensure_ascii=False), encoding="utf-8")
+    (out / "snapshot.json").write_text(json.dumps(snapshot(config), ensure_ascii=False), encoding="utf-8")
+
+
+def blob_sha(data: bytes) -> str:
+    """Git's object id for a file's content, used to notice concurrent changes."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+# -- the local server -------------------------------------------------------------------------------
+
+class EditError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+class LocalEditor:
+    def __init__(self, config: Config):
+        self.cfg = config
+
+    def resolve(self, rel: str) -> Path:
+        """Only .ttl files inside a module folder may be read or written."""
+        root = self.cfg.root.resolve()
+        path = (root / rel).resolve()
+        folders = [(root / m.path).resolve() for m in self.cfg.modules]
+        if path.suffix != ".ttl" or not any(f in path.parents for f in folders):
+            raise EditError(403, f"Not a term file of this project: {rel}")
+        return path
+
+    def read(self, rel: str) -> dict:
+        path = self.resolve(rel)
+        if not path.exists():
+            return {"exists": False}
+        data = path.read_bytes()
+        return {"exists": True, "text": data.decode("utf-8"), "sha": blob_sha(data)}
+
+    def write(self, rel: str, text: str, sha: str | None) -> dict:
+        from .fmt import format_text
+        from .project import load_project
+        from .validate import validate
+
+        path = self.resolve(rel)
+        current = path.read_bytes() if path.exists() else None
+        if (current is None) != (sha is None) or (current is not None and blob_sha(current) != sha):
+            raise EditError(409, "This term was changed outside the editor in the meantime. It has been reloaded; "
+                                 "please make your change again.")
+        try:
+            canonical = format_text(self.cfg, text)
+        except Exception as e:
+            raise EditError(400, f"The editor produced Turtle that can't be read: {e}") from e
+        if canonical != text:  # the browser's formatter must agree with termloom fmt
+            raise EditError(500, "The editor's Turtle differs from 'termloom fmt'. Please report this; nothing was saved.")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        rel_posix = path.relative_to(self.cfg.root.resolve()).as_posix()
+        issues = [i.to_dict() for i in validate(load_project(self.cfg)) if i.file == rel_posix]
+        return {"sha": blob_sha(text.encode("utf-8")), "issues": issues}
+
+    def changes(self) -> list[dict]:
+        folders = [m.path for m in self.cfg.modules]
+        r = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--", *folders],
+                           cwd=self.cfg.root, capture_output=True, text=True)
+        if r.returncode != 0:
+            return []
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=self.cfg.root, capture_output=True,
+                             text=True).stdout.strip()
+        out = []
+        for line in r.stdout.splitlines():
+            code, name = line[:2], line[3:].split(" -> ")[-1].strip('"')
+            path = (Path(top) / name).resolve()
+            try:
+                rel = path.relative_to(self.cfg.root.resolve()).as_posix()
+            except ValueError:
+                continue
+            if not rel.endswith(".ttl"):
+                continue
+            status = "added" if "?" in code or "A" in code else "removed" if "D" in code else "modified"
+            out.append({"path": rel, "status": status})
+        return out
+
+
+def make_handler(editor: LocalEditor, port: int):
+    allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):  # keep the terminal quiet
+            pass
+
+        def send(self, status: int, body: bytes, content_type: str) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def send_json(self, data, status: int = 200) -> None:
+            self.send(status, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+        def guard(self, write: bool) -> bool:
+            # Only this computer's browser, on this address (no DNS rebinding); writes need a header that
+            # other websites can't send without permission (no cross-site requests).
+            if self.headers.get("Host") not in allowed_hosts or (write and self.headers.get("X-Termloom") != "1"):
+                self.send_json({"message": "Forbidden"}, 403)
+                return False
+            return True
+
+        def do_GET(self):
+            if not self.guard(False):
+                return
+            url = urlparse(self.path)
+            p = url.path
+            try:
+                if p in ("/", "/edit"):
+                    self.send_response(302)
+                    self.send_header("Location", "/edit/")
+                    self.end_headers()
+                elif p == "/edit/settings.json":
+                    self.send_json(settings(editor.cfg, "local"))
+                elif p == "/edit/snapshot.json":
+                    self.send_json(snapshot(editor.cfg))
+                elif p == "/edit/api/file":
+                    self.send_json(editor.read(parse_qs(url.query).get("path", [""])[0]))
+                elif p == "/edit/api/changes":
+                    self.send_json({"files": editor.changes()})
+                else:
+                    self.static(p)
+            except EditError as e:
+                self.send_json({"message": str(e)}, e.status)
+
+        def do_PUT(self):
+            if not self.guard(True):
+                return
+            if urlparse(self.path).path != "/edit/api/file":
+                return self.send_json({"message": "Not found"}, 404)
+            try:
+                data = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+                self.send_json(editor.write(data["path"], data["text"], data.get("sha")))
+            except EditError as e:
+                self.send_json({"message": str(e)}, e.status)
+            except (ValueError, KeyError) as e:
+                self.send_json({"message": f"Bad request: {e}"}, 400)
+
+        def static(self, p: str) -> None:
+            types = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                     ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
+            if p.startswith("/edit/") and p[6:] in (EDITOR_FILES + [""]):
+                f = EDITOR_DIR / (p[6:] or "index.html")
+            elif p.startswith("/assets/") and "/" not in p[8:] and (SITE_STATIC / p[8:]).is_file():
+                f = SITE_STATIC / p[8:]
+            else:
+                return self.send_json({"message": "Not found"}, 404)
+            self.send(HTTPStatus.OK, f.read_bytes(), types.get(f.suffix, "application/octet-stream"))
+
+    return Handler
+
+
+def serve(config: Config, port: int = 8001, open_browser: bool = True, term: str = "") -> None:
+    editor = LocalEditor(config)
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(editor, port))
+    url = f"http://127.0.0.1:{port}/edit/" + (f"#term={term}" if term else "")
+    print(f"Editor for {config.title} at {url}  (Ctrl+C to stop)")
+    print("Changes are saved straight into the project's files; commit them with Git as usual.")
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()

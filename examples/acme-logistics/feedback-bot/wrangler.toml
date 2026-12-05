@@ -12,6 +12,8 @@ ALLOWED_ORIGINS = "https://mluttikh.github.io"
 
 # Log in as a GitHub App (recommended, see README.md): put the app's ID here ...
 # GITHUB_APP_ID = "123456"
+# Optional "Sign in with GitHub" for the editor on the website (README.md); plus secret GITHUB_CLIENT_SECRET:
+# GITHUB_CLIENT_ID = "Iv1.0123456789abcdef"
 # ... and its private key as a secret. Or use a personal token instead (GITHUB_TOKEN).
 
 # Secrets (never put these in this file):

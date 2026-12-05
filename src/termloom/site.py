@@ -356,6 +356,10 @@ class SiteBuilder:
             self.render("changes.html", "changes.html", items=self.preview.items,
                         urls={c: v.url for c, v in views.items()})
         self.write_search_index(views)
+        if self.cfg.github.enabled and not self.preview:
+            from .editing import write_editor
+
+            write_editor(self.cfg, self.out / "edit")
         return len(views)
 
     def write_downloads(self) -> list[dict]:

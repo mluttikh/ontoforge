@@ -11,7 +11,7 @@ const vars = {};
 const toml = readFileSync(new URL("./wrangler.toml", import.meta.url), "utf8");
 const section = toml.split(/^\[vars\]\s*$/m)[1]?.split(/^\[/m)[0] || "";
 for (const m of section.matchAll(/^([A-Z_]+)\s*=\s*"([^"]*)"/gm)) vars[m[1]] = m[2];
-const SECRETS = ["GITHUB_TOKEN", "GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY", "GITHUB_APP_INSTALLATION_ID", "TURNSTILE_SECRET", "DRY_RUN"];
+const SECRETS = ["GITHUB_TOKEN", "GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY", "GITHUB_APP_INSTALLATION_ID", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_WEB_URL", "TURNSTILE_SECRET", "DRY_RUN"];
 const env = { ...vars, ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k in vars || SECRETS.includes(k))) };
 if (process.env.GITHUB_APP_PRIVATE_KEY_FILE) env.GITHUB_APP_PRIVATE_KEY = readFileSync(process.env.GITHUB_APP_PRIVATE_KEY_FILE, "utf8");
 if (!env.GITHUB_TOKEN && !env.GITHUB_APP_ID && env.DRY_RUN === undefined) env.DRY_RUN = "true";

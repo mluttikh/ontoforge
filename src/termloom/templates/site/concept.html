@@ -99,6 +99,7 @@
     {% else %}
     <p class="muted">Feedback is not set up yet. Add <code>github.repo</code> to <code>ontology.yaml</code> to enable the feedback buttons.</p>
     {% endif %}
+    {% if repo and not preview %}<p class="muted small edit-link">Maintainer? <a href="{{ root }}edit/#term={{ c.slug }}">Edit this term</a></p>{% endif %}
   </aside>
   {% if cfg.feedback.enabled and not preview %}{% include "feedback-form.html" %}{% endif %}
   {% if reviews and cfg.feedback.enabled %}{% include "review-form.html" %}{% endif %}

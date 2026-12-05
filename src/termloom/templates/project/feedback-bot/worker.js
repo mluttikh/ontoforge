@@ -15,9 +15,11 @@
 //   or with a personal token:
 //   GITHUB_TOKEN       secret: fine-grained token with "Issues: read and write" on GITHUB_REPO
 //   TURNSTILE_SECRET   optional secret: enables Cloudflare Turnstile verification
+//   GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET: optional, "Sign in with GitHub" for the editor (see auth.js)
 //   DRY_RUN            "true": return the issue that would be created instead of creating it
 
 import { githubToken } from "./github-app.js";
+import { handleAuth } from "./auth.js";
 
 const LIMITS = { short: 200, long: 4000, body: 20000 };
 const MIN_SECONDS = 3; // humans need longer than this to fill in the form
@@ -149,6 +151,9 @@ async function verifyTurnstile(token, ip, secret, fetchImpl) {
 
 export async function handle(request, env, fetchImpl = fetch) {
   const { headers, allowed } = corsHeaders(request, env);
+  if (request.method === "GET" && new URL(request.url).pathname.startsWith("/auth/")) {
+    return handleAuth(request, env, fetchImpl, headers);
+  }
   if (request.method === "OPTIONS") return new Response(null, { status: allowed ? 204 : 403, headers });
   if (request.method !== "POST") return json(405, { ok: false, error: "Use POST." }, headers);
   if (!allowed) return json(403, { ok: false, error: "This website may not send feedback here." }, headers);

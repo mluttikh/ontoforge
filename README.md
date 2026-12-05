@@ -45,6 +45,7 @@ GitHub Pages); the workflows do the rest. Live demo: https://mluttikh.github.io/
 | `fmt [--check]` | Rewrite Turtle canonically: same graph, same bytes, so diffs stay small |
 | `validate` | SHACL rules plus SKOS quality checks (duplicate names, loops, unknown links, orphans), reported in plain language; `--format github/markdown/json` |
 | `diff --base origin/main` | Summarise a change by term name, for pull-request comments |
+| `edit [TERM]` | Open the editor in your browser (tree, term form, table); saves to the project's files |
 | `build` / `serve` | Generate the static website (works from `file://` too) |
 | `build --preview-base origin/main` | Build a preview of proposed changes: a banner, a "what changed" page, badges and before/after on changed terms |
 | `pages publish/remove/url` | Put the website, or a pull request's preview under `preview/pr-N/`, on the `gh-pages` branch |
@@ -95,6 +96,32 @@ forms. Spam protection: a hidden trap field, a minimum fill-in time, only your o
 post, length limits, defused `@mentions`, and optional Cloudflare Turnstile. See
 `feedback-bot/README.md`; `node dev.mjs` runs it locally without any account.
 
+## The editor
+
+A form-based editor for people who don't want to see RDF, following the plan in the research report:
+
+- **Screens:** the module's terms as a tree with search; a form per term (name, synonyms, definition,
+  example, scope, broader and related terms with search-as-you-type, translations, status, links,
+  and the resulting Turtle for engineers); a table to change many terms at once; a list of changes.
+- **Checks while typing:** missing name or definition, duplicate names in a module, identifier
+  clashes, loops in the hierarchy, related terms in the same branch, malformed links. CI still runs
+  the full validation.
+- **Locally:** `termloom edit` serves it on `127.0.0.1` and writes straight into the files.
+- **On the website** (`<site>/edit/`, and *Edit this term* on every term page): people sign in with
+  GitHub; the first save creates their branch `edit/<user>-<time>`, every save is a commit on it,
+  and *Submit for review* opens a pull request, which gets the change summary, the checks and a
+  preview website. Sign-in uses an access token, or *Sign in with GitHub* through the feedback bot
+  (`feedback-bot/README.md`).
+- **Same bytes as `termloom fmt`:** the browser has its own Turtle writer
+  (`src/termloom/editor/turtle.js`), tested against the Python formatter on every file, so saves
+  never fail the format check. Files the editor can't represent (blank nodes, such as SHACL shapes)
+  stay read-only.
+- **No lost work:** forms load the latest version of a file, and a save is refused if someone
+  changed the term in the meantime. Opening and saving a term without changes changes nothing.
+
+Not yet: editing module settings, moving terms between modules, deleting terms (deprecate them
+instead), and contributions from people without write access (forks).
+
 ## Review campaigns
 
 A steward asks experts to check a set of terms by a deadline. Add `reviews/<name>.yaml`:
@@ -126,9 +153,9 @@ Push it, and:
 
 ```bash
 uv sync && uv run pytest
-(cd src/termloom/templates/project/feedback-bot && node --test)
+(cd src/termloom/templates/project/feedback-bot && node --test)   # the Python tests also run the editor's JS
 ```
 
 ## Roadmap
 
-Next step from the report: the browser-based editor (concept pages, grid, tree) writing to the same files.
+Next steps from the report: contributions through forks for people without write access, module settings and drag-and-drop in the editor, then AI suggestions (definitions, parents for unplaced terms) and the later maturity stages (metadata fields, ontology classes).

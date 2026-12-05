@@ -112,6 +112,15 @@ bot's outgoing addresses to the app. Step-by-step instructions are in `feedback-
 runs on Cloudflare Workers, but is a standard web request handler that also runs on platforms your
 company allows (a container with Node.js, Deno, Bun).
 
+## The editor on the website
+
+The editor at `<site>/edit/` talks to the GitHub API from the browser with the signed-in person's
+own token, so it works on every host (including Enterprise Server, whose API allows this) and needs
+no server of its own. People need write access to the repository; their saves go to their own
+`edit/<user>-<time>` branch, never to `main`. With an IP allow list, the editor only works from
+allowed networks, like GitHub itself. If personal access tokens are restricted, offer
+*Sign in with GitHub* through the feedback bot's GitHub App (see `feedback-bot/README.md`).
+
 ## Checklist for the GitHub administrators
 
 `termloom doctor` checks most of these.
@@ -124,4 +133,5 @@ company allows (a container with Node.js, Deno, Bun).
   runners whose addresses are on the list.
 - If installing from the internet is blocked: termloom in the internal package index, and
   `PIP_INDEX_URL` and `TERMLOOM_SPEC` set as organisation variables.
-- For the feedback bot: a GitHub App with *Issues: read and write*, installed on the repository.
+- For the feedback bot: a GitHub App with *Issues: read and write*, installed on the repository; for
+  *Sign in with GitHub* in the editor also *Contents* and *Pull requests: read and write*.

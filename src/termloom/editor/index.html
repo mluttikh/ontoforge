@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Editor</title>
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="stylesheet" href="editor.css">
+<script type="module" src="app.js"></script>
+</head>
+<body class="ed">
+<header class="ed-top">
+  <a class="brand" id="ed-title" href="../index.html">Editor</a>
+  <span class="ed-pill" id="ed-mode" hidden></span>
+  <span class="ed-spacer"></span>
+  <button type="button" class="ed-btn" id="ed-changes" hidden>Changes <span class="ed-count">0</span></button>
+  <span class="ed-user" id="ed-user"></span>
+</header>
+<div class="ed-notice" id="ed-notice" role="status" hidden></div>
+<div class="ed-main">
+  <aside class="ed-side" aria-label="Terms">
+    <label class="ed-module">Module <select id="ed-module"></select></label>
+    <input id="ed-search" type="search" placeholder="Find a term…" autocomplete="off" aria-label="Find a term">
+    <div class="ed-side-actions">
+      <button type="button" class="ed-btn" id="ed-new">+ New term</button>
+      <button type="button" class="ed-btn" id="ed-table">Table view</button>
+    </div>
+    <nav id="ed-tree" class="ed-tree"></nav>
+  </aside>
+  <main id="ed-content" class="ed-content"><p class="muted">Loading the vocabulary…</p></main>
+</div>
+<dialog id="ed-dialog" class="ed-dialog"></dialog>
+<div class="ed-toast" id="ed-toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

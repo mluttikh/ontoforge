@@ -1,0 +1,151 @@
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from termloom.config import load_config
+from termloom.fmt import format_text
+from termloom.project import iter_ttl_files
+
+ROOT = Path(__file__).parent.parent
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+
+
+def run_js(config, files, edits=()):
+    payload = {"prefixes": config.all_prefixes(), "languages": config.languages, "files": files, "edits": list(edits)}
+    r = subprocess.run(["node", str(ROOT / "tests" / "js" / "turtle_parity.mjs")], input=json.dumps(payload),
+                       capture_output=True, text=True, check=True)
+    return json.loads(r.stdout)
+
+
+@pytest.mark.parametrize("which", ["demo", "test-project"])
+def test_browser_formatter_matches_termloom_fmt(which, project_dir):
+    root = ROOT / "examples" / "acme-logistics" if which == "demo" else project_dir
+    config = load_config(root)
+    files = {str(p.relative_to(root)): p.read_text(encoding="utf-8") for p in iter_ttl_files(root)}
+    result = run_js(config, files)["files"]
+    editable = 0
+    for path, text in files.items():
+        if "error" in result[path]:
+            assert "blank nodes" in result[path]["error"], (path, result[path]["error"])
+            continue
+        editable += 1
+        assert result[path]["text"] == format_text(config, text), path
+    assert editable >= len(files) - 2
+
+
+def test_browser_edits_are_canonical(config):
+    b = config.base_iri
+    skos = "http://www.w3.org/2004/02/skos/core#"
+    tricky = ['He said "hi" \\ bye', "two\nlines", "tab\there", "emoji 😀 and ﬁ ligature", "Ünïcode", ""]
+    triples = [
+        [{"iri": b + "new-term"}, {"iri": "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"}, {"iri": skos + "Concept"}],
+        [{"iri": b + "new-term"}, {"iri": skos + "inScheme"}, {"iri": b + "fleet"}],
+        [{"iri": b + "new-term"}, {"iri": skos + "broader"}, {"iri": b + "truck"}],
+        [{"iri": b + "new-term"}, {"iri": skos + "broader"}, {"iri": b + "has space"}],
+        [{"iri": b + "new-term"}, {"iri": "http://www.w3.org/2002/07/owl#deprecated"},
+         {"lit": "true", "dt": "http://www.w3.org/2001/XMLSchema#boolean"}],
+        [{"iri": b + "new-term"}, {"iri": "http://purl.org/dc/terms/created"},
+         {"lit": "2027-01-05", "dt": "http://www.w3.org/2001/XMLSchema#date"}],
+        [{"iri": b + "new-term"}, {"iri": "http://example.org/custom#prop"}, {"lit": "x"}],
+    ]
+    for i, text in enumerate(tricky):
+        triples.append([{"iri": b + "new-term"}, {"iri": skos + "altLabel"}, {"lit": text, "lang": ["en", "nl", "de"][i % 3]}])
+    out = run_js(config, {}, [triples])["edits"][0]
+    assert out == format_text(config, out)
+    assert '"""two\nlines"""@nl' in out and "<https://example.org/test/has space>" in out
+
+
+def test_files_with_blank_nodes_are_refused(config, project_dir):
+    shapes = next(p for p in iter_ttl_files(project_dir) if "shapes" in p.parts)
+    result = run_js(config, {"shapes": shapes.read_text()})["files"]["shapes"]
+    assert "blank nodes" in result["error"]
+
+
+def test_opening_and_saving_a_term_changes_nothing():
+    from termloom.editing import settings, snapshot
+
+    config = load_config(ROOT / "examples" / "acme-logistics")
+    payload = {"settings": settings(config, "local"), "files": snapshot(config)["files"]}
+    r = subprocess.run(["node", str(ROOT / "tests" / "js" / "model_roundtrip.mjs")], input=json.dumps(payload),
+                       capture_output=True, text=True, check=True)
+    result = json.loads(r.stdout)
+    assert result["terms"] == 39
+    assert result["differences"] == []
+
+
+@pytest.fixture
+def local_server(config):
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    from termloom.editing import LocalEditor, make_handler
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), None)
+    port = server.server_address[1]
+    server.RequestHandlerClass = make_handler(LocalEditor(config), port)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{port}"
+    server.shutdown()
+    server.server_close()
+
+
+def call(url, method="GET", body=None, headers=None):
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Content-Type": "application/json", **(headers or {})})
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"null")
+
+
+def test_local_editor_reads_and_writes_term_files(local_server, config):
+    from termloom.editing import blob_sha
+
+    status, settings = call(local_server + "/edit/settings.json")
+    assert status == 200 and settings["mode"] == "local" and settings["modules"][0]["id"] == "fleet"
+    status, snap = call(local_server + "/edit/snapshot.json")
+    path = next(p for p in snap["files"] if p.endswith("/truck.ttl"))
+    status, f = call(local_server + "/edit/api/file?path=" + path)
+    assert f["exists"] and f["sha"] == blob_sha(f["text"].encode())
+
+    new = f["text"].replace('"lorry"@en', '"heavy goods vehicle"@en,\n        "lorry"@en')
+    ok = {"X-Termloom": "1"}
+    assert call(local_server + "/edit/api/file", "PUT", {"path": path, "text": new, "sha": "0" * 40}, ok)[0] == 409
+    status, result = call(local_server + "/edit/api/file", "PUT", {"path": path, "text": new, "sha": f["sha"]}, ok)
+    assert status == 200, result
+    assert (config.root / path).read_text() == new and result["issues"] == []
+
+    messy = new.replace(" ;\n    ", " ;\n  ")
+    status, result = call(local_server + "/edit/api/file", "PUT", {"path": path, "text": messy, "sha": result["sha"]}, ok)
+    assert status == 500 and "differs from 'termloom fmt'" in result["message"]
+
+
+def test_local_editor_refuses_other_files_and_sites(local_server):
+    ok = {"X-Termloom": "1"}
+    for path in ("ontology.yaml", "../../etc/passwd.ttl", "shapes/vocabulary.ttl"):
+        assert call(local_server + "/edit/api/file", "PUT", {"path": path, "text": "", "sha": None}, ok)[0] == 403
+        assert call(local_server + "/edit/api/file?path=" + path)[0] == 403
+    # Without the header that other websites can't send, nothing is written.
+    assert call(local_server + "/edit/api/file", "PUT", {"path": "x.ttl", "text": "", "sha": None})[0] == 403
+    # A different host name (DNS rebinding) is refused.
+    assert call(local_server + "/edit/settings.json", headers={"Host": "evil.example"})[0] == 403
+    assert call(local_server + "/edit/../../ontology.yaml")[0] == 404
+
+
+def test_website_includes_the_editor(project_dir, tmp_path):
+    from termloom.project import load_project
+    from termloom.site import SiteBuilder
+
+    out = tmp_path / "site"
+    SiteBuilder(load_project(load_config(project_dir)), out).build()
+    settings = json.loads((out / "edit" / "settings.json").read_text())
+    assert settings["mode"] == "github" and settings["github"]["repo"] == "acme/test-vocab"
+    assert any(p.endswith("truck.ttl") for p in json.loads((out / "edit" / "snapshot.json").read_text())["files"])
+    assert 'href="../edit/#term=truck"' in (out / "c" / "truck.html").read_text()

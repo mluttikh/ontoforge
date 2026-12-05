@@ -8,7 +8,8 @@ files, one term per file, and published as a website where anyone can browse it 
 ## For domain experts
 
 Open the website, find a term and use the buttons **Comment**, **Suggest a change** or
-**Propose a narrower term**. No technical knowledge is needed.
+**Propose a narrower term**. No technical knowledge is needed. If you may change the vocabulary
+yourself, use **Edit this term** on a term's page.
 
 A **review** asks you to check a set of terms: open it from *Reviews* on the website and click
 **Looks good** or **Needs a change** for each term.
@@ -22,7 +23,16 @@ termloom add --module <id> --label "Term" --definition "..."
 termloom import-csv glossary.csv --module <id>
 termloom fmt && termloom validate
 termloom serve                  # build the website and open it locally
+termloom edit                   # open the editor; changes are saved to the files here
 ```
+
+**The editor.** `termloom edit` opens an editor in your browser: the terms of each module as a tree,
+a form per term (name, synonyms, definition, place in the hierarchy, translations, status, links) and
+a table to change many terms at once. It writes the same files as `termloom fmt`.
+
+The website has the same editor at `<site>/edit/`, for people without Python or Git: they sign in
+with GitHub, each save is stored on their own branch, and *Submit for review* opens a pull request,
+with the usual checks and preview website. They need write access to the repository.
 
 To ask experts to review terms, add a file `reviews/<name>.yaml` and push it:
 

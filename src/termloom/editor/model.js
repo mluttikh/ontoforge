@@ -1,0 +1,268 @@
+// The vocabulary as the editor sees it: files parsed into triples, an index of terms, and the mapping
+// between a term's triples and the edit form. Mirrors termloom's conventions (src/termloom/authoring.py):
+// one term per file, only skos:broader stored, skos:topConceptOf when a term has no broader term,
+// status as an ADMS status, owl:deprecated true for deprecated terms.
+
+import { NS, iri, lit, parse, serialize, prefixesFor, termKey, compareStrings } from "./turtle.js";
+
+const SKOS = (n) => NS.skos + n;
+const RDF_TYPE = NS.rdf + "type";
+const STATUS = NS.adms + "status";
+const DEPRECATED = NS.owl + "deprecated";
+const REPLACED_BY = NS.dcterms + "isReplacedBy";
+const SEE_ALSO = NS.rdfs + "seeAlso";
+const BOOLEAN = NS.xsd + "boolean";
+
+export const LINK_KINDS = {
+  [SEE_ALSO]: "See also",
+  [SKOS("exactMatch")]: "Same as",
+  [SKOS("closeMatch")]: "Close match",
+  [SKOS("broadMatch")]: "Broader match",
+  [SKOS("narrowMatch")]: "Narrower match",
+  [SKOS("relatedMatch")]: "Related match",
+};
+const TEXT_FIELDS = { labels: SKOS("prefLabel"), definitions: SKOS("definition"), scopeNotes: SKOS("scopeNote"), examples: SKOS("example") };
+// Everything the form manages; any other triple of the term is kept as it is.
+const MANAGED = new Set([
+  ...Object.values(TEXT_FIELDS), SKOS("altLabel"), SKOS("broader"), SKOS("related"), SKOS("topConceptOf"),
+  STATUS, DEPRECATED, REPLACED_BY, ...Object.keys(LINK_KINDS),
+]);
+
+export function slugify(text) {
+  return text.normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^\x00-\x7f]/g, "")
+    .replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "term";
+}
+
+export class Vocabulary {
+  /** settings: from settings.json; files: {path: text} */
+  constructor(settings, files) {
+    this.s = settings;
+    this.statusByIri = Object.fromEntries(Object.entries(settings.statuses).map(([k, v]) => [v, k]));
+    this.files = new Map();
+    for (const [path, text] of Object.entries(files)) this.setFile(path, text, false);
+    this.reindex();
+  }
+
+  setFile(path, text, reindex = true) {
+    if (text === null) {
+      this.files.delete(path);
+    } else {
+      try {
+        const { prefixes, triples } = parse(text);
+        this.files.set(path, { text, prefixes, triples, error: "" });
+      } catch (e) {
+        this.files.set(path, { text, prefixes: {}, triples: [], error: e.message });
+      }
+    }
+    if (reindex) this.reindex();
+  }
+
+  moduleOfPath(path) {
+    return this.s.modules.find((m) => path.startsWith(m.path + "/")) || null;
+  }
+
+  reindex() {
+    this.terms = new Map(); // iri -> {iri, id, path, module, labels, broader, status, definition, synonyms}
+    for (const [path, f] of this.files) {
+      const module = this.moduleOfPath(path);
+      const subjects = new Set(f.triples.filter(([, p, o]) => p.v === RDF_TYPE && o.v === SKOS("Concept")).map(([s]) => s.v));
+      for (const s of subjects) {
+        const mine = f.triples.filter(([x]) => x.v === s);
+        const texts = (p) => mine.filter(([, q, o]) => q.v === p && o.t === "lit");
+        const iris = (p) => mine.filter(([, q, o]) => q.v === p && o.t === "iri").map(([, , o]) => o.v);
+        this.terms.set(s, {
+          iri: s,
+          id: s.startsWith(this.s.baseIri) ? s.slice(this.s.baseIri.length) : s,
+          path,
+          module: module ? module.id : "",
+          labels: Object.fromEntries(texts(SKOS("prefLabel")).map(([, , o]) => [o.lang || "", o.v])),
+          synonyms: texts(SKOS("altLabel")).map(([, , o]) => o.v),
+          definition: (texts(SKOS("definition")).find(([, , o]) => (o.lang || "") === this.s.defaultLanguage) || [, , { v: "" }])[2].v,
+          broader: iris(SKOS("broader")),
+          status: this.statusByIri[iris(STATUS)[0]] || "",
+          editable: !f.error,
+        });
+      }
+    }
+    this.children = new Map();
+    for (const t of this.terms.values()) {
+      for (const b of t.broader) {
+        if (!this.children.has(b)) this.children.set(b, []);
+        this.children.get(b).push(t.iri);
+      }
+    }
+  }
+
+  label(iriValue, lang = this.s.defaultLanguage) {
+    const t = this.terms.get(iriValue);
+    if (!t) return iriValue.startsWith(this.s.baseIri) ? iriValue.slice(this.s.baseIri.length) : iriValue;
+    return t.labels[lang] || t.labels[this.s.defaultLanguage] || t.labels[""] || Object.values(t.labels)[0] || t.id;
+  }
+
+  sortByLabel(iris) {
+    return [...iris].sort((a, b) => compareStrings(this.label(a).toLowerCase(), this.label(b).toLowerCase()));
+  }
+
+  /** Top terms of a module: terms without a broader term inside the vocabulary. */
+  roots(moduleId) {
+    const inModule = [...this.terms.values()].filter((t) => t.module === moduleId);
+    return this.sortByLabel(inModule.filter((t) => !t.broader.some((b) => this.terms.has(b))).map((t) => t.iri));
+  }
+
+  childrenOf(iriValue) {
+    return this.sortByLabel(this.children.get(iriValue) || []);
+  }
+
+  ancestors(iriValue, broaderOverride = null) {
+    const seen = new Set();
+    const stack = [...(broaderOverride || this.terms.get(iriValue)?.broader || [])];
+    while (stack.length) {
+      const n = stack.pop();
+      if (seen.has(n)) continue;
+      seen.add(n);
+      stack.push(...(this.terms.get(n)?.broader || []));
+    }
+    return seen;
+  }
+
+  search(query, limit = 30) {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const hits = [];
+    for (const t of this.terms.values()) {
+      const names = [...Object.values(t.labels), ...t.synonyms];
+      const best = Math.min(...names.map((n) => {
+        const s = n.toLowerCase();
+        return s === q ? 0 : s.startsWith(q) ? 1 : s.includes(q) ? 2 : 9;
+      }), t.id.includes(q) ? 3 : 9);
+      if (best < 9) hits.push([best, t.iri]);
+    }
+    hits.sort((a, b) => a[0] - b[0] || compareStrings(this.label(a[1]), this.label(b[1])));
+    return hits.slice(0, limit).map((h) => h[1]);
+  }
+
+  /** Path for a new term file. */
+  pathFor(moduleId, id) {
+    const m = this.s.modules.find((x) => x.id === moduleId);
+    return `${m.path}/${id}.ttl`;
+  }
+
+  // -- the edit form ---------------------------------------------------------------------------
+
+  /** Form values for term `iriValue` from the triples of its file. */
+  toForm(iriValue, triples, moduleId) {
+    const mine = triples.filter(([s]) => s.v === iriValue);
+    const form = {
+      iri: iriValue, module: moduleId, labels: {}, synonyms: {}, definitions: {}, scopeNotes: {}, examples: {},
+      broader: [], related: [], status: "", replacedBy: "", links: [],
+    };
+    for (const [, p, o] of mine) {
+      const lang = o.lang || "";
+      for (const [field, pred] of Object.entries(TEXT_FIELDS)) {
+        if (p.v === pred && o.t === "lit") form[field][lang] = o.v;
+      }
+      if (p.v === SKOS("altLabel") && o.t === "lit") (form.synonyms[lang] ||= []).push(o.v);
+      if (p.v === SKOS("broader") && o.t === "iri") form.broader.push(o.v);
+      if (p.v === SKOS("related") && o.t === "iri") form.related.push(o.v);
+      if (p.v === STATUS && o.t === "iri") form.status = this.statusByIri[o.v] || o.v;
+      if (p.v === REPLACED_BY && o.t === "iri") form.replacedBy = o.v;
+      if (p.v in LINK_KINDS && o.t === "iri") form.links.push({ kind: p.v, url: o.v });
+    }
+    for (const list of Object.values(form.synonyms)) list.sort(compareStrings);
+    return form;
+  }
+
+  /** A new, empty form for a term in `moduleId`. */
+  newForm(moduleId, broader = []) {
+    return {
+      iri: "", isNew: true, module: moduleId, labels: {}, synonyms: {}, definitions: {}, scopeNotes: {}, examples: {},
+      broader, related: [], status: "draft", replacedBy: "", links: [],
+    };
+  }
+
+  /** The file's new triples after applying `form` to term `form.iri`; other triples are kept. */
+  applyForm(triples, form) {
+    const s = iri(form.iri);
+    const scheme = this.s.baseIri + form.module;
+    const keep = triples.filter(([x, p]) => x.v !== form.iri || !MANAGED.has(p.v));
+    const out = [...keep];
+    const add = (p, o) => out.push([s, iri(p), o]);
+    if (!keep.some(([x, p]) => x.v === form.iri && p.v === RDF_TYPE)) add(RDF_TYPE, iri(SKOS("Concept")));
+    if (!keep.some(([x, p]) => x.v === form.iri && p.v === SKOS("inScheme"))) add(SKOS("inScheme"), iri(scheme));
+    for (const [field, pred] of Object.entries(TEXT_FIELDS)) {
+      for (const [lang, value] of Object.entries(form[field])) {
+        if (value && value.trim()) add(pred, lit(value.trim(), lang));
+      }
+    }
+    for (const [lang, values] of Object.entries(form.synonyms)) {
+      for (const v of values) if (v.trim()) add(SKOS("altLabel"), lit(v.trim(), lang));
+    }
+    for (const b of form.broader) add(SKOS("broader"), iri(b));
+    if (!form.broader.length) add(SKOS("topConceptOf"), iri(scheme));
+    for (const r of form.related) add(SKOS("related"), iri(r));
+    if (form.status) add(STATUS, iri(this.s.statuses[form.status] || form.status));
+    if (form.status === "deprecated") add(DEPRECATED, lit("true", "", BOOLEAN));
+    if (form.replacedBy) add(REPLACED_BY, iri(form.replacedBy));
+    for (const { kind, url } of form.links) if (url.trim()) add(kind, iri(url.trim()));
+    return out;
+  }
+
+  /** Canonical Turtle for a file, as `termloom fmt` writes it. */
+  write(triples, filePrefixes = {}) {
+    return serialize(triples, prefixesFor(this.s.prefixes, filePrefixes), this.s.languages);
+  }
+
+  // -- checks while editing (CI runs the full validation) ----------------------------------------
+
+  check(form, id) {
+    const problems = [];
+    const lang = this.s.defaultLanguage;
+    const name = (form.labels[lang] || "").trim();
+    const err = (field, message) => problems.push({ level: "error", field, message });
+    const warn = (field, message) => problems.push({ level: "warning", field, message });
+    if (!name) err("label", "Give the term a name.");
+    if (form.isNew) {
+      if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(id || "")) err("id", "The identifier may only contain letters, digits, dashes, dots and underscores.");
+      else if (this.terms.has(this.s.baseIri + id)) err("id", `There is already a term with the identifier "${id}".`);
+    }
+    for (const [l, label] of Object.entries(form.labels)) {
+      const clash = [...this.terms.values()].find((t) => t.iri !== form.iri && t.module === form.module &&
+        (t.labels[l] || "").trim().toLowerCase() === label.trim().toLowerCase() && label.trim());
+      if (clash) err("label", `"${label}" is already the name of another term in this module.`);
+    }
+    if (!(form.definitions[lang] || "").trim()) warn("definition", "Add a definition: one or two sentences saying what it is.");
+    const self = form.iri || this.s.baseIri + id;
+    if (form.broader.includes(self)) err("broader", "A term can't be its own broader term.");
+    else if (this.ancestors(self, form.broader).has(self)) err("broader", "This would make a loop in the hierarchy.");
+    for (const b of form.broader) if (!this.terms.has(b)) err("broader", `Unknown broader term: ${b}`);
+    const ancestors = this.ancestors(self, form.broader);
+    for (const r of form.related) {
+      if (ancestors.has(r) || this.ancestors(r).has(self)) warn("related", `${this.label(r)} is in the same branch; use "related" only for terms in other branches.`);
+    }
+    if (form.status === "deprecated" && !form.replacedBy) warn("replacedBy", "Say which term replaces this one, if any.");
+    for (const { url } of form.links) {
+      if (url.trim() && !/^https?:\/\/\S+$/.test(url.trim())) err("links", `Not a web address: ${url}`);
+    }
+    return problems;
+  }
+
+  /** What changed between two forms, for commit messages and the changes list. */
+  static describe(before, after, lang) {
+    if (!before) return "added";
+    const fields = [];
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const names = { labels: "name", synonyms: "synonyms", definitions: "definition", scopeNotes: "scope note", examples: "example",
+      broader: "broader term", related: "related terms", status: "status", replacedBy: "replacement", links: "links" };
+    for (const [k, label] of Object.entries(names)) {
+      if (!same(norm(before[k]), norm(after[k]))) fields.push(label);
+    }
+    return fields.join(", ");
+    function norm(v) {
+      if (Array.isArray(v)) return [...v].map((x) => (typeof x === "object" ? JSON.stringify(x) : x)).sort();
+      if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).filter(([, x]) => (Array.isArray(x) ? x.length : x)).sort());
+      return v;
+    }
+  }
+}
+
+export { termKey };

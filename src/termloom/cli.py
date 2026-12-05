@@ -172,6 +172,21 @@ def cmd_serve(args) -> int:
     return 0
 
 
+def cmd_edit(args) -> int:
+    from .editing import serve
+
+    cfg = _config(args)
+    if not cfg.modules:
+        print("Error: this project has no modules yet. Add one with 'termloom add-module'.", file=sys.stderr)
+        return 2
+    try:
+        serve(cfg, port=args.port, open_browser=not args.no_browser, term=args.term or "")
+    except OSError as exc:
+        print(f"Error: could not start the editor on port {args.port}: {exc}. Try --port.", file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_triage(args) -> int:
     from .project import load_project
     from .triage import apply_triage, triage
@@ -405,6 +420,12 @@ def build_parser() -> argparse.ArgumentParser:
             s.add_argument("--port", type=int, default=8000)
             s.add_argument("--no-browser", action="store_true")
         s.set_defaults(func=func)
+
+    s = sub.add_parser("edit", help="open the editor in your browser; changes are saved to the project's files")
+    s.add_argument("term", nargs="?", help="open this term (its id)")
+    s.add_argument("--port", type=int, default=8001)
+    s.add_argument("--no-browser", action="store_true")
+    s.set_defaults(func=cmd_edit)
 
     s = sub.add_parser("pages", help="publish the website or a pull-request preview to the gh-pages branch")
     s.add_argument("action", choices=["publish", "remove", "url", "mode"])

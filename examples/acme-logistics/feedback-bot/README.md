@@ -63,6 +63,28 @@ The bot is a standard web request handler (`handle(request, env)` in `worker.js`
 run on other platforms your company allows, such as a container with `node dev.mjs`, Deno or Bun;
 pass the same settings as environment variables.
 
+## Sign in with GitHub, for the editor (optional)
+
+The website has an editor at `<site>/edit/`. People who may change the repository can sign in there
+with an access token they create themselves; with this option they just click *Sign in with GitHub*.
+
+1. In the GitHub App from step 1 above (a GitHub App is required for this), add the repository
+   permissions **Contents: Read and write** and **Pull requests: Read and write**. The bot's own
+   tokens stay limited to issues; these permissions are only used on behalf of people who sign in,
+   and never go beyond what each person may do themselves. Organisation owners approve the change.
+2. Set the app's **Callback URL** to the bot's address followed by `/auth/callback`
+   (e.g. `https://....workers.dev/auth/callback`), and tick *Expire user authorization tokens*.
+3. *Generate a new client secret*, and copy the app's **Client ID**.
+4. Put `GITHUB_CLIENT_ID = "Iv1...."` in `wrangler.toml`, then:
+   ```bash
+   npx wrangler secret put GITHUB_CLIENT_SECRET
+   npx wrangler deploy
+   ```
+
+The editor finds the button by itself (through `feedback.endpoint`). Sign-in only works from the
+addresses in `ALLOWED_ORIGINS`; the token is handed to the editor in the part of the address after
+`#`, which browsers never send to any server, and is kept only in that browser tab.
+
 ## Spam protection
 
 - A hidden field that only bots fill in, and a minimum time to fill in the form. Bots get a normal

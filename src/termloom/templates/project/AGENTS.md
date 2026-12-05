@@ -9,6 +9,7 @@ Configuration is in `ontology.yaml`; the published website is generated from the
 - `vocab/<module>/<id>.ttl`: **one term per file**. The file name is the term's id.
 - `shapes/`: SHACL rules every term must satisfy.
 - `reviews/<name>.yaml`: review campaigns (title, deadline, reviewers, which terms).
+- Branches `edit/<user>-<time>` come from the browser editor (one commit per saved term).
 - `dist/`: generated output. Never edit it.
 
 ## Rules

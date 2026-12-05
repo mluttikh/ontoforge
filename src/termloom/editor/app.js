@@ -1,0 +1,745 @@
+// The termloom editor: browse a module's terms, edit one in a form or many in a table, and save.
+// Locally (`termloom edit`) saves go to the project's files; on the website they become commits on a
+// personal branch, and "Submit for review" opens a pull request.
+
+import { Vocabulary, LINK_KINDS, slugify } from "./model.js";
+import { LocalBackend, GitHubBackend, ConflictError } from "./backends.js";
+
+const $ = (sel) => document.querySelector(sel);
+const TOKEN_KEY = "termloom-editor-token";
+
+let S; // settings
+let V; // vocabulary
+let B = null; // backend, null while not signed in
+let canWrite = false;
+let changed = new Map(); // path -> status, files changed in this session
+let module = "";
+let editor = null; // the open form: { form, original, file, id, dirty }
+let suppressHash = false;
+let baseNotice = { text: "", error: false }; // what to show when no message is pending (e.g. "viewing only")
+
+// -- small helpers ------------------------------------------------------------------------------
+
+function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v === null || v === undefined) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "class") el.className = v;
+    else if (k === "dataset") Object.assign(el.dataset, v);
+    else if (k in el && typeof v !== "string") el[k] = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) el.append(c.nodeType ? c : String(c));
+  return el;
+}
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const langName = (l) => (S.languageNames || {})[l] || l;
+
+function toast(text) {
+  const t = $("#ed-toast");
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.hidden = true; }, 3000);
+}
+
+function notice(text, error = false) {
+  const n = $("#ed-notice");
+  n.replaceChildren(...(Array.isArray(text) ? text : [text || ""]));
+  n.className = "ed-notice" + (error ? " error" : "");
+  n.hidden = !text;
+}
+
+function termUrl(id) {
+  return S.siteUrl ? `${S.siteUrl}c/${id}.html` : `../c/${id}.html`;
+}
+
+// -- start ----------------------------------------------------------------------------------------
+
+async function main() {
+  S = await (await fetch("settings.json", { cache: "no-store" })).json();
+  const snapshot = await (await fetch("snapshot.json", { cache: "no-store" })).json();
+  V = new Vocabulary(S, snapshot.files);
+  document.title = `Editor · ${S.title}`;
+  $("#ed-title").textContent = `${S.title} · Editor`;
+  if (S.mode === "local") $("#ed-title").removeAttribute("href");
+  module = S.modules[0] ? S.modules[0].id : "";
+
+  const sel = $("#ed-module");
+  sel.replaceChildren(...S.modules.map((m) => h("option", { value: m.id }, m.title)));
+  sel.addEventListener("change", () => go(`module=${sel.value}`));
+  $("#ed-search").addEventListener("input", renderTree);
+  $("#ed-new").addEventListener("click", () => go(`new=${module}`));
+  $("#ed-table").addEventListener("click", () => go(`table=${module}`));
+  $("#ed-changes").addEventListener("click", showChanges);
+  window.addEventListener("hashchange", route);
+  window.addEventListener("beforeunload", (e) => { if (isDirty()) { e.preventDefault(); e.returnValue = ""; } });
+
+  await connect();
+  route();
+}
+
+async function connect() {
+  if (S.mode === "local") {
+    B = new LocalBackend(S);
+  } else {
+    const m = location.hash.match(/(?:^#|&)token=([^&]+)/);
+    if (m) {
+      sessionStorage.setItem(TOKEN_KEY, decodeURIComponent(m[1]));
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+    const token = sessionStorage.getItem(TOKEN_KEY);
+    B = token ? new GitHubBackend(S, token) : null;
+  }
+  if (!B) {
+    canWrite = false;
+    $("#ed-mode").hidden = true;
+    $("#ed-user").replaceChildren(h("button", { class: "ed-btn", type: "button", onclick: () => go("signin") }, "Sign in to edit"));
+    baseNotice = { text: "You are viewing the published vocabulary. Sign in with GitHub to make changes.", error: false };
+    notice(baseNotice.text);
+    return;
+  }
+  try {
+    const info = await B.start();
+    canWrite = info.canWrite;
+    const overlay = await B.overlay();
+    for (const [path, text] of Object.entries(overlay)) V.setFile(path, text, false);
+    V.reindex();
+    await refreshChanges();
+    $("#ed-mode").hidden = false;
+    $("#ed-mode").textContent = B.kind === "local" ? "Local files" : B.branch ? `Your changes: ${B.branch}` : "Signed in";
+    if (B.kind === "github") {
+      $("#ed-user").replaceChildren(`@${info.user} `, h("button", { class: "ed-btn link", type: "button", onclick: signOut }, "Sign out"));
+    }
+    baseNotice = { text: info.note || "", error: !canWrite };
+    notice(baseNotice.text, baseNotice.error);
+  } catch (e) {
+    if (B.kind === "github" && (e.status === 401 || e.status === 403)) {
+      sessionStorage.removeItem(TOKEN_KEY);
+      B = null;
+      notice("Your GitHub sign-in has expired or doesn't give access to this repository. Please sign in again.", true);
+      await connect();
+      return;
+    }
+    notice(`Could not connect: ${e.message}`, true);
+    canWrite = false;
+  }
+}
+
+function signOut() {
+  sessionStorage.removeItem(TOKEN_KEY);
+  location.hash = "";
+  location.reload();
+}
+
+async function refreshChanges() {
+  if (!B) return;
+  try {
+    changed = new Map((await B.changes()).map((f) => [f.path, f.status]));
+  } catch (e) {
+    changed = new Map();
+  }
+  const btn = $("#ed-changes");
+  btn.hidden = false;
+  btn.querySelector(".ed-count").textContent = String(changed.size);
+  if (B.kind === "github") $("#ed-mode").textContent = B.branch ? `Your changes: ${B.branch}` : "Signed in";
+  renderTree();
+}
+
+// -- routing ----------------------------------------------------------------------------------------
+
+function go(hash) {
+  if (location.hash.slice(1) === hash) route();
+  else location.hash = hash;
+}
+
+function isDirty() {
+  return !!(editor && editor.dirty);
+}
+
+let lastHash = "";
+function route() {
+  if (suppressHash) { suppressHash = false; return; }
+  const hash = location.hash.slice(1);
+  if (isDirty() && hash !== lastHash) {
+    suppressHash = true;
+    location.hash = lastHash;
+    notice([`You have unsaved changes to "${editor.form.labels[S.defaultLanguage] || "a new term"}". `,
+      h("button", { class: "ed-btn", type: "button", onclick: () => { notice(""); save(); } }, "Save"), " ",
+      h("button", { class: "ed-btn", type: "button", onclick: () => { editor.dirty = false; notice(""); go(hash); } }, "Discard changes")]);
+    return;
+  }
+  if (hash !== lastHash) notice(baseNotice.text, baseNotice.error);
+  lastHash = hash;
+  const params = Object.fromEntries(hash.split("&").filter(Boolean).map((kv) => kv.split("=").map(decodeURIComponent)));
+  editor = null;
+  if (params.module) setModule(params.module);
+  if (params.term) {
+    const t = V.terms.get(S.baseIri + params.term) || V.terms.get(params.term);
+    if (t && t.module) setModule(t.module);
+    return t ? openTerm(t.iri) : renderMessage("Term not found", `There is no term "${params.term}".`);
+  }
+  if (params.new) { setModule(params.new); return openNew(params.new, params.under ? [S.baseIri + params.under] : []); }
+  if (params.table) { setModule(params.table); return renderTable(params.table); }
+  if (params.signin !== undefined || hash === "signin") return renderSignIn();
+  renderWelcome();
+}
+
+function setModule(id) {
+  if (!S.modules.some((m) => m.id === id) || module === id) { renderTree(); return; }
+  module = id;
+  $("#ed-module").value = id;
+  renderTree();
+}
+
+// -- sidebar tree ---------------------------------------------------------------------------------
+
+const collapsed = new Set();
+
+function renderTree() {
+  const box = $("#ed-tree");
+  const q = $("#ed-search").value;
+  const current = editor && editor.form.iri;
+  const changedIris = new Set([...V.terms.values()].filter((t) => changed.has(t.path)).map((t) => t.iri));
+  const link = (iriValue) => {
+    const t = V.terms.get(iriValue);
+    const cls = [iriValue === current ? "current" : "", changedIris.has(iriValue) ? "changed" : ""].join(" ").trim();
+    return [h("a", { href: `#term=${encodeURIComponent(t.id)}`, class: cls || null, title: t.definition || null }, V.label(iriValue)),
+      t.status === "draft" ? h("span", { class: "draft" }, "draft") : null];
+  };
+  if (q.trim()) {
+    const hits = V.search(q);
+    box.replaceChildren(hits.length
+      ? h("ul", {}, hits.map((i) => h("li", {}, link(i), h("small", { class: "muted" }, " · " + (S.modules.find((m) => m.id === V.terms.get(i).module) || {}).title))))
+      : h("p", { class: "muted small" }, "No terms found."));
+    return;
+  }
+  const seen = new Set();
+  const branch = (iriValue, depth) => {
+    if (seen.has(iriValue)) return null;
+    seen.add(iriValue);
+    const kids = V.childrenOf(iriValue).filter((k) => V.terms.get(k).module === module);
+    const t = V.terms.get(iriValue);
+    const open = !collapsed.has(iriValue);
+    return h("li", { class: t.status === "deprecated" ? "deprecated" : null },
+      kids.length ? h("button", { class: "twisty", type: "button", "aria-label": open ? "Collapse" : "Expand",
+        onclick: () => { open ? collapsed.add(iriValue) : collapsed.delete(iriValue); renderTree(); } }, open ? "▼" : "▶") : null,
+      link(iriValue),
+      kids.length && open ? h("ul", {}, kids.map((k) => branch(k, depth + 1))) : null);
+  };
+  const roots = V.roots(module);
+  box.replaceChildren(roots.length ? h("ul", {}, roots.map((r) => branch(r, 0))) : h("p", { class: "muted small" }, "No terms yet."));
+  box.querySelector("a.current")?.scrollIntoView({ block: "nearest" });
+}
+
+// -- pages ------------------------------------------------------------------------------------------
+
+function renderMessage(title, text) {
+  $("#ed-content").replaceChildren(h("h1", {}, title), h("p", {}, text));
+}
+
+function renderWelcome() {
+  renderTree();
+  const counts = {};
+  for (const t of V.terms.values()) counts[t.module] = (counts[t.module] || 0) + 1;
+  $("#ed-content").replaceChildren(h("div", { class: "ed-welcome" },
+    h("h1", {}, "Edit the vocabulary"),
+    h("p", { class: "ed-sub" }, B && B.kind === "github"
+      ? "Pick a term on the left, or add a new one. Your changes are saved on your own branch; nothing changes in the official vocabulary until you submit them for review and a maintainer accepts them."
+      : "Pick a term on the left, or add a new one. Changes are saved straight into the project's files."),
+    h("div", { class: "cards" }, S.modules.map((m) => h("a", { class: "card", href: `#module=${m.id}` },
+      h("h3", {}, m.title), h("p", { class: "muted" }, `${counts[m.id] || 0} terms${m.steward ? ` · steward ${m.steward}` : ""}`))))));
+}
+
+function renderSignIn() {
+  const gh = S.github;
+  const tokenUrl = `${gh.webUrl}/settings/personal-access-tokens/new`;
+  const content = h("div", { class: "ed-signin" },
+    h("h1", {}, "Sign in to edit"),
+    h("p", {}, "Your changes are saved on GitHub, in your own copy of the vocabulary (a branch). When you're done, you submit them for review; a maintainer then accepts them into the official vocabulary."));
+  const loginBox = h("p", {}, h("span", { class: "muted" }, "Checking sign-in options…"));
+  content.append(loginBox);
+  const tokenInput = h("input", { class: "ed-input", type: "password", autocomplete: "off", placeholder: "github_pat_…", "aria-label": "Access token" });
+  content.append(h("details", { open: !S.feedbackEndpoint },
+    h("summary", {}, "Sign in with an access token"),
+    h("p", { class: "small" }, "Create a ", h("a", { href: tokenUrl, target: "_blank", rel: "noopener" }, "fine-grained access token"),
+      ` for the repository ${gh.repo} with the permissions `, h("strong", {}, "Contents: read and write"), " and ",
+      h("strong", {}, "Pull requests: read and write"), ", then paste it here. It is kept only in this browser tab."),
+    h("p", {}, tokenInput),
+    h("button", { class: "ed-btn primary", type: "button", onclick: async () => {
+      if (!tokenInput.value.trim()) return;
+      sessionStorage.setItem(TOKEN_KEY, tokenInput.value.trim());
+      await connect();
+      go("");
+    } }, "Sign in")));
+  $("#ed-content").replaceChildren(content);
+  if (S.feedbackEndpoint) {
+    fetch(S.feedbackEndpoint.replace(/\/+$/, "") + "/auth/config").then((r) => r.json()).then((c) => {
+      if (!c.enabled) throw new Error("off");
+      const back = location.href.split("#")[0];
+      loginBox.replaceChildren(h("a", { class: "ed-btn primary", href: `${S.feedbackEndpoint.replace(/\/+$/, "")}/auth/login?return=${encodeURIComponent(back)}` }, "Sign in with GitHub"));
+    }).catch(() => loginBox.replaceChildren());
+  } else loginBox.replaceChildren();
+}
+
+// -- the term form ----------------------------------------------------------------------------------
+
+async function openTerm(iriValue) {
+  const t = V.terms.get(iriValue);
+  renderTree();
+  $("#ed-content").replaceChildren(h("p", { class: "muted" }, `Loading ${V.label(iriValue)}…`));
+  let file;
+  try {
+    const live = B ? await B.read(t.path) : null;
+    const text = live ? live.text : V.files.get(t.path).text;
+    if (live && live.text !== V.files.get(t.path)?.text) { V.setFile(t.path, live.text); renderTree(); }
+    const parsed = V.files.get(t.path);
+    file = { path: t.path, sha: live ? live.sha : null, text, prefixes: parsed.prefixes, triples: parsed.triples, error: parsed.error };
+  } catch (e) {
+    return renderMessage("Could not load the term", e.message);
+  }
+  const form = V.toForm(iriValue, file.triples, t.module);
+  editor = { form, original: clone(form), file, id: t.id, dirty: false, readOnly: !canWrite || !!file.error };
+  renderForm();
+  if (file.error) notice(`This term's file can't be changed here: ${file.error}`, true);
+}
+
+function openNew(moduleId, broader) {
+  const form = V.newForm(moduleId, broader);
+  editor = { form, original: null, file: { path: "", sha: null, text: "", prefixes: {}, triples: [] }, id: "", idTouched: false, dirty: false, readOnly: !canWrite };
+  renderForm();
+}
+
+function markDirty() {
+  if (!editor) return;
+  editor.dirty = editor.original ? JSON.stringify(editor.form) !== JSON.stringify(editor.original) : true;
+  updateFormState();
+}
+
+
+function renderForm() {
+  const { form } = editor;
+  const lang = S.defaultLanguage;
+  const ro = editor.readOnly;
+  const name = form.labels[lang] || "";
+  const others = S.languages.filter((l) => l !== lang);
+  const moduleTitle = (S.modules.find((m) => m.id === form.module) || {}).title || form.module;
+
+  const text = (field, l, opts = {}) => {
+    const props = { class: "ed-input", value: form[field][l] || "", disabled: ro, name: `${field}-${l}`,
+      oninput: (e) => { form[field][l] = e.target.value; if (field === "labels" && l === lang && form.isNew && !editor.idTouched) { editor.id = slugify(e.target.value); idInput.value = editor.id; } markDirty(); } };
+    return opts.long ? h("textarea", { ...props, rows: opts.rows || 3 }, form[field][l] || "") : h("input", props);
+  };
+  const field = (label, hint, control, key) => h("label", { class: "ed-field", dataset: key ? { field: key } : {} }, h("span", {}, label), hint ? h("span", { class: "ed-hint" }, hint) : null, control);
+
+  const idInput = h("input", { class: "ed-input", value: editor.id, disabled: ro || !form.isNew, name: "id",
+    oninput: (e) => { editor.id = e.target.value.trim(); editor.idTouched = true; markDirty(); } });
+
+  const linkRows = h("div", {});
+  const drawLinks = () => {
+    linkRows.replaceChildren(...form.links.map((lk, i) => h("div", { class: "ed-link-row" },
+      h("select", { disabled: ro, onchange: (e) => { lk.kind = e.target.value; markDirty(); } },
+        Object.entries(LINK_KINDS).map(([k, v]) => h("option", { value: k, selected: k === lk.kind }, v))),
+      h("input", { class: "ed-input", type: "url", value: lk.url, placeholder: "https://…", disabled: ro, oninput: (e) => { lk.url = e.target.value; markDirty(); } }),
+      ro ? null : h("button", { class: "ed-btn link", type: "button", "aria-label": "Remove link", onclick: () => { form.links.splice(i, 1); drawLinks(); markDirty(); } }, "Remove"))));
+  };
+  drawLinks();
+
+  const statusHelp = { draft: "Still being worked on.", approved: "Agreed and ready to use.", deprecated: "No longer to be used.", withdrawn: "Taken back; it was never right." };
+  const replaced = h("div", { hidden: form.status !== "deprecated" },
+    field("Replaced by", "The term to use instead.", picker(form, "replacedBy", { single: true, ro }), "replacedBy"));
+
+  const source = h("pre", { class: "ed-source" });
+  const sourceBox = h("details", { class: "ed-section", ontoggle: updateFormState },
+    h("summary", {}, h("strong", {}, "Technical details")),
+    h("div", { class: "ed-grid2", style: "margin-top:12px" },
+      field("Identifier", form.isNew ? "Part of the term's web address; can't be changed later." : "Part of the term's web address.", idInput, "id"),
+      field("File", "", h("input", { class: "ed-input", value: editor.file.path || "(new file)", disabled: true }))),
+    h("span", { class: "ed-hint", style: "margin-top:10px" }, "The file as it will be saved (Turtle):"), source);
+  editor.source = source;
+  editor.sourceBox = sourceBox;
+
+  const problems = h("ul", { class: "ed-problems", "aria-live": "polite" });
+  editor.problemsEl = problems;
+  const saveBtn = h("button", { class: "ed-btn primary", type: "button", onclick: save, disabled: true }, form.isNew ? "Add term" : "Save");
+  const status = h("span", { class: "ed-status" });
+  editor.saveBtn = saveBtn;
+  editor.statusEl = status;
+
+  const view = form.isNew ? null : h("a", { href: termUrl(editor.id), target: "_blank", rel: "noopener", class: "small" }, "View on the website");
+  $("#ed-content").replaceChildren(h("form", { class: "ed-form", onsubmit: (e) => { e.preventDefault(); save(); } },
+    h("h1", {}, form.isNew ? `New term in ${moduleTitle}` : name || editor.id),
+    h("p", { class: "ed-sub" }, form.isNew ? "Fill in at least a name; a definition helps everyone." : [`${moduleTitle}`, view ? " · " : "", view]),
+    h("section", { class: "ed-section" }, h("h2", {}, "Name and meaning"),
+      field("Name", "The preferred name, as people in the domain say it.", text("labels", lang), "label"),
+      field("Other names", "Synonyms, abbreviations or spellings people also use. Press Enter after each.", chips(form, lang, ro), "synonyms"),
+      field("Definition", "One or two sentences: what kind of thing it is, and what makes it different.", text("definitions", lang, { long: true }), "definition"),
+      h("div", { class: "ed-grid2" },
+        field("Example", "", text("examples", lang, { long: true, rows: 2 })),
+        field("Scope", "When to use it, and when not.", text("scopeNotes", lang, { long: true, rows: 2 })))),
+    h("section", { class: "ed-section" }, h("h2", {}, "Place in the hierarchy"),
+      field("Broader term", "The more general term this one is a kind or part of. Leave empty for a top term.", picker(form, "broader", { ro }), "broader"),
+      field("Related terms", "Terms in other branches that are closely connected.", picker(form, "related", { ro }), "related")),
+    others.length ? h("section", { class: "ed-section" }, h("h2", {}, "Other languages"),
+      others.map((l) => h("div", { class: "ed-lang" }, h("h3", {}, langName(l)),
+        h("div", { class: "ed-grid2" }, field("Name", "", text("labels", l)), field("Other names", "", chips(form, l, ro))),
+        field("Definition", "", text("definitions", l, { long: true, rows: 2 }))))) : null,
+    h("section", { class: "ed-section" }, h("h2", {}, "Status and links"),
+      field("Status", "", h("select", { disabled: ro, name: "status", onchange: (e) => { form.status = e.target.value; replaced.hidden = form.status !== "deprecated"; hint.textContent = statusHelp[form.status] || ""; markDirty(); } },
+        Object.keys(S.statuses).map((k) => h("option", { value: k, selected: k === form.status }, k[0].toUpperCase() + k.slice(1)))), "status"),
+      h("p", { class: "ed-hint" }), replaced,
+      field("Links", "Web pages or terms in other vocabularies about the same thing.", linkRows, "links"),
+      ro ? null : h("button", { class: "ed-btn", type: "button", onclick: () => { form.links.push({ kind: Object.keys(LINK_KINDS)[0], url: "" }); drawLinks(); markDirty(); } }, "+ Add link")),
+    sourceBox,
+    problems,
+    ro ? h("p", { class: "muted" }, B ? "You can't change this term here." : ["Viewing only. ", h("a", { href: "#signin" }, "Sign in"), " to make changes."])
+      : h("div", { class: "ed-actions" }, saveBtn,
+        h("button", { class: "ed-btn", type: "button", onclick: discard }, form.isNew ? "Cancel" : "Undo changes"),
+        form.isNew ? null : h("button", { class: "ed-btn", type: "button", onclick: () => go(`new=${form.module}&under=${encodeURIComponent(editor.id)}`) }, "+ Narrower term"),
+        status)));
+  const hint = $(".ed-form .ed-hint:not(label .ed-hint)");
+  hint.textContent = statusHelp[form.status] || "";
+  updateFormState();
+  renderTree();
+}
+
+function updateFormState() {
+  if (!editor || !editor.saveBtn) return;
+  const problems = V.check(editor.form, editor.id).filter((p) => editor.dirty || p.level === "error" || !editor.form.isNew);
+  const shown = editor.dirty || editor.attempted ? problems : problems.filter((p) => p.level === "warning" && !editor.form.isNew);
+  editor.problemsEl.replaceChildren(...shown.map((p) => h("li", { class: p.level }, p.message)));
+  document.querySelectorAll(".ed-form [aria-invalid]").forEach((el) => el.removeAttribute("aria-invalid"));
+  for (const p of shown.filter((x) => x.level === "error")) {
+    document.querySelector(`.ed-form [data-field="${p.field}"] :is(input, textarea, select)`)?.setAttribute("aria-invalid", "true");
+  }
+  editor.saveBtn.disabled = !editor.dirty;
+  editor.statusEl.textContent = editor.dirty ? "Unsaved changes" : "";
+  if (editor.sourceBox.open) {
+    try {
+      editor.source.textContent = V.write(V.applyForm(editor.file.triples, { ...editor.form, iri: editor.form.iri || S.baseIri + (editor.id || "…") }), editor.file.prefixes);
+    } catch (e) {
+      editor.source.textContent = e.message;
+    }
+  }
+}
+
+function discard() {
+  if (!editor) return;
+  editor.dirty = false;
+  if (editor.form.isNew) go(`module=${editor.form.module}`);
+  else openTerm(editor.form.iri);
+}
+
+async function save() {
+  if (!editor || editor.readOnly || editor.saving) return;
+  editor.attempted = true;
+  const { form } = editor;
+  const problems = V.check(form, editor.id);
+  if (problems.some((p) => p.level === "error")) {
+    editor.dirty = true;
+    updateFormState();
+    editor.problemsEl.scrollIntoView({ block: "center" });
+    return;
+  }
+  const isNew = !!form.isNew;
+  const id = editor.id;
+  const iriValue = isNew ? S.baseIri + id : form.iri;
+  const path = isNew ? V.pathFor(form.module, id) : editor.file.path;
+  const target = { ...form, iri: iriValue };
+  const text = V.write(V.applyForm(editor.file.triples, target), editor.file.prefixes);
+  const name = form.labels[S.defaultLanguage] || id;
+  if (text === editor.file.text) {
+    editor.dirty = false;
+    updateFormState();
+    toast("Nothing to save.");
+    return;
+  }
+  const what = Vocabulary.describe(editor.original, form);
+  const message = isNew ? `Add term "${name}"` : `Change ${what || "details"} of "${name}"`;
+  editor.saving = true;
+  editor.saveBtn.disabled = true;
+  editor.statusEl.textContent = "Saving…";
+  try {
+    if (isNew && B.kind === "local" && await B.read(path)) throw new ConflictError(`A file ${path} already exists.`);
+    const result = await B.write(path, text, isNew ? null : editor.file.sha, message);
+    V.setFile(path, text);
+    editor.dirty = false;
+    editor.saving = false;
+    await refreshChanges();
+    toast(isNew ? `Added "${name}".` : `Saved "${name}".`);
+    if (result.issues && result.issues.length) {
+      notice([`Saved, but the checks found ${result.issues.length} problem(s): `, h("ul", {}, result.issues.map((i) => h("li", {}, i.message)))], result.issues.some((i) => i.severity === "error"));
+    } else notice("");
+    if (isNew) go(`term=${encodeURIComponent(id)}`);
+    else await openTerm(iriValue);
+  } catch (e) {
+    editor.saving = false;
+    if (e instanceof ConflictError) {
+      notice(e.message, true);
+      if (!isNew) { editor.dirty = false; await openTerm(form.iri); }
+      else updateFormState();
+      return;
+    }
+    editor.statusEl.textContent = "";
+    editor.saveBtn.disabled = false;
+    notice(`Could not save: ${e.message}`, true);
+  }
+}
+
+// -- form widgets --------------------------------------------------------------------------------------
+
+function chips(form, lang, ro) {
+  const list = (form.synonyms[lang] ||= []);
+  const box = h("div", { class: "ed-chips" });
+  const input = h("input", { type: "text", disabled: ro, placeholder: list.length ? "" : "Type a name and press Enter", "aria-label": `Other names (${langName(lang)})`,
+    onkeydown: (e) => {
+      if ((e.key === "Enter" || e.key === ";" || e.key === ",") && input.value.trim()) {
+        e.preventDefault();
+        add(input.value);
+      } else if (e.key === "Backspace" && !input.value && list.length) {
+        list.pop();
+        draw();
+        markDirty();
+      }
+    },
+    onblur: () => { if (input.value.trim()) add(input.value); } });
+  function add(v) {
+    for (const part of v.split(/[;]/).map((x) => x.trim()).filter(Boolean)) if (!list.includes(part)) list.push(part);
+    input.value = "";
+    draw();
+    markDirty();
+    input.focus();
+  }
+  function draw() {
+    box.replaceChildren(...list.map((s, i) => h("span", { class: "ed-chip" }, s,
+      ro ? null : h("button", { type: "button", "aria-label": `Remove ${s}`, onclick: () => { list.splice(i, 1); draw(); markDirty(); } }, "×"))), input);
+  }
+  draw();
+  return box;
+}
+
+/** Choose terms (broader, related, replacedBy) by typing part of their name. */
+function picker(form, key, { single = false, ro = false } = {}) {
+  const box = h("div", { class: "ed-chips" });
+  const values = () => (single ? (form[key] ? [form[key]] : []) : form[key]);
+  const input = h("input", { type: "text", disabled: ro, placeholder: "Type to find a term", autocomplete: "off", role: "combobox", "aria-expanded": "false" });
+  const menu = h("ul", { class: "ed-suggest", role: "listbox", hidden: true });
+  let hits = [];
+  let active = 0;
+  function set(list) {
+    if (single) form[key] = list[0] || "";
+    else form[key] = list;
+    draw();
+    markDirty();
+  }
+  function pick(iriValue) {
+    if (!values().includes(iriValue)) set(single ? [iriValue] : [...values(), iriValue]);
+    input.value = "";
+    closeMenu();
+    input.focus();
+  }
+  function closeMenu() {
+    menu.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+  }
+  function suggest() {
+    const self = form.iri || S.baseIri + (editor ? editor.id : "");
+    hits = V.search(input.value, 12).filter((i) => i !== self && !values().includes(i));
+    active = 0;
+    menu.replaceChildren(...hits.map((i, n) => h("li", { role: "option", class: n === active ? "active" : null, onmousedown: (e) => { e.preventDefault(); pick(i); } },
+      V.label(i), h("small", {}, (S.modules.find((m) => m.id === V.terms.get(i).module) || {}).title || ""))));
+    menu.hidden = !hits.length;
+    input.setAttribute("aria-expanded", String(!menu.hidden));
+  }
+  input.addEventListener("input", suggest);
+  input.addEventListener("blur", () => setTimeout(closeMenu, 100));
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (!hits.length) return;
+      e.preventDefault();
+      active = (active + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length;
+      [...menu.children].forEach((li, n) => li.classList.toggle("active", n === active));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (hits[active]) pick(hits[active]);
+    } else if (e.key === "Escape") closeMenu();
+    else if (e.key === "Backspace" && !input.value && values().length) set(values().slice(0, -1));
+  });
+  function draw() {
+    box.replaceChildren(...values().map((i) => h("span", { class: "ed-chip" },
+      V.terms.has(i) ? h("a", { href: `#term=${encodeURIComponent(V.terms.get(i).id)}` }, V.label(i)) : i,
+      ro ? null : h("button", { type: "button", "aria-label": `Remove ${V.label(i)}`, onclick: () => set(values().filter((x) => x !== i)) }, "×"))),
+    single && values().length ? null : input, menu);
+  }
+  draw();
+  return box;
+}
+
+// -- the table ---------------------------------------------------------------------------------------
+
+function renderTable(moduleId) {
+  renderTree();
+  const m = S.modules.find((x) => x.id === moduleId);
+  const lang = S.defaultLanguage;
+  const order = [];
+  const walk = (i, depth) => {
+    if (order.some((o) => o.iri === i)) return;
+    order.push({ iri: i, depth });
+    for (const k of V.childrenOf(i)) if (V.terms.get(k).module === moduleId) walk(k, depth + 1);
+  };
+  V.roots(moduleId).forEach((r) => walk(r, 0));
+  const names = [...V.terms.values()].map((t) => V.label(t.iri));
+  const datalist = h("datalist", { id: "ed-term-names" }, [...new Set(names)].sort().map((n) => h("option", { value: n })));
+  const rows = [];
+  const ro = !canWrite;
+  const saveBtn = h("button", { class: "ed-btn primary", type: "button", disabled: true, onclick: saveRows }, "Save changes");
+  const status = h("span", { class: "ed-status" });
+  const updateBtn = () => {
+    const n = rows.filter((r) => r.dirty).length;
+    saveBtn.disabled = !n;
+    saveBtn.textContent = n ? `Save ${n} change${n > 1 ? "s" : ""}` : "Save changes";
+    editor = n ? { dirty: true, form: { labels: { [lang]: `${n} row(s) in the table` } } } : null;
+  };
+  const tbody = h("tbody", {}, order.map(({ iri: i, depth }) => {
+    const t = V.terms.get(i);
+    const values = {
+      label: t.labels[lang] || "",
+      synonyms: V.toForm(i, V.files.get(t.path).triples, moduleId).synonyms[lang]?.join("; ") || "",
+      definition: t.definition,
+      broader: t.broader.map((b) => V.label(b)).join("; "),
+      status: t.status,
+    };
+    const row = { iri: i, t, values: { ...values }, start: values, dirty: false, tr: null, msg: h("div", { class: "ed-row-msg" }) };
+    const edit = (k) => (e) => { row.values[k] = e.target.value; row.dirty = JSON.stringify(row.values) !== JSON.stringify(row.start); row.tr.classList.toggle("dirty", row.dirty); updateBtn(); };
+    const cell = (k, opts = {}) => opts.long
+      ? h("textarea", { rows: 2, disabled: ro || !t.editable, oninput: edit(k), "aria-label": `${k} of ${V.label(i)}` }, values[k])
+      : h("input", { value: values[k], disabled: ro || !t.editable, oninput: edit(k), list: opts.list || null, "aria-label": `${k} of ${V.label(i)}` });
+    row.tr = h("tr", {},
+      h("td", { style: `padding-left:${6 + depth * 16}px` }, h("a", { href: `#term=${encodeURIComponent(t.id)}`, title: "Open in the form" }, "✎"), " ", cell("label")),
+      h("td", {}, cell("synonyms")),
+      h("td", { style: "width:36%" }, cell("definition", { long: true })),
+      h("td", {}, cell("broader", { list: "ed-term-names" })),
+      h("td", {}, h("select", { disabled: ro || !t.editable, onchange: edit("status"), "aria-label": `status of ${V.label(i)}` }, Object.keys(S.statuses).map((k) => h("option", { value: k, selected: k === values.status }, k)))),
+      );
+    row.tr.lastChild.append(row.msg);
+    rows.push(row);
+    return row.tr;
+  }));
+
+  async function saveRows() {
+    const todo = rows.filter((r) => r.dirty);
+    saveBtn.disabled = true;
+    let ok = 0;
+    for (const [n, r] of todo.entries()) {
+      status.textContent = `Saving ${n + 1} of ${todo.length}…`;
+      r.msg.textContent = "";
+      r.tr.classList.remove("failed");
+      try {
+        const live = await B.read(r.t.path);
+        const file = live ? live.text : V.files.get(r.t.path).text;
+        V.setFile(r.t.path, file, false);
+        const parsed = V.files.get(r.t.path);
+        const form = V.toForm(r.iri, parsed.triples, moduleId);
+        const before = clone(form);
+        form.labels[lang] = r.values.label.trim();
+        form.synonyms[lang] = r.values.synonyms.split(";").map((x) => x.trim()).filter(Boolean);
+        form.definitions[lang] = r.values.definition.trim();
+        form.status = r.values.status;
+        const broader = [];
+        for (const name of r.values.broader.split(";").map((x) => x.trim()).filter(Boolean)) {
+          const hit = [...V.terms.values()].find((t) => V.label(t.iri).toLowerCase() === name.toLowerCase());
+          if (!hit) throw new Error(`Unknown broader term "${name}".`);
+          broader.push(hit.iri);
+        }
+        form.broader = broader;
+        const errors = V.check(form, r.t.id).filter((p) => p.level === "error");
+        if (errors.length) throw new Error(errors.map((p) => p.message).join(" "));
+        const text = V.write(V.applyForm(parsed.triples, form), parsed.prefixes);
+        if (text !== file) {
+          await B.write(r.t.path, text, live ? live.sha : null, `Change ${Vocabulary.describe(before, form) || "details"} of "${form.labels[lang]}"`);
+          V.setFile(r.t.path, text, false);
+        }
+        r.dirty = false;
+        r.start = { ...r.values };
+        r.tr.classList.remove("dirty");
+        ok++;
+      } catch (e) {
+        r.tr.classList.add("failed");
+        r.msg.textContent = e.message;
+      }
+    }
+    V.reindex();
+    status.textContent = ok === todo.length ? `Saved ${ok} change${ok === 1 ? "" : "s"}.` : `Saved ${ok} of ${todo.length}; see the rows marked red.`;
+    updateBtn();
+    await refreshChanges();
+  }
+
+  editor = null;
+  $("#ed-content").replaceChildren(
+    h("h1", {}, `${m.title}: all terms`),
+    h("p", { class: "ed-sub" }, "Edit several terms at once. Separate several synonyms or broader terms with semicolons. ",
+      h("a", { href: `#module=${moduleId}` }, "Back")),
+    datalist,
+    h("div", { class: "ed-table-wrap" }, h("table", { class: "ed-table" },
+      h("thead", {}, h("tr", {}, ["Name", "Other names", "Definition", "Broader term", "Status"].map((x) => h("th", {}, x)))), tbody)),
+    ro ? h("p", { class: "muted" }, "Viewing only.") : h("div", { class: "ed-actions" }, saveBtn, status));
+}
+
+// -- changes and review ------------------------------------------------------------------------------
+
+async function showChanges() {
+  const dlg = $("#ed-dialog");
+  await refreshChanges();
+  const byPath = new Map([...V.terms.values()].map((t) => [t.path, t]));
+  const items = [...changed.entries()].map(([path, st]) => {
+    const t = byPath.get(path);
+    const label = t ? V.label(t.iri) : path;
+    return h("li", {}, t ? h("a", { href: `#term=${encodeURIComponent(t.id)}`, onclick: () => dlg.close() }, label) : label,
+      h("span", { class: "muted small" }, ` · ${st === "added" || st === "untracked" ? "new" : st === "removed" || st === "deleted" ? "removed" : "changed"}`));
+  });
+  const close = h("button", { class: "ed-btn", type: "button", onclick: () => dlg.close() }, "Close");
+  const parts = [h("h2", {}, "Your changes"), items.length ? h("ul", {}, items) : h("p", { class: "muted" }, "No changes yet.")];
+  if (B.kind === "local") {
+    parts.push(h("p", { class: "small muted" }, "These changes are in your project folder. Commit them with Git and open a pull request, as usual."));
+    parts.push(h("div", { class: "ed-actions" }, close));
+  } else if (B.pull) {
+    const preview = S.siteUrl ? `${S.siteUrl}preview/pr-${B.pull.number}/` : "";
+    parts.push(h("p", {}, "Submitted for review: ", h("a", { href: B.pull.url, target: "_blank", rel: "noopener" }, `${B.pull.title} (#${B.pull.number})`), ". New changes you save are added to it."));
+    if (preview) parts.push(h("p", {}, h("a", { href: preview, target: "_blank", rel: "noopener" }, "Preview website"), h("span", { class: "muted small" }, " (ready a few minutes after each change)")));
+    parts.push(h("div", { class: "ed-actions" }, close));
+  } else if (items.length) {
+    const modules = [...new Set([...changed.keys()].map((p) => V.moduleOfPath(p)?.title).filter(Boolean))];
+    const title = h("input", { class: "ed-input", value: `Changes to ${modules.join(" and ") || "the vocabulary"}` });
+    const body = h("textarea", { class: "ed-input", rows: 4, placeholder: "Why these changes? Sources, examples or discussions help the reviewers." });
+    const submit = h("button", { class: "ed-btn primary", type: "button", onclick: async () => {
+      submit.disabled = true;
+      submit.textContent = "Submitting…";
+      try {
+        const list = [...changed.entries()].map(([path, st]) => {
+          const t = byPath.get(path);
+          return `- ${st === "added" ? "New" : "Changed"}: ${t ? `**${V.label(t.iri)}** (\`${path}\`)` : `\`${path}\``}`;
+        }).join("\n");
+        await B.submit(title.value.trim() || "Vocabulary changes",
+          `${body.value.trim() ? body.value.trim() + "\n\n" : ""}${list}\n\n_Made with the termloom editor. The checks and a preview website follow in a few minutes._`);
+        await refreshChanges();
+        showChanges();
+      } catch (e) {
+        submit.disabled = false;
+        submit.textContent = "Submit for review";
+        notice(`Could not submit: ${e.message}`, true);
+      }
+    } }, "Submit for review");
+    parts.push(h("p", { class: "small" }, "When you're done, submit your changes. The maintainers review them, and the checks and a preview website show what changes."),
+      h("label", { class: "ed-field" }, h("span", {}, "Title"), title),
+      h("label", { class: "ed-field" }, h("span", {}, "Description"), h("span", { class: "ed-hint" }, "Optional."), body),
+      h("div", { class: "ed-actions" }, submit, close));
+  } else parts.push(h("div", { class: "ed-actions" }, close));
+  dlg.replaceChildren(...parts);
+  if (!dlg.open) dlg.showModal();
+}
+
+main().catch((e) => {
+  console.error(e);
+  notice(`The editor could not start: ${e.message}`, true);
+});
