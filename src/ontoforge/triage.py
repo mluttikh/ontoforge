@@ -49,8 +49,8 @@ def _from_title(project: LoadedProject, concepts: set, title: str) -> list[URIRe
         return []
     from rdflib.namespace import SKOS
 
-    return sorted(s for s, o in project.data.subject_objects(SKOS.prefLabel)
-                  if s in concepts and str(o).strip().casefold() == name)
+    return sorted({s for s, o in project.data.subject_objects(SKOS.prefLabel)
+                   if s in concepts and str(o).strip().casefold() == name})
 
 
 def triage(project: LoadedProject, body: str, title: str = "") -> TriageResult:

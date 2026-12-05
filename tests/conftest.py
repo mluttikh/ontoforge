@@ -10,7 +10,7 @@ CSV = """id,module,label,definition,broader,synonyms,related,status,label@nl
 vehicle,fleet,Vehicle,A machine that transports people or goods.,,conveyance,,approved,Voertuig
 truck,fleet,Truck,A large motor vehicle for transporting goods.,Vehicle,lorry,driver,approved,Vrachtwagen
 van,fleet,Van,A small motor vehicle for transporting goods.,vehicle,,,draft,Bestelbus
-driver,fleet,Driver,A person who operates a vehicle.,,,,approved,Chauffeur
+driver,fleet,Driver,A person who operates a vehicle.,,,,approved,Driver
 """
 
 

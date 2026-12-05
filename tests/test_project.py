@@ -93,6 +93,9 @@ def test_triage_falls_back_to_issue_title(config):
     assert triage(project, empty, title="[comment] truck").concept == "https://example.org/test/truck"
     assert triage(project, empty, title="[new term] under Truck").found
     assert not triage(project, empty, title="[comment] Spaceship").found
+    # a term with the same name in several languages is still one match
+    assert triage(project, empty, title="[comment] Driver").found
+    assert triage(project, empty, title="[change] Vrachtwagen").concept == "https://example.org/test/truck"
 
 
 def test_diff_against_git_revision(config):
