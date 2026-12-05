@@ -32,8 +32,10 @@ Open a term, send feedback, and watch the issue text appear in the first termina
      (on your own server or ghe.com, the same menu there).
      - Name: e.g. "Vocabulary feedback". Homepage URL: the website's address.
      - Webhook: switch *Active* off.
-     - Repository permissions: **Issues: Read and write** (Metadata: read-only is added
-       automatically). Nothing else.
+     - Repository permissions: **Issues: Read and write** and **Pull requests: Read and write**
+       (Metadata: read-only is added automatically). Nothing else. The pull-request permission lets
+       people say what they think of a proposed change on its preview: the bot adds their verdict as
+       a comment on the pull request. Without it, everything else works.
      - Where can it be installed: *Only on this account*.
      - Create it, note its **App ID**, and *Generate a private key* (a `.pem` file).
      - *Install App* → only select repositories → this repository. Organisation owners may need to
@@ -44,7 +46,8 @@ Open a term, send feedback, and watch the issue text appear in the first termina
 
    - **A fine-grained personal access token** (quicker for trying it out): Settings → Developer
      settings → Fine-grained tokens → Generate new token; only this repository; *Issues: Read and
-     write*. Organisations may need to approve it, or may not allow such tokens at all.
+     write* and *Pull requests: Read and write*. Organisations may need to approve it, or may not
+     allow such tokens at all.
 
 2. **Check `wrangler.toml`**: `GITHUB_REPO`, `GITHUB_API_URL`, `BASE_IRI` and `ALLOWED_ORIGINS`
    (the website's address without a path, e.g. `https://owner.github.io`; for a privately
@@ -98,13 +101,47 @@ addresses in `ALLOWED_ORIGINS`; the token is handed to the editor in the part of
   run `npx wrangler secret put TURNSTILE_SECRET` with its secret key, and put its site key in
   `ontology.yaml` under `feedback.turnstile_site_key`.
 
-The bot can only create and edit issues in one repository, so a leaked key or token can at worst
+The bot can only create issues and comments in one repository, so a leaked key or token can at worst
 create spam issues; revoke it on GitHub (generate a new app key, or a new token) and set the new one.
+
+## Email notifications
+
+Optional. People who send feedback from the website have no GitHub account, so GitHub can't tell them about
+replies. With notifications on, the forms get an optional email field; the sender then gets an
+email for each reply, and one when the feedback is closed. Off by default.
+
+1. **A place for the addresses**: a Cloudflare KV namespace, bound as `SENDERS`:
+   ```bash
+   npx wrangler kv namespace create SENDERS     # prints an id; add it to wrangler.toml:
+   ```
+   ```toml
+   [[kv_namespaces]]
+   binding = "SENDERS"
+   id = "<the id>"
+   ```
+2. **A way to send email**: an account at [Resend](https://resend.com) with your domain verified,
+   then `npx wrangler secret put RESEND_API_KEY` and `MAIL_FROM` in `[vars]` (such as
+   `"Acme vocabulary <vocabulary@acme.example>"`). Or, for your company's own mail service, a web
+   address that accepts `{"to", "subject", "text"}` as JSON: `MAIL_WEBHOOK_URL`. Set `SITE_TITLE`
+   to the vocabulary's name, for the emails.
+3. **A shared secret** between the bot and the repository: make a long random string, then
+   `npx wrangler secret put NOTIFY_SECRET`, and add the same string to the repository as the
+   Actions secret `TERMLOOM_NOTIFY_SECRET` (Settings → Secrets and variables → Actions).
+4. **Turn it on**: `feedback.notify: true` in `ontology.yaml`. The `notify-senders` workflow passes
+   each reply and the closing of website feedback to the bot (`POST /notify`), which emails the
+   sender if they asked for it.
 
 ## Privacy
 
-Feedback is published as a public GitHub issue (in a public repository). The form says so, asks
-for no e-mail address, and the name field is optional. The bot stores nothing itself.
+Feedback is published as a public GitHub issue (in a public repository). The form says so, and the
+name field is optional.
+
+The bot stores nothing, unless email notifications are on and a sender gives an address. Then the
+address is kept in the bot's `SENDERS` store only, with the issue number, so the issue never shows
+it. It is used only to tell that sender about replies to that feedback, and deleted when the issue is
+closed, when the sender clicks *Stop these emails* in an email, or after a year at the latest. The
+repository's maintainers can't see the addresses; whoever runs the Cloudflare account can. Mention it
+in your privacy statement if you have one.
 
 ## Tests
 

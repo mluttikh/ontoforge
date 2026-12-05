@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{% from "macros.html" import status_badge, ref_list %}
+{% from "macros-review.html" import proposal_buttons with context %}
+{% from "macros.html" import history_block, status_badge, ref_list %}
 {% block title %}{{ c.label }} · {{ cfg.title }}{% endblock %}
 {% block content %}
 <nav class="crumbs">
@@ -82,6 +83,8 @@
     {% endif %}
     {% if c.notes %}<h2>Notes</h2><ul>{% for n in c.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
 
+    {{ history_block(history, repo) }}
+
     <details class="expert">
       <summary>Technical details</summary>
       <p><span class="label">Identifier</span> <code id="iri">{{ c.iri }}</code> <button type="button" class="copy" data-copy="{{ c.iri }}">Copy</button></p>
@@ -94,8 +97,10 @@
   <aside class="feedback" aria-labelledby="fb-title">
     <h2 id="fb-title">Is this right?</h2>
     {% if preview %}
-    <p>This page shows a <strong>proposed</strong> version. Tell the authors what you think of the proposal before it is accepted.</p>
-    {% if preview.discussion_url %}<a class="btn primary" href="{{ preview.discussion_url }}" target="_blank" rel="noopener">Discuss this proposal</a>{% endif %}
+    <p>This page shows a <strong>proposed</strong> version. Tell the authors what you think of it before it is accepted.</p>
+    {% if preview.number and cfg.feedback.enabled and change %}{{ proposal_buttons(c) }}
+    {% if preview.discussion_url %}<a class="btn" href="{{ preview.discussion_url }}" target="_blank" rel="noopener">Discuss this proposal</a>{% endif %}
+    {% elif preview.discussion_url %}<a class="btn primary" href="{{ preview.discussion_url }}" target="_blank" rel="noopener">Discuss this proposal</a>{% endif %}
     <a class="btn" href="{{ root }}changes.html">See everything that changes</a>
     {% if preview.official_url and not (change and change.kind == "added") %}<a class="btn" href="{{ preview.official_url }}{{ c.url }}">Official version of this page</a>{% endif %}
     {% elif cfg.feedback.enabled %}
@@ -114,5 +119,6 @@
     {% if repo and not preview %}<p class="muted small edit-link">Maintainer? <a href="{{ root }}edit/#class={{ c.slug }}">Edit this {{ "class" if c.is_class else "property" }}</a></p>{% endif %}
   </aside>
   {% if cfg.feedback.enabled and not preview %}{% include "feedback-form.html" %}{% endif %}
+  {% if preview and preview.number and cfg.feedback.enabled %}{% include "review-form.html" %}{% endif %}
 </div>
 {% endblock %}

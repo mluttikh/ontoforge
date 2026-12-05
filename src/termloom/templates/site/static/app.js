@@ -153,7 +153,7 @@
       const d = fbForm.dataset;
       const payload = {
         kind, fields, term: d.term, label: d.label, current: d.current, page: d.page, version: d.version,
-        name: data.get("name") || "", website: data.get("website") || "", started,
+        name: data.get("name") || "", email: data.get("email") || "", website: data.get("website") || "", started,
         turnstile: data.get("cf-turnstile-response") || "",
       };
       submit.disabled = true;
@@ -170,6 +170,8 @@
         const link = done.querySelector(".fb-done-link");
         link.hidden = !result.url;
         if (result.url) link.querySelector("a").href = result.url;
+        const told = done.querySelector(".fb-done-notify");
+        if (told) told.hidden = !result.notify;
         done.querySelector("[data-fb-close]").focus();
       } catch (e) {
         status.className = "fb-status error";
@@ -256,7 +258,11 @@
 
   function open(b) {
     ctx = { ...b.dataset, key: b.closest("[data-rv-mark]").dataset.rvMark };
-    document.getElementById("rv-heading").textContent = `Review: ${ctx.label}`;
+    // On a preview: a verdict on the proposed change, which becomes a comment on the proposal.
+    const proposal = !!ctx.pull;
+    document.getElementById("rv-heading").textContent = proposal ? `What do you think of the change to ${ctx.label}?` : `Review: ${ctx.label}`;
+    if (proposal && !ctx.term) document.getElementById("rv-heading").textContent = "What do you think of this proposal?";
+    form.querySelectorAll(".rv-unsure, .rv-email").forEach((el) => { el.hidden = proposal; });
     const current = form.querySelector(".fb-current");
     current.hidden = !ctx.definition;
     form.querySelector(".rv-definition").textContent = ctx.definition || "";
@@ -292,10 +298,13 @@
     const name = data.get("name") || "";
     try { localStorage.setItem("termloom-name", name); } catch (e) { /* ignore */ }
     const d = form.dataset;
-    const payload = {
+    const payload = ctx.pull ? {
+      kind: "proposal", pull: Number(ctx.pull), term: ctx.term, label: ctx.label, fields: { verdict, comment: comment.value },
+      name, website: data.get("website") || "", started, turnstile: data.get("cf-turnstile-response") || "",
+    } : {
       kind: "review", term: ctx.term, label: ctx.label, page: d.site + ctx.url, version: d.version,
       fields: { review: ctx.campaign, verdict, comment: comment.value },
-      name, website: data.get("website") || "", started, turnstile: data.get("cf-turnstile-response") || "",
+      name, email: data.get("email") || "", website: data.get("website") || "", started, turnstile: data.get("cf-turnstile-response") || "",
     };
     submit.disabled = true;
     status.className = "fb-status";

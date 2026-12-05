@@ -191,3 +191,33 @@ def test_preview_build_shows_what_changes(config, tmp_path_factory):
 
 def test_preview_needs_a_known_revision(config, tmp_path):
     assert main(["-C", str(config.root), "build", "--out", str(tmp_path / "x"), "--preview-base", "nope"]) == 1
+
+
+def test_preview_with_the_feedback_bot_asks_for_verdicts_and_pages_show_history(config, tmp_path_factory):
+    root = config.root
+    yaml_path = root / "ontology.yaml"
+    yaml_path.write_text(yaml_path.read_text() + "feedback:\n  endpoint: https://bot.example/\n  notify: true\n")
+    git = ["git", "-c", "user.email=ann@example.org", "-c", "user.name=Ann"]
+    for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "First version"]):
+        subprocess.run([*git, *args], cwd=root, check=True, capture_output=True)
+    truck = root / "vocab" / "fleet" / "truck.ttl"
+    truck.write_text(truck.read_text().replace("A large motor vehicle", "A heavy motor vehicle"))
+    subprocess.run([*git, "commit", "-qam", "Say heavy\n\nCo-authored-by: Bea <bea@example.org>"], cwd=root, check=True,
+                   capture_output=True)
+
+    out = tmp_path_factory.mktemp("site")
+    assert main(["-C", str(root), "build", "--out", str(out)]) == 0
+    page = (out / "c" / "truck.html").read_text()
+    assert "<h2>History</h2>" in page and "Say heavy" in page and "Contributors: Ann, Bea" in page
+    assert 'type="email" name="email"' in page  # feedback.notify
+    assert "data-pull" not in page
+
+    truck.write_text(truck.read_text().replace("A heavy motor vehicle", "A big motor vehicle"))
+    out = tmp_path_factory.mktemp("preview")
+    assert main(["-C", str(root), "build", "--out", str(out), "--preview-base", "HEAD", "--preview-number", "5"]) == 0
+    changes = (out / "changes.html").read_text()
+    assert changes.count('data-pull="5"') == 4  # the proposal as a whole, and the changed term
+    assert 'data-term="https://example.org/test/truck"' in changes and 'id="rv-dialog"' in changes
+    page = (out / "c" / "truck.html").read_text()
+    assert 'data-pull="5"' in page and 'id="rv-dialog"' in page
+    assert 'data-pull' not in (out / "c" / "van.html").read_text()  # unchanged terms get no verdict buttons

@@ -54,6 +54,8 @@
 
     <label>Your name <span class="muted">Optional; shown with your feedback.</span>
       <input name="name" maxlength="100" autocomplete="name"></label>
+    {% if cfg.feedback.notify %}<label>Your email <span class="muted">Optional: to hear about replies and when it is closed. Only the feedback bot keeps it: it is never published, and it is deleted when the feedback is closed.</span>
+      <input type="email" name="email" maxlength="254" autocomplete="email"></label>{% endif %}
     <div class="fb-trap" aria-hidden="true"><label>Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label></div>
     {% if cfg.feedback.turnstile_site_key %}<div class="cf-turnstile" data-sitekey="{{ cfg.feedback.turnstile_site_key }}"></div>{% endif %}
 
@@ -69,6 +71,7 @@
     <div class="fb-head"><h2>Thank you!</h2><button type="button" class="fb-close" data-fb-close aria-label="Close">×</button></div>
     <p class="fb-done-text">Your feedback has been sent to the people who maintain this term.</p>
     <p class="fb-done-link" hidden>You can follow it, and see replies, on <a target="_blank" rel="noopener">GitHub</a>.</p>
+    <p class="fb-done-notify" hidden>We'll email you when someone replies.</p>
     <button type="button" class="btn" data-fb-close>Close</button>
   </div>
 </dialog>

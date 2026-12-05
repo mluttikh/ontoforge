@@ -11,6 +11,10 @@ from rdflib import URIRef
 from .project import LoadedProject
 
 
+# What the feedback bot writes in issues of senders who asked to be emailed (worker.js).
+EMAILED = "the sender asked to be emailed about replies"
+
+
 @dataclass
 class TriageResult:
     found: bool
@@ -76,7 +80,9 @@ def triage(project: LoadedProject, body: str, title: str = "") -> TriageResult:
         parts = [f"Thanks for your feedback on **{label}**."]
         if module:
             parts.append(f"It belongs to the *{module.title}* module" + (f", maintained by {steward}." if steward else "."))
-        if WEBSITE_MARKER in body:
+        if WEBSITE_MARKER in body and EMAILED in body:
+            parts.append("We'll reply on this page, and you'll get an email for each reply and when it is closed.")
+        elif WEBSITE_MARKER in body:
             parts.append("We'll reply on this page; bookmark it to check back, as you won't get a notification.")
         else:
             parts.append("We'll follow up here; you'll be notified of replies and when a change is published.")

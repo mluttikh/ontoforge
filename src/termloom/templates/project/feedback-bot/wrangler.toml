@@ -18,7 +18,17 @@ ALLOWED_ORIGINS = "__ORIGINS__"
 # GITHUB_CLIENT_ID = "Iv1.0123456789abcdef"
 # ... and its private key as a secret. Or use a personal token instead (GITHUB_TOKEN).
 
+# Optional email notifications (README.md, "Email notifications"): uncomment, and add the KV namespace.
+# SITE_TITLE = "__SLUG__"
+# MAIL_FROM = "Vocabulary <vocabulary@example.org>"
+# MAIL_WEBHOOK_URL = ""        # instead of Resend: your own mail service
+# [[kv_namespaces]]
+# binding = "SENDERS"
+# id = ""
+
 # Secrets (never put these in this file):
 #   npx wrangler secret put GITHUB_APP_PRIVATE_KEY < app.private-key.pem
 #   npx wrangler secret put GITHUB_TOKEN        or: fine-grained token, "Issues: read and write" on GITHUB_REPO only
 #   npx wrangler secret put TURNSTILE_SECRET    optional, enables the Turnstile spam check
+#   npx wrangler secret put NOTIFY_SECRET       optional, email notifications (also as TERMLOOM_NOTIFY_SECRET in GitHub)
+#   npx wrangler secret put RESEND_API_KEY      optional, email notifications through Resend

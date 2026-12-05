@@ -40,7 +40,9 @@ the form opens on the page itself, or on GitHub (then you need a GitHub account)
 
 The person who looks after the module (the **steward**) gets your feedback and answers it. When your
 suggestion is accepted, you are credited for it, and it appears on the website after a review, usually
-within days. If you used GitHub, you get notified of the answer.
+within days. If you used GitHub, you get notified of the answer. On the website's form you can leave
+your email address, if the vocabulary offers it: you then get an email for each answer and when your
+feedback is closed. The address is not published, and it is deleted when your feedback is closed.
 
 ## Reviewing terms
 
@@ -56,5 +58,6 @@ You can change your mind: your latest verdict on a term counts.
 ## Seeing a proposed change
 
 Sometimes you get a link to a **preview**: a copy of the website with a proposed change, opening on
-a page that shows what would change, with removed words struck through and new words marked. The
-feedback buttons on a preview go to the discussion of that change.
+a page that shows what would change, with removed words struck through and new words marked. Next to
+each change, and on the page of each changed term, are **Looks good** and **Needs a change**: your
+answer goes straight to the people who proposed it, before it is accepted. No account needed.

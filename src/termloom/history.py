@@ -1,0 +1,100 @@
+"""Who changed what, from Git: the history of a file, for the editor and the website.
+
+The website reads the whole history in one pass (``project_history``); the local editor asks for one
+file at a time (``file_history``). Without Git, or in a shallow clone, the history is just shorter.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+SEP = "\x1f"  # between the fields of a commit
+START = "\x1e"  # before each commit
+FORMAT = START + SEP.join(["%H", "%aI", "%an", "%ae", "%s", "%(trailers:key=Co-authored-by,valueonly,separator=%x1d)"])
+CO_AUTHOR = re.compile(r"^\s*(.*?)\s*<([^>]*)>\s*$")
+
+
+@dataclass
+class Change:
+    sha: str
+    date: str  # ISO 8601
+    author: str
+    message: str  # the first line
+    co_authors: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def is_bot(name: str, email: str = "") -> bool:
+    n, e = name.lower(), email.lower()
+    return n.endswith("[bot]") or e.endswith("[bot]@users.noreply.github.com") or n in {"github-actions", "dependabot"} \
+        or e.startswith("noreply@") or "noreply@anthropic.com" in e
+
+
+def _git(root: Path, *args: str) -> str | None:
+    try:
+        r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def _commits(out: str) -> list[tuple[Change, list[str]]]:
+    """Commits of `git log --format=FORMAT [--name-only]`, each with the files it touched."""
+    found = []
+    for chunk in out.split(START)[1:]:
+        head, _, names = chunk.partition("\n")
+        sha, date, name, email, subject, trailers = (head.split(SEP) + [""] * 6)[:6]
+        co = []
+        for t in filter(None, trailers.split("\x1d")):
+            m = CO_AUTHOR.match(t)
+            if m and not is_bot(m[1], m[2]):
+                co.append(m[1])
+        author = "" if is_bot(name, email) else name
+        found.append((Change(sha, date, author, subject, co), [n for n in names.splitlines() if n.strip()]))
+    return found
+
+
+def file_history(root: Path, rel: str, limit: int = 30) -> list[Change]:
+    """The commits that changed one file (following renames), newest first."""
+    out = _git(root, "log", f"-n{limit}", "--follow", f"--format={FORMAT}", "--", rel)
+    return [c for c, _ in _commits(out)] if out else []
+
+
+def project_history(root: Path, folders: list[str]) -> dict[str, list[Change]]:
+    """For each file under `folders` (paths relative to `root`), the commits that changed it, newest first.
+    One `git log` for the whole project; renamed files keep the history of their old name."""
+    top = _git(root, "rev-parse", "--show-toplevel")
+    if top is None:
+        return {}
+    prefix = Path(root).resolve().relative_to(Path(top.strip()).resolve()).as_posix()
+    prefix = "" if prefix == "." else prefix + "/"
+    out = _git(root, "log", "--name-status", "-M", f"--format={FORMAT}", "--", *(folders or ["."]))
+    if not out:
+        return {}
+    history: dict[str, list[Change]] = {}
+    renamed: dict[str, str] = {}  # old path -> current path (the log runs from new to old)
+    for change, lines in _commits(out):
+        for line in lines:
+            parts = line.split("\t")
+            path = parts[-1]
+            current = renamed.get(path, path)
+            if parts[0].startswith("R") and len(parts) == 3:
+                renamed[parts[1]] = current
+            if not current.startswith(prefix):
+                continue
+            history.setdefault(current[len(prefix):], []).append(change)
+    return history
+
+
+def contributors(changes: list[Change]) -> list[str]:
+    """Everyone who wrote or co-wrote one of the changes, most changes first, without bots."""
+    count: dict[str, int] = {}
+    for c in changes:
+        for name in {c.author, *c.co_authors} - {""}:
+            count[name] = count.get(name, 0) + 1
+    return sorted(count, key=lambda n: (-count[n], n.lower()))

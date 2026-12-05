@@ -7,7 +7,26 @@
 //   original(path)          -> { text } or null: the file in the official version (before this session)
 //   changes()               -> [{ path, status }]           files changed in this editing session
 //   overlay()               -> { path: text | null }       current versions of the changed files
-// GitHub only: submit(title, body), review() -> pull request info.
+//   history(path)           -> [{ date, author, message, url, draft }]  the file's changes, newest first
+//   feedback()              -> [{ number, title, url, kind, iri, created, comments }]  open feedback issues,
+//                              or null when they can't be read (no GitHub, or no access)
+// GitHub only: submit(title, body); after start(), `pull` (the open pull request) and `published` (a
+// pull request of this person's that was merged in the last two weeks).
+
+/** The term or class a feedback issue is about: the IRI in its "Term" (or "Broader term") answer. */
+export function feedbackTarget(body) {
+  const m = /^###\s+(?:Term|Broader term)\s*\n+([^\n]*)/m.exec(body || "");
+  const iri = m && /\(([a-z][a-z0-9+.-]*:\/\/[^\s()]+)\)\s*$/i.exec(m[1].trim());
+  return iri ? iri[1] : "";
+}
+
+/** A feedback issue as the editor lists it. */
+export function feedbackItem(issue) {
+  const names = (issue.labels || []).map((l) => (typeof l === "string" ? l : l.name));
+  const kind = ["review", "change", "new-term", "comment"].find((k) => names.includes(k)) || "comment";
+  return { number: issue.number, title: issue.title, url: issue.html_url, kind, iri: feedbackTarget(issue.body),
+    created: issue.created_at, comments: issue.comments || 0 };
+}
 
 export class ConflictError extends Error {}
 
@@ -66,6 +85,15 @@ export class LocalBackend {
 
   async overlay() {
     return {}; // the snapshot is read live from disk
+  }
+
+  async history(path) {
+    return (await this.call("GET", "history?path=" + encodeURIComponent(path))).commits;
+  }
+
+  async feedback() {
+    const r = await this.call("GET", "feedback");
+    return r.available ? r.issues.map(feedbackItem) : null;
   }
 }
 
@@ -156,6 +184,15 @@ export class GitHubBackend {
       for (const b of candidates) {
         const closed = await this.api("GET", `pulls?state=closed&head=${encodeURIComponent(owner + ":" + b)}`);
         if (!closed.length) { this.branch = b; break; }
+      }
+    }
+    this.published = null;
+    if (!this.pull && !this.branch) {
+      // Changes of mine that were accepted recently: the editor says so once they are published.
+      const closed = await this.api("GET", `pulls?state=closed&base=${encodeURIComponent(this.base)}&sort=updated&direction=desc&per_page=30`);
+      const last = closed.find((p) => p.user && p.user.login === this.login && p.head && p.head.ref.startsWith(BRANCH_PREFIX) && p.merged_at);
+      if (last && Date.now() - Date.parse(last.merged_at) < 14 * 864e5) {
+        this.published = { number: last.number, title: last.title, url: last.html_url, mergedAt: last.merged_at };
       }
     }
     return {
@@ -258,6 +295,32 @@ export class GitHubBackend {
     for (const f of await this.changes()) {
       const file = f.status === "removed" ? null : await this.read(f.path);
       out[f.path] = file ? file.text : null;
+    }
+    return out;
+  }
+
+  async history(path) {
+    const ref = this.ref();
+    const list = await this.api("GET", `commits?path=${encodeURIComponent(this.repoPath(path))}&sha=${encodeURIComponent(ref)}&per_page=30`);
+    let draft = new Set();
+    if (this.branch) {
+      const c = await this.api("GET", `compare/${encodeURIComponent(this.base)}...${encodeURIComponent(this.branch)}`);
+      draft = new Set((c.commits || []).map((x) => x.sha));
+    }
+    return list.map((c) => ({
+      date: (c.commit.author || c.commit.committer || {}).date || "",
+      author: (c.author && c.author.login ? "@" + c.author.login : (c.commit.author || {}).name) || "",
+      message: (c.commit.message || "").split("\n")[0],
+      url: c.html_url, draft: draft.has(c.sha),
+    }));
+  }
+
+  async feedback() {
+    const out = [];
+    for (let page = 1; page <= 5; page++) {
+      const r = await this.api("GET", `issues?state=open&labels=feedback&per_page=100&page=${page}`);
+      out.push(...r.filter((i) => !i.pull_request).map(feedbackItem));
+      if (r.length < 100) break;
     }
     return out;
   }

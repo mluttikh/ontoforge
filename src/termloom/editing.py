@@ -93,6 +93,7 @@ class EditError(Exception):
 class LocalEditor:
     def __init__(self, config: Config):
         self.cfg = config
+        self._feedback: dict | None = None
 
     def resolve(self, rel: str) -> Path:
         """Only term and ontology files may be read or written: .ttl files inside a module folder, but not the
@@ -173,6 +174,30 @@ class LocalEditor:
             return {"exists": False}
         return {"exists": True, "text": r.stdout.decode("utf-8")}
 
+    def history(self, rel: str) -> list[dict]:
+        """The commits that changed a file, newest first; uncommitted changes are not in it."""
+        from .history import file_history
+
+        path = self.resolve(rel)
+        return [{"date": c.date, "author": c.author, "message": c.message, "url": "", "draft": False}
+                for c in file_history(self.cfg.root, path.relative_to(self.cfg.root.resolve()).as_posix())]
+
+    def feedback(self) -> dict:
+        """The open feedback issues, when the project is on GitHub and a token (GITHUB_TOKEN, or the GitHub
+        CLI's) can read them. Read once per editing session."""
+        if self._feedback is None:
+            from .github_api import GitHubError, login
+
+            self._feedback = {"available": False, "issues": []}
+            api = login(self.cfg) if self.cfg.github.enabled else None
+            if api is not None:
+                try:
+                    issues = api.paginate("issues?state=open&labels=feedback")
+                    self._feedback = {"available": True, "issues": [i for i in issues if "pull_request" not in i]}
+                except (GitHubError, OSError):
+                    pass
+        return self._feedback
+
     def changes(self) -> list[dict]:
         folders = [m.path for m in self.cfg.modules]
         r = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--", *folders],
@@ -242,6 +267,10 @@ def make_handler(editor: LocalEditor, port: int):
                     self.send_json(editor.original(parse_qs(url.query).get("path", [""])[0]))
                 elif p == "/edit/api/changes":
                     self.send_json({"files": editor.changes()})
+                elif p == "/edit/api/history":
+                    self.send_json({"commits": editor.history(parse_qs(url.query).get("path", [""])[0])})
+                elif p == "/edit/api/feedback":
+                    self.send_json(editor.feedback())
                 else:
                     self.static(p)
             except EditError as e:

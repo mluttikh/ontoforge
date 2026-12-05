@@ -202,6 +202,7 @@ def workflows() -> str:
             when.append(f"`{event}`{detail}")
         perms = ", ".join(f"`{k}: {v}`" for k, v in (data.get("permissions") or {}).items())
         variables = sorted(set(re.findall(r"vars\.([A-Z_]+)", text)))
+        secrets = sorted(set(re.findall(r"secrets\.([A-Z_]+)", text)))
         out += [f"## {data['name']}", "", f"File: `{path.name}`", ""]
         comment = _leading_comment(text)
         if comment:
@@ -209,6 +210,8 @@ def workflows() -> str:
         out += [f"- **Runs on:** {', '.join(when)}", f"- **Permissions:** {perms or 'the defaults'}"]
         if variables:
             out.append(f"- **Variables:** {', '.join(f'`{v}`' for v in variables)}")
+        if secrets:
+            out.append(f"- **Secrets:** {', '.join(f'`{v}`' for v in secrets)}")
         out.append("")
     return "\n".join(out)
 

@@ -250,6 +250,19 @@ termloom comment --marker MARKER --body-file BODY_FILE number
 | `--marker` `MARKER` | Name of the comment, e.g. checks or preview. |
 | `--body-file` `BODY_FILE` | File with the comment's text (Markdown) |
 
+## notify
+
+Tell the sender of website feedback about a reply or the closing, by email through the feedback bot (used by the notify-senders workflow)
+
+```
+termloom notify [--event EVENT] [--event-name EVENT_NAME]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `--event` `EVENT` | The GitHub event as JSON (default: $GITHUB_EVENT_PATH) |
+| `--event-name` `EVENT_NAME` | Issue_comment or issues (default: $GITHUB_EVENT_NAME) |
+
 ## suggestion
 
 Turn an accepted suggestion (a feedback issue) into a pull request.

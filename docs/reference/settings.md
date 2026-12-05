@@ -40,6 +40,7 @@ Every project has one `ontology.yaml` in its root folder. Unknown keys are ignor
 | --- | --- | --- |
 | `feedback.endpoint` | `""` | Address of the feedback bot. When set, the website's buttons open a form on the page itself; when empty, they open GitHub's issue forms. |
 | `feedback.turnstile_site_key` | `""` | Optional Cloudflare Turnstile site key, for spam protection on the website's forms. |
+| `feedback.notify` | `false` | Offer an email field on the website's forms, so senders hear about replies and when their feedback is closed. Needs email set up in the feedback bot and the notify-senders workflow; see [Feedback bot](../guides/admins/feedback-bot.md#email-notifications). |
 
 ## Ontology (OWL classes and properties)
 

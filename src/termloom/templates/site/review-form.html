@@ -1,4 +1,5 @@
-{# Review form sent to the feedback bot; opened by data-rv-open buttons (on the review page and term pages). #}
+{# Review form sent to the feedback bot; opened by data-rv-open buttons (on the review page and term pages), and on
+   previews for verdicts on the proposal (buttons with data-pull), which become comments on the pull request. #}
 <dialog id="rv-dialog" class="fb-dialog" aria-labelledby="rv-heading">
   <form id="rv-form" class="fb-form" novalidate data-endpoint="{{ cfg.feedback.endpoint }}" data-version="{{ version or 'unknown' }}"
         data-site="{{ cfg.site_url.rstrip('/') ~ '/' if cfg.site_url else '' }}">
@@ -12,16 +13,18 @@
       <div class="rv-choices">
         <label><input type="radio" name="verdict" value="Looks good"> Looks good</label>
         <label><input type="radio" name="verdict" value="Needs a change"> Needs a change</label>
-        <label><input type="radio" name="verdict" value="Not sure"> Not sure</label>
+        <label class="rv-unsure"><input type="radio" name="verdict" value="Not sure"> Not sure</label>
       </div>
       <label>Comment <span class="muted rv-hint">Optional if the term looks good. Otherwise: what should change, and why?</span>
         <textarea name="comment" rows="4" maxlength="4000"></textarea></label>
     </fieldset>
     <label>Your name <span class="muted">Optional; shown with your verdict. Remembered on this device.</span>
       <input name="name" maxlength="100" autocomplete="name"></label>
+    {% if cfg.feedback.notify %}<label class="rv-email">Your email <span class="muted">Optional: to hear about replies and when it is closed. Only the feedback bot keeps it: it is never published, and it is deleted when the feedback is closed.</span>
+      <input type="email" name="email" maxlength="254" autocomplete="email"></label>{% endif %}
     <div class="fb-trap" aria-hidden="true"><label>Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label></div>
     {% if cfg.feedback.turnstile_site_key %}<div class="cf-turnstile" data-sitekey="{{ cfg.feedback.turnstile_site_key }}"></div>{% endif %}
-    <p class="muted small">Your verdict is published openly{% if cfg.github.enabled %} on <a href="{{ cfg.github.url }}/issues?q=is%3Aissue+label%3Areview" target="_blank" rel="noopener">GitHub</a>{% endif %}, so please don't include personal or confidential information.</p>
+    <p class="muted small">Your verdict is published openly{% if cfg.github.enabled %} on GitHub{% endif %}, so please don't include personal or confidential information.</p>
     <p class="fb-status" role="status" aria-live="polite"></p>
     <div class="fb-actions">
       <button type="submit" class="btn primary">Send verdict</button>

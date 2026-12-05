@@ -9,14 +9,33 @@ Open `<website>/edit/`, or click **Edit this term** on a term page.
 
 1. **Sign in.** Either click *Sign in with GitHub* (when the [feedback bot](../admins/feedback-bot.md)
    offers it), or paste a fine-grained access token with *Contents* and *Pull requests: read and write*
-   on the repository. You need write access to the repository.
+   on the repository (and *Issues: read*, to see open feedback). You need write access to the
+   repository.
 2. **Edit.** Pick a module and a term in the tree, or search. The form has the name, synonyms,
    definition, example, scope note, broader and related terms (type to search), translations, status
    and links. To change many terms at once, for example to approve them, use the **table**.
-3. **Save.** Your first save creates your own branch, `edit/<you>-<time>`; every save is a commit on it.
-   Nothing changes on the website yet.
+3. **Save.** What you save is your own **draft**: only you see it, and nothing changes on the
+   website yet. (Under the hood, your first save creates a branch, `edit/<you>-<time>`, and every
+   save is a commit on it.)
 4. **Submit for review.** This opens a pull request with all your saves. It gets the checks and a
    [preview](../../concepts/previews.md); when it is merged, the website is updated.
+
+The top bar says where your changes are, in words: **Published version** (no changes yet),
+**Draft · 3 changes**, or **In review · #12**. When changes of yours were accepted in the last two
+weeks, the editor says so when you open it.
+
+**Ask experts to review.** Once your changes are in review, *Changes* shows a message with a link to
+the preview's *What changes* page, ready to copy into an email or chat. The people you send it to
+click **Looks good** or **Needs a change** next to each change, without a GitHub account (with the
+[feedback bot](../admins/feedback-bot.md)); their answers appear as comments on your pull request.
+
+**Open feedback.** The tree shows how much open feedback each term or class has, and the form lists
+it under *Open feedback*, with links to answer on GitHub. When you submit, the feedback about what
+you changed is listed with checkboxes: ticked feedback is closed when your changes are accepted (the
+pull request says *Closes #n*), and the sender is told.
+
+**History.** *History* at the bottom of a form lists the earlier changes to it: when, what and by
+whom, with your draft's changes marked.
 
 The editor checks while you type: a missing name or definition, a name another term in the module
 already has, a loop in the hierarchy, related terms in the same branch, malformed links. The pull
@@ -87,7 +106,8 @@ termloom edit              # or: termloom edit green-bean
 ```
 
 The same editor opens at `http://127.0.0.1:8001` and saves straight into the project's files. Commit
-and push as usual.
+and push as usual. *History* comes from Git. *Open feedback* shows when the GitHub CLI is signed in
+(`gh auth login`) or `GITHUB_TOKEN` is set.
 
 ## What the editor can't do
 

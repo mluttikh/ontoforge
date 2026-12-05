@@ -34,6 +34,8 @@ jobs:
       GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the whole history, for the History of each term
       - uses: actions/setup-python@v5
         if: vars.TERMLOOM_SETUP_PYTHON != 'false'
         with:

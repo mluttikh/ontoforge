@@ -317,7 +317,7 @@ def apply_verdict(api, project: LoadedProject, number: int | str, body: str, sit
                   today: date | None = None) -> list[str] | None:
     """Triage for a verdict issue. Returns None if the issue is not a verdict on a known campaign."""
     from .github_api import GitHubError, ensure_label
-    from .triage import WEBSITE_MARKER, triage
+    from .triage import EMAILED, WEBSITE_MARKER, triage
 
     v = parse_verdict(body, project.config.base_iri)
     if v is None:
@@ -354,8 +354,11 @@ def apply_verdict(api, project: LoadedProject, number: int | str, body: str, sit
             parts.append("The review has ended, but the maintainers will still read this.")
         if result.steward:
             parts.append(f"{result.steward} will follow up here.")
-        parts.append("Bookmark this page to see replies; you won't get a notification." if WEBSITE_MARKER in body
-                     else "You'll be notified of replies.")
+        if WEBSITE_MARKER in body and EMAILED in body:
+            parts.append("You'll get an email when someone replies.")
+        else:
+            parts.append("Bookmark this page to see replies; you won't get a notification." if WEBSITE_MARKER in body
+                         else "You'll be notified of replies.")
         if result.assignee:
             try:
                 api.request("POST", f"issues/{number}/assignees", {"assignees": [result.assignee]})

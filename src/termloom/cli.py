@@ -314,6 +314,32 @@ def cmd_comment(args) -> int:
     return 0
 
 
+def cmd_notify(args) -> int:
+    import json
+    import os
+    import urllib.error
+
+    from .notify import notification, send
+
+    cfg = _config(args)
+    secret = os.environ.get("TERMLOOM_NOTIFY_SECRET", "")
+    if not (cfg.feedback.enabled and cfg.feedback.notify and secret):
+        print("Email notifications are off (feedback.notify in ontology.yaml, and the TERMLOOM_NOTIFY_SECRET secret).")
+        return 0
+    event = json.loads(Path(args.event or os.environ.get("GITHUB_EVENT_PATH", "")).read_text(encoding="utf-8"))
+    payload = notification(event, args.event_name or os.environ.get("GITHUB_EVENT_NAME", ""))
+    if payload is None:
+        print("Nothing to tell: not website feedback, or not a reply or closing.")
+        return 0
+    try:
+        result = send(cfg, payload, secret)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        print(f"Error: the feedback bot could not be reached: {exc}", file=sys.stderr)
+        return 1
+    print("Sender emailed." if result.get("sent") else "The sender didn't ask to be told.")
+    return 0
+
+
 def cmd_setup_github(args) -> int:
     from .github_setup import setup_github
 
@@ -633,6 +659,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--marker", required=True, help="name of the comment, e.g. checks or preview")
     s.add_argument("--body-file", required=True, help="file with the comment's text (Markdown)")
     s.set_defaults(func=cmd_comment)
+
+    s = sub.add_parser("notify", help="tell the sender of website feedback about a reply or the closing, by email "
+                       "through the feedback bot (used by the notify-senders workflow)")
+    s.add_argument("--event", help="the GitHub event as JSON (default: $GITHUB_EVENT_PATH)")
+    s.add_argument("--event-name", help="issue_comment or issues (default: $GITHUB_EVENT_NAME)")
+    s.set_defaults(func=cmd_notify)
 
     s = sub.add_parser("suggestion", help="turn an accepted suggestion (a feedback issue) into a pull request")
     s.add_argument("action", choices=["apply"], help="what to do")

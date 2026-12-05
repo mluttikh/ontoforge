@@ -7,6 +7,22 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Added
 
+- **Experts in the loop without GitHub.** On a preview, every change and every changed term has
+  **Looks good** and **Needs a change**; the [feedback bot](guides/admins/feedback-bot.md) adds the
+  answer as a comment on the pull request (give the bot *Pull requests: read and write*). In the
+  editor, *Changes* offers a ready-to-send message asking experts to review.
+- **Email notifications**, opt-in: with `feedback.notify: true`, the website's forms ask for an
+  optional email address, and senders get an email for each reply and when their feedback is closed.
+  The bot keeps the address apart from the public issue and deletes it when the issue is closed. New
+  command `termloom notify` and workflow `notify-senders.yml`; see
+  [Feedback bot](guides/admins/feedback-bot.md#email-notifications).
+- **The editor speaks plainly about where changes are**: *Published version*, *Draft · 3 changes* or
+  *In review · #12* instead of branch names, and it says when changes of yours were published.
+- **Open feedback in the editor**: counts in the tree, an *Open feedback* list on each form, and on
+  submitting, checkboxes to close the feedback the changes answer (*Closes #n*).
+- **History** of each term and class: on the website (with contributors, from Git; the publish
+  workflow now fetches the whole history) and in the editor.
+
 - **Files from other tools survive the editor.** A set of files in the shapes Protégé, thesaurus
   tools, SKOS-XL, OBO and schema.org-style RDFS write is tested on every change: the editor reads
   them, writes them as `termloom fmt` does, and saving a term, class or property changes only what

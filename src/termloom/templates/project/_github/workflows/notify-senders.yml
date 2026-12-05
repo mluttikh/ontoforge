@@ -1,0 +1,43 @@
+name: Notify senders
+
+# Emails people who sent feedback from the website, when someone replies and when it is closed, if they
+# asked for it. Needs feedback.notify: true in ontology.yaml, email set up in the feedback bot, and the
+# bot's notify secret as the repository secret TERMLOOM_NOTIFY_SECRET. Email addresses stay in the bot.
+on:
+  issue_comment:
+    types: [created]
+  issues:
+    types: [closed]
+
+permissions:
+  contents: read
+
+env:
+  TERMLOOM_SPEC: ${{ vars.TERMLOOM_SPEC || '__TERMLOOM_SPEC__' }}
+  PIP_INDEX: ${{ vars.PIP_INDEX_URL }}
+
+jobs:
+  notify:
+    # Only feedback sent from the website, and only replies by people.
+    if: >-
+      contains(github.event.issue.labels.*.name, 'feedback') &&
+      contains(github.event.issue.body, 'termloom:website-form') &&
+      !github.event.issue.pull_request &&
+      (github.event_name == 'issues' || github.event.comment.user.type != 'Bot')
+    runs-on: ${{ fromJSON(vars.TERMLOOM_RUNS_ON || '"ubuntu-latest"') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        if: vars.TERMLOOM_SETUP_PYTHON != 'false'
+        with:
+          python-version: "3.12"
+      - name: Install termloom
+        run: |
+          python3 -m venv "$RUNNER_TEMP/termloom"
+          if [ -n "$PIP_INDEX" ]; then export PIP_INDEX_URL="$PIP_INDEX"; fi
+          "$RUNNER_TEMP/termloom/bin/python" -m pip install --quiet "$TERMLOOM_SPEC"
+          echo "$RUNNER_TEMP/termloom/bin" >> "$GITHUB_PATH"
+      - name: Tell the sender
+        env:
+          TERMLOOM_NOTIFY_SECRET: ${{ secrets.TERMLOOM_NOTIFY_SECRET }}
+        run: termloom notify

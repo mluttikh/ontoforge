@@ -25,6 +25,17 @@ Links each feedback issue to its term, labels it with the module and assigns the
 - **Permissions:** `contents: read`, `issues: write`
 - **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
 
+## Notify senders
+
+File: `notify-senders.yml`
+
+Emails people who sent feedback from the website, when someone replies and when it is closed, if they asked for it. Needs feedback.notify: true in ontology.yaml, email set up in the feedback bot, and the bot's notify secret as the repository secret TERMLOOM_NOTIFY_SECRET. Email addresses stay in the bot.
+
+- **Runs on:** `issue_comment` (created), `issues` (closed)
+- **Permissions:** `contents: read`
+- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
+- **Secrets:** `TERMLOOM_NOTIFY_SECRET`
+
 ## Ontology checks
 
 File: `ontology-checks.yml`

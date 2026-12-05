@@ -13,3 +13,17 @@
   <span class="rv-mine muted small" hidden></span>
 </div>
 {% endmacro %}
+
+{# Verdict buttons on a preview: what someone thinks of a proposed change, sent as a comment on the pull request.
+   `c` is a term, class or property, or none for the proposal as a whole. #}
+{% macro proposal_buttons(c=None) %}
+{% if preview and preview.number and cfg.feedback.enabled %}
+<div class="rv-buttons" data-rv-mark="pr-{{ preview.number }}|{{ c.iri if c else '' }}">
+  {% for verdict in ["Looks good", "Needs a change"] %}
+  <button type="button" class="btn{% if loop.first %} primary{% endif %}" data-rv-open="{{ verdict }}" data-pull="{{ preview.number }}"
+          data-term="{{ c.iri if c else '' }}" data-label="{{ c.label if c else 'this proposal' }}" data-definition="{{ c.definition if c else '' }}" data-url="{{ c.url if c else 'changes.html' }}">{{ verdict }}</button>
+  {% endfor %}
+  <span class="rv-mine muted small" hidden></span>
+</div>
+{% endif %}
+{% endmacro %}

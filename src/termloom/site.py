@@ -23,6 +23,7 @@ from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS
 
 from . import __version__
 from .config import STAGES, Config, Module
+from .history import contributors, project_history
 from .namespaces import MAPPING_PROPERTIES
 from .project import LoadedProject, status_of
 from .turtle import serialize
@@ -168,6 +169,9 @@ class SiteBuilder:
             lstrip_blocks=True,
         )
         self.env.filters["change_html"] = change_html
+        self.env.filters["isoday"] = _day
+        self.env.filters["contributors"] = contributors
+        self.history: dict = {}  # file -> [Change], read once in build()
         self.env.filters["day"] = lambda d, year=True: f"{d.day} {d:%B}" + (f" {d.year}" if year else "")
         from .reviews import load_campaigns
 
@@ -514,6 +518,7 @@ class SiteBuilder:
             shutil.copy(f, self.out / "assets" / f.name)
 
         views = {c: self.view(c) for c in self.concepts}
+        self.history = project_history(self.cfg.root, [m.path.strip("/") for m in self.cfg.modules])
         modules = []
         for m in self.cfg.modules:
             members = [v for v in views.values() if v.module and v.module.id == m.id]
@@ -539,12 +544,13 @@ class SiteBuilder:
         for s, o in onto.items():
             change = self.preview.by_subject.get(o.iri) if self.preview else None
             self.render("class.html", o.url, c=o, feedback=self.feedback_links(o), repo=self.repo_links(o),
-                        change=change, language_names=LANGUAGE_NAMES)
+                        change=change, language_names=LANGUAGE_NAMES, history=self.history.get(o.file, []))
         for c, v in views.items():
             change = self.preview.by_subject.get(v.iri) if self.preview else None
             reviews = [{"campaign": rc, "links": self.review_links(v, rc)} for rc in self.reviews_of.get(c, [])]
             self.render("concept.html", v.url, c=v, feedback=self.feedback_links(v), repo=self.repo_links(v), change=change,
-                        graph=Markup(neighbourhood_svg(v)), language_names=LANGUAGE_NAMES, reviews=reviews)
+                        graph=Markup(neighbourhood_svg(v)), language_names=LANGUAGE_NAMES, reviews=reviews,
+                        history=self.history.get(v.file, []))
         self.render("feedback.html", "feedback.html")
         if self.campaigns:
             self.render("reviews.html", "reviews.html", campaigns=self.campaigns)
@@ -633,6 +639,17 @@ LANGUAGE_NAMES = {
 
 def _pretty_url(url: str) -> str:
     return re.sub(r"^https?://(www\.)?", "", url).rstrip("/")
+
+
+def _day(iso: str) -> str:
+    """'3 March 2026' from an ISO date."""
+    from datetime import datetime
+
+    try:
+        d = datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return ""
+    return f"{d.day} {d.strftime('%B')} {d.year}"
 
 
 def _git_version(root: Path) -> str:

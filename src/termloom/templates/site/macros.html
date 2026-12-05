@@ -28,3 +28,17 @@
 {% macro ref_list(refs, empty="None") %}
 {% if refs %}<ul class="refs">{% for r in refs %}<li><a href="{{ r.url }}" title="{{ r.definition }}">{{ r.label }}</a></li>{% endfor %}</ul>{% else %}<p class="muted">{{ empty }}</p>{% endif %}
 {% endmacro %}
+
+{# Who changed this, from Git: the last few changes and everyone who contributed. #}
+{% macro history_block(changes, repo) %}
+{% if changes %}
+<h2>History</h2>
+<ol class="history">
+  {% for ch in changes[:5] %}
+  <li><span class="muted small">{{ ch.date | isoday }}</span> {{ ch.message }}{% if ch.author %} <span class="muted small">· {{ ch.author }}</span>{% endif %}</li>
+  {% endfor %}
+</ol>
+{% set people = changes | contributors %}
+<p class="muted small">{% if people %}Contributors: {{ people | join(", ") }}. {% endif %}{% if repo %}<a href="{{ repo.history }}">All changes</a>{% endif %}</p>
+{% endif %}
+{% endmacro %}

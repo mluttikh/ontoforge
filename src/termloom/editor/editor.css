@@ -126,3 +126,14 @@ body.ed { min-height: 100vh; display: flex; flex-direction: column; }
 .ed-kept { margin: 6px 0 0; padding-left: 20px; }
 .ed-kept li { margin: 3px 0; }
 .ed-kept .ed-btn.link { margin-left: 8px; }
+
+/* open feedback and history on forms */
+.ed-badge { display: inline-block; min-width: 1.3em; margin-left: 4px; padding: 0 5px; border-radius: 99px; font-size: 0.72rem; line-height: 1.4; text-align: center; background: #fde7c8; color: #7a4100; }
+.ed-tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 0.75rem; background: var(--accent-soft); color: var(--accent); }
+.ed-feedback { border-left: 3px solid #f0a04b; padding-left: 12px; }
+.ed-feedback ul, .ed-history ol { margin: 0.4em 0; padding-left: 1.2em; }
+.ed-feedback li, .ed-history li { margin: 0.25em 0; }
+.ed-history summary { cursor: pointer; font-weight: 600; }
+.ed-answers { border: 1px solid var(--line, #ddd); border-radius: 6px; padding: 8px 12px; }
+.ed-check { display: block; margin: 4px 0; font-weight: normal; }
+@media (prefers-color-scheme: dark) { .ed-badge { background: #5a3a10; color: #ffd9a8; } }

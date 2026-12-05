@@ -200,3 +200,10 @@ ul.changes p { margin: 6px 0 0; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; }
 .tree + h3 { margin-top: 1.4rem; }
+
+/* history of a term or class */
+.history { list-style: none; padding: 0; margin: 0.4em 0; }
+.history li { margin: 0.2em 0; }
+/* verdicts on a proposal (previews) */
+.pv-ask { margin: 1em 0 1.5em; }
+.changes .rv-buttons { margin-top: 0.6em; }

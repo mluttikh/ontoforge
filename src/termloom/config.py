@@ -54,6 +54,9 @@ SETTINGS: list[tuple[str, str, str]] = [
      "page itself; when empty, they open GitHub's issue forms."),
     ("feedback.turnstile_site_key", '""', "Optional Cloudflare Turnstile site key, for spam protection on the "
      "website's forms."),
+    ("feedback.notify", "false", "Offer an email field on the website's forms, so senders hear about replies and "
+     "when their feedback is closed. Needs email set up in the feedback bot and the notify-senders workflow; see "
+     "[Feedback bot](../guides/admins/feedback-bot.md#email-notifications)."),
     ("modules[].id", "(required)", "The module's identifier; also the last part of its scheme's IRI."),
     ("modules[].title", "the id", "The module's name, shown on the website."),
     ("modules[].path", "vocab/<id>", "Folder with the module's term files."),
@@ -165,6 +168,7 @@ class GitHubConfig:
 class FeedbackConfig:
     endpoint: str = ""  # URL of the feedback bot; enables the form on the website
     turnstile_site_key: str = ""  # optional Cloudflare Turnstile key (spam protection)
+    notify: bool = False  # offer an email field, so senders hear about replies (the bot keeps the address)
 
     @property
     def enabled(self) -> bool:
@@ -331,6 +335,7 @@ def load_config(root: Path | None = None) -> Config:
         site_url=str(site.get("url", "")),
         site_publishing=_publishing(site.get("publishing", "branch")),
         feedback=FeedbackConfig(endpoint=str(fb.get("endpoint", "") or ""),
-                                turnstile_site_key=str(fb.get("turnstile_site_key", "") or "")),
+                                turnstile_site_key=str(fb.get("turnstile_site_key", "") or ""),
+                                notify=bool(fb.get("notify", False))),
         ontology=ontology,
     )

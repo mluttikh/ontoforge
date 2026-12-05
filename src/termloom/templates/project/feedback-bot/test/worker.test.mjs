@@ -46,7 +46,7 @@ test("creates an issue in the same layout as the GitHub issue form", async () =>
   const gh = fakeGitHub();
   const r = await handle(post(form({ name: "Ann" })), env, gh.impl);
   assert.equal(r.status, 201);
-  assert.deepEqual(await r.json(), { ok: true, url: "https://github.com/owner/vocab/issues/7", number: 7 });
+  assert.deepEqual(await r.json(), { ok: true, url: "https://github.com/owner/vocab/issues/7", number: 7, notify: false });
   assert.equal(gh.calls.length, 1);
   const { url, init, body } = gh.calls[0];
   assert.equal(url, "https://api.github.com/repos/owner/vocab/issues");
