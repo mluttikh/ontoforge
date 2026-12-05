@@ -1,0 +1,246 @@
+"""Validation: parse errors, SHACL shapes and SKOS quality rules, in plain language."""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from rdflib import Graph, Literal, URIRef
+from rdflib.namespace import RDF, SKOS
+
+from .namespaces import SH
+from .project import LoadedProject
+
+ERROR, WARNING, INFO = "error", "warning", "info"
+_SEVERITY = {SH.Violation: ERROR, SH.Warning: WARNING, SH.Info: INFO}
+
+
+@dataclass
+class Issue:
+    severity: str
+    rule: str
+    message: str
+    focus: str = ""
+    file: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def validate(project: LoadedProject) -> list[Issue]:
+    issues: list[Issue] = []
+    root = project.config.root
+
+    def rel(path: Path | None) -> str:
+        if path is None:
+            return ""
+        try:
+            return str(path.resolve().relative_to(root.resolve()))
+        except ValueError:
+            return str(path)
+
+    def add(severity: str, rule: str, node, text: str) -> None:
+        focus = str(node) if node is not None else ""
+        where = project.file_of(node) if isinstance(node, URIRef) else None
+        subject = project.describe(node) if node is not None else ""
+        message = f"{subject}: {text}" if subject else text
+        issues.append(Issue(severity, rule, message, focus, rel(where)))
+
+    for err in project.errors:
+        issues.append(Issue(ERROR, "syntax", f"The file could not be read: {err.message}", "", rel(err.path)))
+
+    _shacl(project, add)
+    _skos_checks(project, add)
+    _structure_checks(project, add)
+
+    order = {ERROR: 0, WARNING: 1, INFO: 2}
+    issues.sort(key=lambda i: (order[i.severity], i.file, i.message))
+    return issues
+
+
+# -- SHACL ------------------------------------------------------------------
+def _shacl(project: LoadedProject, add) -> None:
+    if len(project.shapes) == 0:
+        return
+    from pyshacl import validate as shacl_validate
+
+    _, report, _ = shacl_validate(
+        project.data, shacl_graph=project.shapes, inference="none", allow_warnings=True, advanced=True
+    )
+    seen = set()
+    for result in report.subjects(RDF.type, SH.ValidationResult):
+        focus = report.value(result, SH.focusNode)
+        severity = _SEVERITY.get(report.value(result, SH.resultSeverity), ERROR)
+        msgs = [str(m) for m in report.objects(result, SH.resultMessage)]
+        path = report.value(result, SH.resultPath)
+        text = msgs[0] if msgs else f"does not meet the rule for {project.curie(path) if path else 'this term'}"
+        key = (str(focus), text)
+        if key in seen:
+            continue
+        seen.add(key)
+        add(severity, "shape", focus, text)
+
+
+# -- SKOS quality rules -------------------------------------------------------
+def _skos_checks(project: LoadedProject, add) -> None:
+    g: Graph = project.data
+    concepts = set(project.concepts())
+    schemes = {s for s in g.subjects(RDF.type, SKOS.ConceptScheme)}
+    base = project.config.base_iri
+
+    # One preferred label per language; labels must not clash.
+    by_scheme_label: dict[tuple, list] = defaultdict(list)
+    for c in concepts:
+        per_lang: dict[str, list[str]] = defaultdict(list)
+        for lit in g.objects(c, SKOS.prefLabel):
+            if isinstance(lit, Literal):
+                per_lang[lit.language or ""].append(str(lit))
+        for lang, labels in per_lang.items():
+            if len(labels) > 1:
+                add("error", "one-name-per-language", c,
+                    f"has {len(labels)} preferred names in '{lang or 'no language'}': {', '.join(sorted(labels))}. Keep one and make the others synonyms.")
+            for scheme in g.objects(c, SKOS.inScheme):
+                for label in labels:
+                    by_scheme_label[(scheme, lang, label.strip().lower())].append(c)
+        pref = {(l.language, str(l).strip().lower()) for l in g.objects(c, SKOS.prefLabel) if isinstance(l, Literal)}
+        for alt in g.objects(c, SKOS.altLabel):
+            if isinstance(alt, Literal) and (alt.language, str(alt).strip().lower()) in pref:
+                add("error", "synonym-equals-name", c, f"has '{alt}' both as its name and as a synonym.")
+
+    for (scheme, lang, label), members in by_scheme_label.items():
+        if len(set(members)) > 1:
+            names = ", ".join(sorted(project.curie(m) for m in set(members)))
+            add("error", "duplicate-name", scheme,
+                f"the name '{label}' ({lang or 'no language'}) is used by more than one term: {names}.")
+
+    # Hierarchy: links must resolve, no cycles, no top-less orphans.
+    for c in concepts:
+        for b in g.objects(c, SKOS.broader):
+            if b not in concepts:
+                add("error", "unknown-broader", c, f"has a broader term that does not exist: {project.curie(b)}.")
+        for r in g.objects(c, SKOS.related):
+            if r not in concepts:
+                add("error", "unknown-related", c, f"has a related term that does not exist: {project.curie(r)}.")
+        for s in g.objects(c, SKOS.inScheme):
+            if s not in schemes:
+                add("error", "unknown-module", c, f"belongs to a module that does not exist: {project.curie(s)}.")
+        has_broader = any(True for _ in g.objects(c, SKOS.broader))
+        is_top = any(True for _ in g.objects(c, SKOS.topConceptOf))
+        if not has_broader and not is_top:
+            add("warning", "orphan", c, "has no broader term and is not marked as a top term, so it does not appear in the tree.")
+        if has_broader and is_top:
+            add("warning", "top-with-broader", c, "is marked as a top term but also has a broader term.")
+        if not str(c).startswith(base):
+            add("warning", "foreign-iri", c, f"has an identifier outside this project's base ({base}).")
+
+    for cycle in _broader_cycles(g, concepts):
+        path = " → ".join(project.label(c) for c in cycle + [cycle[0]])
+        add("error", "hierarchy-loop", cycle[0], f"is part of a loop in the hierarchy: {path}.")
+
+    # Related terms must not also be ancestors (SKOS integrity).
+    ancestors = {c: _ancestors(g, c) for c in concepts}
+    for c in concepts:
+        for r in g.objects(c, SKOS.related):
+            if r in ancestors.get(c, set()) or c in ancestors.get(r, set()):
+                add("warning", "related-and-broader", c,
+                    f"is both related to and in the same branch as {project.label(r)}; use one or the other.")
+
+
+def _ancestors(g: Graph, c) -> set:
+    seen, stack = set(), list(g.objects(c, SKOS.broader))
+    while stack:
+        n = stack.pop()
+        if n in seen or n == c:
+            continue
+        seen.add(n)
+        stack.extend(g.objects(n, SKOS.broader))
+    return seen
+
+
+def _broader_cycles(g: Graph, concepts: set) -> list[list]:
+    cycles, state = [], {}
+    reported: set[frozenset] = set()
+
+    def visit(node, path):
+        state[node] = 1
+        path.append(node)
+        for nxt in g.objects(node, SKOS.broader):
+            if nxt not in concepts:
+                continue
+            if state.get(nxt) == 1:
+                cycle = path[path.index(nxt):]
+                key = frozenset(cycle)
+                if key not in reported:
+                    reported.add(key)
+                    cycles.append(list(cycle))
+            elif nxt not in state:
+                visit(nxt, path)
+        path.pop()
+        state[node] = 2
+
+    for c in sorted(concepts, key=str):
+        if c not in state:
+            visit(c, [])
+    return cycles
+
+
+# -- project structure ----------------------------------------------------------
+def _structure_checks(project: LoadedProject, add) -> None:
+    cfg = project.config
+    for c in project.concepts():
+        files = project.subject_files.get(c, [])
+        if len(files) > 1:
+            names = ", ".join(sorted(str(f.relative_to(cfg.root)) for f in files))
+            add("warning", "split-definition", c, f"is described in more than one file ({names}); keep one file per term.")
+        if files:
+            module = cfg.module_for_path(files[0])
+            if module:
+                expected = URIRef(cfg.scheme_iri(module.id))
+                if expected not in set(project.data.objects(c, SKOS.inScheme)):
+                    add("warning", "wrong-folder", c, f"is stored in the '{module.title}' folder but is not part of that module.")
+    for m in cfg.modules:
+        if (URIRef(cfg.scheme_iri(m.id)), RDF.type, SKOS.ConceptScheme) not in project.data:
+            issue_text = f"Module '{m.id}' has no concept scheme file. Run 'ontoforge add-module {m.id}' or create {m.path}/_scheme.ttl."
+            add("error", "missing-scheme", None, issue_text)
+
+
+# -- reporting ------------------------------------------------------------------
+def format_issues(issues: list[Issue], fmt: str = "text") -> str:
+    errors = sum(i.severity == ERROR for i in issues)
+    warnings = sum(i.severity == WARNING for i in issues)
+    if fmt == "json":
+        return json.dumps([i.to_dict() for i in issues], indent=2)
+    if fmt == "github":
+        lines = []
+        for i in issues:
+            kind = {"error": "error", "warning": "warning"}.get(i.severity, "notice")
+            loc = f" file={i.file}" if i.file else ""
+            lines.append(f"::{kind}{loc}::{i.message}")
+        lines.append(_summary(errors, warnings))
+        return "\n".join(lines)
+    if fmt == "markdown":
+        if not issues:
+            return "**Validation passed.** No problems found."
+        out = [f"**{_summary(errors, warnings)}**", ""]
+        icons = {ERROR: "Error", WARNING: "Warning", INFO: "Note"}
+        for i in issues:
+            where = f" — `{i.file}`" if i.file else ""
+            out.append(f"- **{icons[i.severity]}:** {i.message}{where}")
+        return "\n".join(out)
+    if not issues:
+        return "Validation passed. No problems found."
+    out = []
+    for i in issues:
+        where = f"  [{i.file}]" if i.file else ""
+        out.append(f"{i.severity.upper():8} {i.message}{where}")
+    out.append("")
+    out.append(_summary(errors, warnings))
+    return "\n".join(out)
+
+
+def _summary(errors: int, warnings: int) -> str:
+    if not errors and not warnings:
+        return "Validation passed."
+    return f"{errors} error(s), {warnings} warning(s)."

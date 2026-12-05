@@ -1,0 +1,16 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:fulfilment-centre
+    a skos:Concept ;
+    skos:prefLabel "Fulfilment centre"@en,
+        "Fulfilmentcentrum"@nl ;
+    skos:altLabel "fulfillment center"@en ;
+    skos:definition "A distribution centre that picks and packs individual customer orders, typically for online shops."@en,
+        "Een distributiecentrum dat individuele klantorders verzamelt en verpakt, meestal voor webwinkels."@nl ;
+    skos:broader acme:distribution-centre ;
+    skos:related acme:picking ;
+    skos:inScheme acme:warehousing ;
+    adms:status admsstatus:UnderDevelopment .

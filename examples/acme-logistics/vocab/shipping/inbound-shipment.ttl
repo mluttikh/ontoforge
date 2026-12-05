@@ -1,0 +1,15 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:inbound-shipment
+    a skos:Concept ;
+    skos:prefLabel "Inbound shipment"@en,
+        "Inkomende zending"@nl ;
+    skos:definition "A shipment that arrives at one of our facilities from a supplier."@en,
+        "Een zending die vanaf een leverancier bij een van onze locaties aankomt."@nl ;
+    skos:broader acme:shipment ;
+    skos:related acme:receiving ;
+    skos:inScheme acme:shipping ;
+    adms:status admsstatus:Completed .

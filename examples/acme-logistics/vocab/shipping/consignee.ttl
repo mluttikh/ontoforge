@@ -1,0 +1,18 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:consignee
+    a skos:Concept ;
+    skos:prefLabel "Consignee"@en,
+        "Ontvanger"@nl ;
+    skos:altLabel "receiver"@en,
+        "recipient"@en,
+        "geadresseerde"@nl ;
+    skos:definition "The party to whom a shipment is delivered."@en,
+        "De partij aan wie een zending wordt afgeleverd."@nl ;
+    skos:broader acme:party ;
+    skos:related acme:delivery ;
+    skos:inScheme acme:shipping ;
+    adms:status admsstatus:Completed .

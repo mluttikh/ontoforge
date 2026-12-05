@@ -1,0 +1,15 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:packing
+    a skos:Concept ;
+    skos:prefLabel "Packing"@en,
+        "Inpakken"@nl ;
+    skos:definition "Placing picked goods in shipping units and preparing them for dispatch."@en,
+        "Het plaatsen van verzamelde goederen in verzendeenheden en ze gereedmaken voor verzending."@nl ;
+    skos:broader acme:warehouse-process ;
+    skos:related acme:shipping-unit ;
+    skos:inScheme acme:warehousing ;
+    adms:status admsstatus:Completed .

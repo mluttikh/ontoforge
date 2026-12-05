@@ -1,0 +1,30 @@
+{% macro status_badge(status) %}{% if status %}<span class="badge s-{{ status }}">{{ status }}</span>{% endif %}{% endmacro %}
+
+{% macro ladder(module, stages) %}
+<ol class="ladder" aria-label="Maturity: {{ module.stage_label }}">
+  {% for key, label in stages.items() %}
+  <li class="{% if loop.index0 < module.stage_index %}done{% elif loop.index0 == module.stage_index %}current{% endif %}" title="{{ label }}">{{ label }}</li>
+  {% endfor %}
+</ol>
+{% endmacro %}
+
+{% macro tree(nodes, depth=0) %}
+<ul class="tree{% if depth == 0 %} root{% endif %}">
+  {% for n in nodes %}
+  <li>
+    {% if n.children %}
+    <details{% if depth < 1 %} open{% endif %}>
+      <summary><a href="{{ n.ref.url }}" title="{{ n.ref.definition }}">{{ n.ref.label }}</a>{{ status_badge(n.ref.status) if n.ref.status != 'approved' }}<span class="count">{{ n.children|length }}</span></summary>
+      {{ tree(n.children, depth + 1) }}
+    </details>
+    {% else %}
+    <span class="leaf"><a href="{{ n.ref.url }}" title="{{ n.ref.definition }}">{{ n.ref.label }}</a>{{ status_badge(n.ref.status) if n.ref.status != 'approved' }}</span>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro ref_list(refs, empty="None") %}
+{% if refs %}<ul class="refs">{% for r in refs %}<li><a href="{{ r.url }}" title="{{ r.definition }}">{{ r.label }}</a></li>{% endfor %}</ul>{% else %}<p class="muted">{{ empty }}</p>{% endif %}
+{% endmacro %}

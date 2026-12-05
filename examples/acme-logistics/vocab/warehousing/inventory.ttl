@@ -1,0 +1,15 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:inventory
+    a skos:Concept ;
+    skos:prefLabel "Inventory"@en,
+        "Voorraad"@nl ;
+    skos:altLabel "stock"@en ;
+    skos:definition "The quantity of goods held in stock at a given moment."@en,
+        "De hoeveelheid goederen die op een bepaald moment op voorraad is."@nl ;
+    skos:topConceptOf acme:warehousing ;
+    skos:inScheme acme:warehousing ;
+    adms:status admsstatus:Completed .

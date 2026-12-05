@@ -1,0 +1,46 @@
+name: Feedback triage
+
+# Links each feedback issue to its term, labels it with the module and assigns the steward.
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  ONTOFORGE_SPEC: "__ONTOFORGE_SPEC__"
+
+jobs:
+  triage:
+    if: contains(github.event.issue.labels.*.name, 'feedback')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "$ONTOFORGE_SPEC"
+
+      - name: Find the term and its steward
+        id: term
+        env:
+          BODY: ${{ github.event.issue.body }}
+        run: |
+          printf '%s' "$BODY" > issue-body.md
+          ontoforge triage issue-body.md --github-output >> "$GITHUB_OUTPUT"
+
+      - name: Label, assign and acknowledge
+        if: steps.term.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+          MODULE: ${{ steps.term.outputs.module }}
+          ASSIGNEE: ${{ steps.term.outputs.assignee }}
+          MESSAGE: ${{ steps.term.outputs.message }}
+        run: |
+          gh label create "module:$MODULE" --color BFD4F2 --force
+          gh issue edit "$ISSUE" --add-label "module:$MODULE"
+          if [ -n "$ASSIGNEE" ]; then gh issue edit "$ISSUE" --add-assignee "$ASSIGNEE" || true; fi
+          gh issue comment "$ISSUE" --body "$MESSAGE"

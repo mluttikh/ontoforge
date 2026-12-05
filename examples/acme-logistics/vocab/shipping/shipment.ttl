@@ -1,0 +1,18 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:shipment
+    a skos:Concept ;
+    skos:prefLabel "Shipment"@en,
+        "Zending"@nl ;
+    skos:altLabel "consignment"@en ;
+    skos:definition "A collection of goods transported together from one shipper to one consignee under a single transport contract."@en,
+        "Een verzameling goederen die samen worden vervoerd van één verzender naar één ontvanger onder één vervoerscontract."@nl ;
+    skos:example "Forty cartons of coffee sent from the Rotterdam warehouse to one café chain."@en ;
+    skos:related acme:carrier,
+        acme:delivery ;
+    skos:topConceptOf acme:shipping ;
+    skos:inScheme acme:shipping ;
+    adms:status admsstatus:Completed .

@@ -1,0 +1,19 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:picking
+    a skos:Concept ;
+    skos:prefLabel "Picking"@en,
+        "Orderpicken"@nl ;
+    skos:altLabel "order picking"@en,
+        "verzamelen"@nl ;
+    skos:definition "Collecting goods from storage locations to fulfil an order."@en,
+        "Het verzamelen van goederen uit opslaglocaties om een order uit te leveren."@nl ;
+    skos:broader acme:warehouse-process ;
+    skos:related acme:storage-location ;
+    skos:inScheme acme:warehousing ;
+    rdfs:seeAlso <https://en.wikipedia.org/wiki/Order_picking> ;
+    adms:status admsstatus:Completed .

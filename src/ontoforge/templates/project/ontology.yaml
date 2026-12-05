@@ -1,0 +1,27 @@
+# ontoforge project configuration. See README.md for how to work in this repository.
+title: __TITLE__
+description: __DESCRIPTION__
+
+# Every term's identifier is base_iri + id. Choose these once; never change them later.
+base_iri: __BASE_IRI__
+prefix: __PREFIX__
+
+# The first language is the default. Add more for translations, e.g. [en, nl, de].
+languages: [en]
+
+github:
+  repo: __REPO__   # owner/name; enables the feedback buttons and "view on GitHub" links
+  branch: main
+
+site:
+  url: ""   # public address of the published site, e.g. https://owner.github.io/repo/
+
+# Folders with SHACL rules that every term must satisfy.
+shapes: [shapes]
+
+# Extra prefixes for links to other vocabularies, e.g.  wd: http://www.wikidata.org/entity/
+prefixes: {}
+
+# Modules: each has its own folder, steward and maturity stage.
+# Stages: vocabulary, metadata, taxonomy, thesaurus, ontology, knowledge-graph
+modules: []

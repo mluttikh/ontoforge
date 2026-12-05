@@ -1,0 +1,261 @@
+"""Command-line interface: ``ontoforge <command>``."""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import http.server
+import socketserver
+import sys
+import webbrowser
+from pathlib import Path
+
+from . import __version__
+from .config import STAGES, ConfigError, load_config
+
+
+def _config(args):
+    return load_config(Path(args.project) if args.project else None)
+
+
+def cmd_init(args) -> int:
+    from .scaffold import init_project
+
+    target = Path(args.directory).resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    written = init_project(
+        target, title=args.title, base_iri=args.base_iri, prefix=args.prefix, repo=args.repo or "",
+        description=args.description or "", tool_spec=args.tool_spec, force=args.force,
+    )
+    print(f"Created {len(written)} files in {target}")
+    print("Next: ontoforge add-module <id> --title \"...\"  then  ontoforge add --module <id> --label \"...\"")
+    return 0
+
+
+def cmd_add_module(args) -> int:
+    from .authoring import add_module_to_config
+
+    cfg = _config(args)
+    module = add_module_to_config(cfg, args.id, args.title or "", args.stage, args.steward or "")
+    print(f"Module '{module.id}' ready in {module.path}/")
+    return 0
+
+
+def cmd_add(args) -> int:
+    from .authoring import ConceptSpec, add_concept
+
+    cfg = _config(args)
+    spec = ConceptSpec(
+        label=args.label, module=args.module, id=args.id or "", definition=args.definition or "",
+        broader=args.broader or [], related=args.related or [], synonyms=args.synonym or [],
+        status=args.status, example=args.example or "",
+    )
+    path = add_concept(cfg, spec, overwrite=args.overwrite)
+    print(f"Added {path.relative_to(cfg.root)}")
+    return 0
+
+
+def cmd_import_csv(args) -> int:
+    from .authoring import import_csv
+
+    cfg = _config(args)
+    written = import_csv(cfg, Path(args.file), args.module, overwrite=args.overwrite)
+    print(f"Imported {len(written)} terms from {args.file}")
+    return 0
+
+
+def cmd_fmt(args) -> int:
+    from .fmt import format_files
+
+    cfg = _config(args)
+    paths = [Path(p).resolve() for p in args.paths] if args.paths else None
+    results = format_files(cfg, paths, check=args.check)
+    failed = [r for r in results if r.error]
+    changed = [r for r in results if r.changed]
+    for r in failed:
+        print(f"ERROR    {r.path.relative_to(cfg.root)}: {r.error}")
+    for r in changed:
+        verb = "needs formatting" if args.check else "formatted"
+        print(f"{verb:16} {r.path.relative_to(cfg.root)}")
+    if args.check and changed:
+        print(f"\n{len(changed)} file(s) are not formatted. Run 'ontoforge fmt' to fix.")
+    elif not changed and not failed:
+        print(f"All {len(results)} Turtle files are formatted.")
+    return 1 if failed or (args.check and changed) else 0
+
+
+def cmd_validate(args) -> int:
+    from .project import load_project
+    from .validate import ERROR, WARNING, format_issues, validate
+
+    cfg = _config(args)
+    issues = validate(load_project(cfg))
+    print(format_issues(issues, args.format))
+    if any(i.severity == ERROR for i in issues):
+        return 1
+    if args.strict and any(i.severity == WARNING for i in issues):
+        return 1
+    return 0
+
+
+def cmd_diff(args) -> int:
+    from .diff import compute_changes, render_markdown
+    from .project import load_project, load_project_at_revision
+
+    cfg = _config(args)
+    base = load_project_at_revision(cfg, args.base)
+    head = load_project_at_revision(cfg, args.head) if args.head else load_project(cfg)
+    print(render_markdown(base, head, compute_changes(base, head)))
+    return 0
+
+
+def _build(args):
+    from .project import load_project
+    from .site import SiteBuilder
+
+    cfg = _config(args)
+    out = Path(args.out).resolve() if args.out else cfg.root / "dist" / "site"
+    project = load_project(cfg)
+    if project.errors:
+        for e in project.errors:
+            print(f"ERROR    {e.path.relative_to(cfg.root)}: {e.message}", file=sys.stderr)
+        print("Fix the files above first (they could not be read).", file=sys.stderr)
+        return None
+    if args.site_url:
+        cfg.site_url = args.site_url
+    n = SiteBuilder(project, out).build()
+    print(f"Built {n} term pages in {out}")
+    return out
+
+
+def cmd_build(args) -> int:
+    return 0 if _build(args) else 1
+
+
+def cmd_serve(args) -> int:
+    out = _build(args)
+    if not out:
+        return 1
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(out))
+    socketserver.TCPServer.allow_reuse_address = True
+    with socketserver.TCPServer(("127.0.0.1", args.port), handler) as httpd:
+        url = f"http://127.0.0.1:{args.port}/index.html"
+        print(f"Serving {out} at {url}  (Ctrl+C to stop)")
+        if not args.no_browser:
+            webbrowser.open(url)
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            pass
+    return 0
+
+
+def cmd_triage(args) -> int:
+    from .project import load_project
+    from .triage import triage
+
+    cfg = _config(args)
+    body = Path(args.file).read_text(encoding="utf-8")
+    result = triage(load_project(cfg), body)
+    if args.github_output:
+        sys.stdout.write(result.github_output())
+    else:
+        print(result.message if result.found else "No known term found.")
+        if result.found:
+            print(f"term: {result.concept}\nmodule: {result.module}\nsteward: {result.steward}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="ontoforge", description="Build, check, publish and review Git-based ontologies.")
+    p.add_argument("--version", action="version", version=f"ontoforge {__version__}")
+    p.add_argument("-C", "--project", help="project folder (default: search upwards for ontology.yaml)")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    s = sub.add_parser("init", help="create a new ontology repository")
+    s.add_argument("directory", nargs="?", default=".")
+    s.add_argument("--title", required=True)
+    s.add_argument("--base-iri", required=True, help="e.g. https://data.example.com/def/")
+    s.add_argument("--prefix", required=True, help="short prefix, e.g. ex")
+    s.add_argument("--repo", help="GitHub repository owner/name, enables feedback buttons")
+    s.add_argument("--description")
+    s.add_argument("--tool-spec", default="ontoforge", help="pip requirement used in the GitHub workflows")
+    s.add_argument("--force", action="store_true")
+    s.set_defaults(func=cmd_init)
+
+    s = sub.add_parser("add-module", help="add a module (concept scheme) to the project")
+    s.add_argument("id")
+    s.add_argument("--title")
+    s.add_argument("--stage", default="vocabulary", choices=list(STAGES))
+    s.add_argument("--steward", help="e.g. @github-user")
+    s.set_defaults(func=cmd_add_module)
+
+    s = sub.add_parser("add", help="add a term")
+    s.add_argument("--module", required=True)
+    s.add_argument("--label", required=True)
+    s.add_argument("--id")
+    s.add_argument("--definition")
+    s.add_argument("--broader", action="append", help="id or name of a broader term (repeatable)")
+    s.add_argument("--related", action="append")
+    s.add_argument("--synonym", action="append")
+    s.add_argument("--example")
+    s.add_argument("--status", default="draft", choices=["draft", "approved", "deprecated", "withdrawn"])
+    s.add_argument("--overwrite", action="store_true")
+    s.set_defaults(func=cmd_add)
+
+    s = sub.add_parser("import-csv", help="import terms from a spreadsheet (CSV)")
+    s.add_argument("file")
+    s.add_argument("--module", help="module for rows without a 'module' column")
+    s.add_argument("--overwrite", action="store_true")
+    s.set_defaults(func=cmd_import_csv)
+
+    s = sub.add_parser("fmt", help="format Turtle files canonically")
+    s.add_argument("paths", nargs="*")
+    s.add_argument("--check", action="store_true", help="only report files that need formatting")
+    s.set_defaults(func=cmd_fmt)
+
+    s = sub.add_parser("validate", help="check the ontology and report problems in plain language")
+    s.add_argument("--format", default="text", choices=["text", "github", "markdown", "json"])
+    s.add_argument("--strict", action="store_true", help="fail on warnings too")
+    s.set_defaults(func=cmd_validate)
+
+    s = sub.add_parser("diff", help="summarise changes against a Git revision")
+    s.add_argument("--base", required=True, help="e.g. origin/main")
+    s.add_argument("--head", help="Git revision (default: working tree)")
+    s.set_defaults(func=cmd_diff)
+
+    for name, func, helptext in (("build", cmd_build, "build the static website"),
+                                 ("serve", cmd_serve, "build and preview the website locally")):
+        s = sub.add_parser(name, help=helptext)
+        s.add_argument("--out", help="output folder (default: dist/site)")
+        s.add_argument("--site-url", help="public URL of the site (used in feedback links)")
+        if name == "serve":
+            s.add_argument("--port", type=int, default=8000)
+            s.add_argument("--no-browser", action="store_true")
+        s.set_defaults(func=func)
+
+    s = sub.add_parser("triage", help="find the term and steward for a feedback issue body")
+    s.add_argument("file")
+    s.add_argument("--github-output", action="store_true")
+    s.set_defaults(func=cmd_triage)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except (ConfigError, FileExistsError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:
+        from .authoring import AuthoringError
+
+        if isinstance(exc, AuthoringError):
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        raise
+
+
+if __name__ == "__main__":
+    sys.exit(main())

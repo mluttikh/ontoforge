@@ -1,0 +1,17 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:put-away
+    a skos:Concept ;
+    skos:prefLabel "Put-away"@en,
+        "Wegzetten"@nl ;
+    skos:altLabel "putaway"@en,
+        "inslag"@nl ;
+    skos:definition "Moving received goods to the storage location where they will be kept."@en,
+        "Het verplaatsen van ontvangen goederen naar de opslaglocatie waar ze worden bewaard."@nl ;
+    skos:broader acme:warehouse-process ;
+    skos:related acme:storage-location ;
+    skos:inScheme acme:warehousing ;
+    adms:status admsstatus:Completed .

@@ -1,0 +1,15 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:pallet-rack-location
+    a skos:Concept ;
+    skos:prefLabel "Pallet rack location"@en,
+        "Palletlocatie"@nl ;
+    skos:altLabel "pallet position"@en ;
+    skos:definition "A storage location in a pallet racking system that holds one pallet."@en,
+        "Een opslaglocatie in een palletstelling waarin één pallet past."@nl ;
+    skos:broader acme:storage-location ;
+    skos:inScheme acme:warehousing ;
+    adms:status admsstatus:Completed .

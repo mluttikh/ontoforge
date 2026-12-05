@@ -1,0 +1,15 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:road-transport
+    a skos:Concept ;
+    skos:prefLabel "Road transport"@en,
+        "Wegvervoer"@nl ;
+    skos:altLabel "trucking"@en ;
+    skos:definition "Moving shipments by truck or van over public roads."@en,
+        "Het vervoeren van zendingen per vrachtwagen of bestelbus over de openbare weg."@nl ;
+    skos:broader acme:transport-mode ;
+    skos:inScheme acme:shipping ;
+    adms:status admsstatus:Completed .

@@ -1,0 +1,20 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:stock-keeping-unit
+    a skos:Concept ;
+    skos:prefLabel "Stock-keeping unit"@en,
+        "Artikel"@nl ;
+    skos:altLabel "SKU"@en,
+        "article"@en,
+        "SKU"@nl ;
+    skos:definition "A distinct type of item tracked in inventory and identified by a unique code."@en,
+        "Een afzonderlijk soort artikel dat in de voorraad wordt bijgehouden en een unieke code heeft."@nl ;
+    skos:related acme:inventory ;
+    skos:topConceptOf acme:warehousing ;
+    skos:inScheme acme:warehousing ;
+    rdfs:seeAlso <https://en.wikipedia.org/wiki/Stock_keeping_unit> ;
+    adms:status admsstatus:Completed .

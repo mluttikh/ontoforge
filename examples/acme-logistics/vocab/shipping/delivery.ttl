@@ -1,0 +1,15 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:delivery
+    a skos:Concept ;
+    skos:prefLabel "Delivery"@en,
+        "Aflevering"@nl ;
+    skos:altLabel "levering"@nl ;
+    skos:definition "The handover of a shipment to the consignee at the agreed place and time."@en,
+        "De overdracht van een zending aan de ontvanger op de afgesproken plaats en tijd."@nl ;
+    skos:topConceptOf acme:shipping ;
+    skos:inScheme acme:shipping ;
+    adms:status admsstatus:Completed .

@@ -1,0 +1,14 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:warehouse-process
+    a skos:Concept ;
+    skos:prefLabel "Warehouse process"@en,
+        "Magazijnproces"@nl ;
+    skos:definition "An activity performed on goods inside a warehouse."@en,
+        "Een handeling die in een magazijn met goederen wordt uitgevoerd."@nl ;
+    skos:topConceptOf acme:warehousing ;
+    skos:inScheme acme:warehousing ;
+    adms:status admsstatus:Completed .

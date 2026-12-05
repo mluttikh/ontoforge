@@ -1,0 +1,6 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:warehousing
+    a skos:ConceptScheme ;
+    skos:prefLabel "Warehousing"@en .

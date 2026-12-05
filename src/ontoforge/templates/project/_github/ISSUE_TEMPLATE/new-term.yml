@@ -1,0 +1,40 @@
+name: Propose a new term
+description: A term that is missing. Please search the website first; it may exist under a synonym.
+title: "[new term] "
+labels: [feedback, new-term]
+body:
+  - type: input
+    id: label
+    attributes:
+      label: Name of the term
+    validations:
+      required: true
+  - type: textarea
+    id: definition
+    attributes:
+      label: What does it mean?
+      description: One or two sentences. Start with the kind of thing it is, then what makes it different.
+    validations:
+      required: true
+  - type: input
+    id: synonyms
+    attributes:
+      label: Other names people use
+      description: Separate with semicolons.
+  - type: textarea
+    id: example
+    attributes:
+      label: Example or source
+  - type: input
+    id: parent
+    attributes:
+      label: Broader term
+      description: The more general term this belongs under. Filled in automatically from the website.
+  - type: input
+    id: page
+    attributes:
+      label: Page
+  - type: input
+    id: version
+    attributes:
+      label: Version

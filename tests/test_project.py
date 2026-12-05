@@ -1,0 +1,122 @@
+import subprocess
+
+from ontoforge.authoring import AuthoringError, ConceptSpec, add_concept
+from ontoforge.cli import main
+from ontoforge.diff import compute_changes, render_markdown
+from ontoforge.fmt import format_files
+from ontoforge.project import load_project, load_project_at_revision
+from ontoforge.site import SiteBuilder
+from ontoforge.triage import triage
+from ontoforge.validate import validate
+
+import pytest
+
+
+def rules(issues):
+    return {i.rule for i in issues}
+
+
+def test_scaffold_and_import_produce_a_valid_project(project_dir, config):
+    assert (project_dir / ".github" / "ISSUE_TEMPLATE" / "suggest-change.yml").exists()
+    assert (project_dir / "vocab" / "fleet" / "truck.ttl").exists()
+    issues = validate(load_project(config))
+    assert [i for i in issues if i.severity == "error"] == []
+    assert all(not r.changed for r in format_files(config, check=True))
+
+
+def test_import_resolves_broader_by_label_and_id(config):
+    text = (config.root / "vocab" / "fleet" / "truck.ttl").read_text()
+    assert "skos:broader t:vehicle" in text
+    assert "skos:topConceptOf" not in text
+    assert '"Vrachtwagen"@nl' in text
+    van = (config.root / "vocab" / "fleet" / "van.ttl").read_text()
+    assert "admsstatus:UnderDevelopment" in van
+
+
+def test_add_concept_rejects_duplicates_and_unknown_broader(config):
+    with pytest.raises(AuthoringError):
+        add_concept(config, ConceptSpec(label="Truck", module="fleet"))
+    with pytest.raises(AuthoringError):
+        add_concept(config, ConceptSpec(label="Tram", module="fleet", broader=["does-not-exist"]))
+
+
+def test_validation_reports_problems_in_plain_language(config):
+    folder = config.root / "vocab" / "fleet"
+    (folder / "bus.ttl").write_text(
+        "@prefix t: <https://example.org/test/> .\n"
+        "@prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n"
+        "t:bus a skos:Concept ; skos:prefLabel \"Truck\"@en ; skos:altLabel \"Truck\"@en ;\n"
+        "  skos:broader t:ghost ; skos:inScheme t:fleet .\n"
+    )
+    (folder / "loop-a.ttl").write_text(
+        "@prefix t: <https://example.org/test/> .\n@prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n"
+        "t:loop-a a skos:Concept ; skos:prefLabel \"Loop A\"@en ; skos:broader t:loop-b ; skos:inScheme t:fleet .\n"
+        "t:loop-b a skos:Concept ; skos:prefLabel \"Loop B\"@en ; skos:broader t:loop-a ; skos:inScheme t:fleet .\n"
+    )
+    (folder / "broken.ttl").write_text("this is not turtle")
+    issues = validate(load_project(config))
+    found = rules(issues)
+    for expected in ("syntax", "shape", "duplicate-name", "synonym-equals-name", "unknown-broader", "hierarchy-loop"):
+        assert expected in found, expected
+    shape_msgs = [i.message for i in issues if i.rule == "shape"]
+    assert any("has no definition yet" in m for m in shape_msgs)
+    assert any(m.startswith("Truck (t:bus)") for m in shape_msgs)
+
+
+def test_site_build_with_feedback_links(config, tmp_path):
+    out = tmp_path / "site"
+    n = SiteBuilder(load_project(config), out).build()
+    assert n == 4
+    page = (out / "c" / "truck.html").read_text()
+    assert "Suggest a change" in page
+    assert "github.com/acme/test-vocab/issues/new?template=suggest-change.yml" in page
+    assert "concept=https%3A%2F%2Fexample.org%2Ftest%2Ftruck" in page
+    assert "Vehicle" in page and "Vrachtwagen" in page
+    assert (out / "m" / "fleet.html").exists()
+    published = (out / "downloads" / "t.ttl").read_text()
+    assert "skos:narrower" in published and "skos:hasTopConcept" in published
+    assert "ONTOFORGE_INDEX" in (out / "assets" / "search-index.js").read_text()
+
+
+def test_triage_finds_term_and_steward(config):
+    body = "### Term\n\nhttps://example.org/test/truck\n\n### Your suggestion\n\nAlso called HGV."
+    result = triage(load_project(config), body)
+    assert result.found and result.module == "fleet" and result.assignee == "fleet-owner"
+    assert "Truck" in result.message
+    assert "found=true" in result.github_output()
+    assert not triage(load_project(config), "nothing here").found
+
+
+def test_diff_against_git_revision(config):
+    root = config.root
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("-c", "user.email=t@example.org", "-c", "user.name=t", "add", ".")
+    git("-c", "user.email=t@example.org", "-c", "user.name=t", "commit", "-qm", "base")
+    add_concept(config, ConceptSpec(label="Tanker", module="fleet", definition="A truck that carries liquids.",
+                                    broader=["truck"]))
+    truck = root / "vocab" / "fleet" / "truck.ttl"
+    truck.write_text(truck.read_text().replace("A large motor vehicle", "A heavy motor vehicle"))
+    base = load_project_at_revision(config, "HEAD")
+    head = load_project(config)
+    md = render_markdown(base, head, compute_changes(base, head))
+    assert "New term **Tanker**" in md and "under *Truck*" in md
+    assert "definition:" in md and "A heavy motor vehicle" in md
+
+
+def test_cli_end_to_end(tmp_path, capsys):
+    target = tmp_path / "vocab-repo"
+    assert main(["init", str(target), "--title", "CLI Test", "--base-iri", "https://example.org/cli/",
+                 "--prefix", "c"]) == 0
+    assert main(["-C", str(target), "add-module", "core", "--title", "Core"]) == 0
+    assert main(["-C", str(target), "add", "--module", "core", "--label", "Thing",
+                 "--definition", "Anything that exists."]) == 0
+    assert main(["-C", str(target), "fmt", "--check"]) == 0
+    assert main(["-C", str(target), "validate"]) == 0
+    assert main(["-C", str(target), "build"]) == 0
+    assert (target / "dist" / "site" / "c" / "thing.html").exists()
+    out = capsys.readouterr().out
+    assert "Validation passed" in out

@@ -1,0 +1,15 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:air-transport
+    a skos:Concept ;
+    skos:prefLabel "Air transport"@en,
+        "Luchtvervoer"@nl ;
+    skos:altLabel "air freight"@en ;
+    skos:definition "Moving shipments by aircraft."@en,
+        "Het vervoeren van zendingen per vliegtuig."@nl ;
+    skos:broader acme:transport-mode ;
+    skos:inScheme acme:shipping ;
+    adms:status admsstatus:Completed .

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% from "macros.html" import ladder, tree as render_tree %}
+{% block title %}{{ module.title }} · {{ cfg.title }}{% endblock %}
+{% block content %}
+<nav class="crumbs"><a href="{{ root }}index.html">Home</a> › {{ module.title }}</nav>
+<h1>{{ module.title }}</h1>
+{% if scheme_definition %}<p class="lead">{{ scheme_definition }}</p>{% elif module.description %}<p class="lead">{{ module.description }}</p>{% endif %}
+<p class="muted">{{ count }} terms{% for s, n in statuses|dictsort %} · {{ n }} {{ s }}{% endfor %}{% if module.steward %} · steward {{ module.steward }}{% endif %}</p>
+{{ ladder(module, stages) }}
+<div class="toolbar">
+  <button type="button" data-tree="open">Expand all</button>
+  <button type="button" data-tree="close">Collapse all</button>
+</div>
+{% if tree %}{{ render_tree(tree) }}{% else %}<p class="muted">No terms yet.</p>{% endif %}
+{% endblock %}

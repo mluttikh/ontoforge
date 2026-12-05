@@ -1,0 +1,18 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:last-mile-delivery
+    a skos:Concept ;
+    skos:prefLabel "Last-mile delivery"@en,
+        "Laatste-kilometerlevering"@nl ;
+    skos:altLabel "final-mile delivery"@en ;
+    skos:definition "The final stage of delivery, from a local hub to the consignee's address."@en,
+        "De laatste stap van de aflevering, van een lokale hub naar het adres van de ontvanger."@nl ;
+    skos:broader acme:delivery ;
+    skos:related acme:parcel ;
+    skos:inScheme acme:shipping ;
+    rdfs:seeAlso <https://en.wikipedia.org/wiki/Last_mile_(transportation)> ;
+    adms:status admsstatus:UnderDevelopment .

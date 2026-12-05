@@ -1,0 +1,14 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:party
+    a skos:Concept ;
+    skos:prefLabel "Party"@en,
+        "Partij"@nl ;
+    skos:definition "A person or organisation that plays a role in a shipment."@en,
+        "Een persoon of organisatie met een rol in een zending."@nl ;
+    skos:topConceptOf acme:shipping ;
+    skos:inScheme acme:shipping ;
+    adms:status admsstatus:Completed .

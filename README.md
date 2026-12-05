@@ -1,0 +1,75 @@
+# ontoforge
+
+A Git-native toolkit for building a shared vocabulary or ontology with people who are **not**
+ontology experts. The ontology lives in a Git repository as clean, reviewable Turtle (RDF) files;
+ontoforge formats, validates and publishes it as a static website where domain experts can browse
+terms and give feedback with one click.
+
+It implements the foundation (Phase 0) of the plan in the research report: repository conventions,
+a canonical Turtle formatter, plain-language validation, a label-level change summary for pull
+requests, a static website with feedback buttons, and GitHub workflows that tie it together.
+
+## Try the demo
+
+```bash
+uv sync                                   # or: pip install -e .
+cd examples/acme-logistics                # a fictional logistics company, 39 terms, English and Dutch
+uv run ontoforge validate
+uv run ontoforge serve                    # builds the site and opens it in your browser
+```
+
+## Start your own ontology
+
+```bash
+ontoforge init my-vocabulary --title "My Company Vocabulary" \
+    --base-iri https://data.example.com/def/ --prefix ex --repo my-org/my-vocabulary
+cd my-vocabulary
+ontoforge add-module products --title "Products" --stage vocabulary --steward @jane
+ontoforge import-csv glossary.csv --module products     # or add terms one by one:
+ontoforge add --module products --label "Bundle" --definition "A product sold as a set of other products."
+ontoforge fmt && ontoforge validate && ontoforge serve
+```
+
+Push the folder to GitHub, enable GitHub Pages (source: GitHub Actions) and the workflows do the rest.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `init` | Create a repository: `ontology.yaml`, SHACL rules, issue forms, workflows, `AGENTS.md` |
+| `add-module` | Add a module (a SKOS concept scheme) with its own folder, steward and maturity stage |
+| `add` | Add one term (one file per term) |
+| `import-csv` | Import a spreadsheet; columns `id, module, label, definition, broader, synonyms, related, status, example, see_also, replaced_by`, plus `label@nl`, `definition@nl`, `synonyms@nl` for other languages |
+| `fmt [--check]` | Rewrite Turtle canonically: same graph, same bytes, so diffs stay small |
+| `validate` | SHACL rules plus SKOS quality checks (duplicate names, loops, unknown links, orphans), reported in plain language; `--format github/markdown/json` |
+| `diff --base origin/main` | Summarise a change by term name, for pull-request comments |
+| `build` / `serve` | Generate the static website (works from `file://` too) |
+| `triage ISSUE.md` | Find the term and steward behind a feedback issue (used by the triage workflow) |
+
+## Repository conventions
+
+- `vocab/<module>/<id>.ttl`: one term per file; ids never change.
+- Only `skos:broader` is stored; narrower links and top terms are derived when publishing, so a change touches one file.
+- Status per term with `adms:status`: draft, approved, deprecated, withdrawn.
+- `shapes/`: SHACL rules; their `sh:message` texts are what contributors see.
+- Note: the formatter rewrites files from the graph, so comments in `.ttl` files are not kept. Use `skos:editorialNote` or `rdfs:comment` instead.
+
+## Feedback flow
+
+Every term page has three buttons: *Comment or ask a question*, *Suggest a change*, *Propose a
+narrower term*. Each opens a GitHub issue form with the term, its current definition and the
+site version filled in. The `feedback-triage` workflow labels the issue with its module, assigns the
+steward and thanks the contributor. A pull request then gets a plain-language change summary
+from the `ontology-checks` workflow; merging republishes the site.
+
+## Development
+
+```bash
+uv sync && uv run pytest
+```
+
+## Roadmap
+
+Next steps from the report: an in-page feedback form with a small serverless bot (no GitHub account
+needed), review campaigns and pull-request previews, then the browser-based editor (concept pages,
+grid, tree) writing to the same files.

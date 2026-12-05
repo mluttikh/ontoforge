@@ -1,0 +1,14 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:shelf-location
+    a skos:Concept ;
+    skos:prefLabel "Shelf location"@en,
+        "Legbordlocatie"@nl ;
+    skos:definition "A storage location on a shelf, used for small items or cartons."@en,
+        "Een opslaglocatie op een legbord, voor kleine artikelen of dozen."@nl ;
+    skos:broader acme:storage-location ;
+    skos:inScheme acme:warehousing ;
+    adms:status admsstatus:Completed .

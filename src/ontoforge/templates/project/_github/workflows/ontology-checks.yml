@@ -1,0 +1,53 @@
+name: Ontology checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  # How to install the toolkit, e.g. "ontoforge @ git+https://github.com/<owner>/ontoforge"
+  ONTOFORGE_SPEC: "__ONTOFORGE_SPEC__"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "$ONTOFORGE_SPEC"
+
+      - name: Summarise changes for reviewers
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          {
+            ontoforge diff --base "origin/$BASE_REF"
+            echo
+            ontoforge validate --format markdown || true
+          } > summary.md
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Post summary on the pull request
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh pr comment "$PR" --body-file summary.md --edit-last || gh pr comment "$PR" --body-file summary.md
+
+      - name: Formatting
+        if: always()
+        run: ontoforge fmt --check
+
+      - name: Validation
+        if: always()
+        run: ontoforge validate --format github

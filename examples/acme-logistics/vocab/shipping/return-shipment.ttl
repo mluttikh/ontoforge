@@ -1,0 +1,17 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:return-shipment
+    a skos:Concept ;
+    skos:prefLabel "Return shipment"@en,
+        "Retourzending"@nl ;
+    skos:altLabel "return"@en,
+        "reverse shipment"@en,
+        "retour"@nl ;
+    skos:definition "A shipment sent back by a customer to one of our facilities."@en,
+        "Een zending die een klant terugstuurt naar een van onze locaties."@nl ;
+    skos:broader acme:shipment ;
+    skos:inScheme acme:shipping ;
+    adms:status admsstatus:Completed .

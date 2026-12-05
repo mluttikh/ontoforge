@@ -1,0 +1,17 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:shipping-unit
+    a skos:Concept ;
+    skos:prefLabel "Shipping unit"@en,
+        "Verzendeenheid"@nl ;
+    skos:altLabel "handling unit"@en,
+        "logistic unit"@en,
+        "ladingdrager"@nl ;
+    skos:definition "A physical unit in which goods are handled and transported as one piece."@en,
+        "Een fysieke eenheid waarin goederen als één geheel worden behandeld en vervoerd."@nl ;
+    skos:topConceptOf acme:shipping ;
+    skos:inScheme acme:shipping ;
+    adms:status admsstatus:Completed .

@@ -1,0 +1,48 @@
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix shapes: <__BASE_IRI__shapes/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+shapes:ConceptDefinition
+    sh:path skos:definition ;
+    sh:message "has no definition yet (or more than one in the same language)." ;
+    sh:minCount 1 ;
+    sh:uniqueLang true .
+
+shapes:ConceptModule
+    sh:path skos:inScheme ;
+    sh:message "does not belong to a module." ;
+    sh:minCount 1 .
+
+shapes:ConceptName
+    sh:path skos:prefLabel ;
+    sh:datatype rdf:langString ;
+    sh:message "has no name, a name without a language, or more than one name in the same language." ;
+    sh:minCount 1 ;
+    sh:uniqueLang true .
+
+shapes:ConceptShape
+    a sh:NodeShape ;
+    sh:targetClass skos:Concept ;
+    sh:property shapes:ConceptDefinition,
+        shapes:ConceptModule,
+        shapes:ConceptName,
+        shapes:ConceptStatus .
+
+shapes:ConceptStatus
+    sh:path adms:status ;
+    sh:in ( admsstatus:UnderDevelopment admsstatus:Completed admsstatus:Deprecated admsstatus:Withdrawn ) ;
+    sh:maxCount 1 ;
+    sh:message "needs exactly one status: draft, approved, deprecated or withdrawn." ;
+    sh:minCount 1 .
+
+shapes:SchemeShape
+    a sh:NodeShape ;
+    sh:targetClass skos:ConceptScheme ;
+    sh:property [
+        sh:path skos:prefLabel ;
+        sh:message "module has no name." ;
+        sh:minCount 1
+    ] .

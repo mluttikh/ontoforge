@@ -1,0 +1,278 @@
+"""Creating content: modules, concepts and spreadsheet (CSV) imports.
+
+Every term lives in its own file (``<module path>/<id>.ttl``) so that many people
+can work in parallel without merge conflicts. Only ``skos:broader`` is stored;
+``skos:narrower`` and ``skos:hasTopConcept`` are derived when publishing, so adding
+a term never touches another term's file.
+"""
+
+from __future__ import annotations
+
+import csv
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from rdflib import Graph, Literal, URIRef
+from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS, XSD
+
+from .config import Config, ConfigError, Module
+from .namespaces import ADMS, STATUSES
+from .project import iter_ttl_files, label_of
+from .turtle import parse_turtle, serialize
+
+SCHEME_FILE = "_scheme.ttl"
+_SPLIT = re.compile(r"\s*[;|]\s*")
+
+
+class AuthoringError(Exception):
+    pass
+
+
+def slugify(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    text = re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-").lower()
+    return text or "term"
+
+
+def _write(config: Config, graph: Graph, path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(serialize(graph, config.all_prefixes(), config.languages), encoding="utf-8")
+    return path
+
+
+def scheme_path(config: Config, module: Module) -> Path:
+    return config.root / module.path / SCHEME_FILE
+
+
+def ensure_module(config: Config, module: Module) -> Path:
+    """Create the concept-scheme file for a module if it does not exist."""
+    path = scheme_path(config, module)
+    if path.exists():
+        return path
+    g = Graph()
+    s = URIRef(config.scheme_iri(module.id))
+    g.add((s, RDF.type, SKOS.ConceptScheme))
+    g.add((s, SKOS.prefLabel, Literal(module.title, lang=config.default_language)))
+    if module.description:
+        g.add((s, SKOS.definition, Literal(module.description, lang=config.default_language)))
+    return _write(config, g, path)
+
+
+@dataclass
+class ConceptSpec:
+    label: str
+    module: str
+    id: str = ""
+    definition: str = ""
+    broader: list[str] = field(default_factory=list)  # ids or labels
+    related: list[str] = field(default_factory=list)
+    synonyms: list[str] = field(default_factory=list)
+    status: str = "draft"
+    example: str = ""
+    scope_note: str = ""
+    see_also: list[str] = field(default_factory=list)
+    replaced_by: str = ""
+    translations: dict[str, dict[str, object]] = field(default_factory=dict)  # lang -> {label, definition, synonyms}
+
+
+class _Resolver:
+    """Resolve a reference (id, prefixed name, IRI or label) to a concept IRI."""
+
+    def __init__(self, config: Config):
+        self.config = config
+        self.by_id: dict[str, URIRef] = {}
+        self.by_label: dict[str, URIRef] = {}
+        for path in iter_ttl_files(config.root):
+            try:
+                g = parse_turtle(path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            for c in g.subjects(RDF.type, SKOS.Concept):
+                self.register(c, label_of(g, c, config.default_language))
+
+    def register(self, iri: URIRef, label: str) -> None:
+        s = str(iri)
+        if s.startswith(self.config.base_iri):
+            self.by_id[s[len(self.config.base_iri):]] = iri
+        self.by_label.setdefault(label.strip().lower(), iri)
+
+    def resolve(self, ref: str) -> URIRef:
+        ref = ref.strip()
+        if ref.startswith(("http://", "https://")):
+            return URIRef(ref)
+        if ref.startswith(self.config.prefix + ":"):
+            ref = ref[len(self.config.prefix) + 1:]
+        if ref in self.by_id:
+            return self.by_id[ref]
+        if ref.lower() in self.by_label:
+            return self.by_label[ref.lower()]
+        if slugify(ref) in self.by_id:
+            return self.by_id[slugify(ref)]
+        raise AuthoringError(f"Cannot find a term called '{ref}'.")
+
+
+def build_concept(config: Config, spec: ConceptSpec, resolver: _Resolver) -> tuple[URIRef, Graph]:
+    module = config.module(spec.module)
+    cid = spec.id or slugify(spec.label)
+    c = URIRef(config.concept_iri(cid))
+    lang = config.default_language
+    g = Graph()
+    g.add((c, RDF.type, SKOS.Concept))
+    g.add((c, SKOS.prefLabel, Literal(spec.label.strip(), lang=lang)))
+    if spec.definition:
+        g.add((c, SKOS.definition, Literal(spec.definition.strip(), lang=lang)))
+    for syn in spec.synonyms:
+        g.add((c, SKOS.altLabel, Literal(syn, lang=lang)))
+    if spec.example:
+        g.add((c, SKOS.example, Literal(spec.example.strip(), lang=lang)))
+    if spec.scope_note:
+        g.add((c, SKOS.scopeNote, Literal(spec.scope_note.strip(), lang=lang)))
+    for other_lang, values in spec.translations.items():
+        if values.get("label"):
+            g.add((c, SKOS.prefLabel, Literal(str(values["label"]).strip(), lang=other_lang)))
+        if values.get("definition"):
+            g.add((c, SKOS.definition, Literal(str(values["definition"]).strip(), lang=other_lang)))
+        for syn in values.get("synonyms") or []:
+            g.add((c, SKOS.altLabel, Literal(syn, lang=other_lang)))
+    scheme = URIRef(config.scheme_iri(module.id))
+    g.add((c, SKOS.inScheme, scheme))
+    for ref in spec.broader:
+        g.add((c, SKOS.broader, resolver.resolve(ref)))
+    if not spec.broader:
+        g.add((c, SKOS.topConceptOf, scheme))
+    for ref in spec.related:
+        g.add((c, SKOS.related, resolver.resolve(ref)))
+    for url in spec.see_also:
+        g.add((c, RDFS.seeAlso, URIRef(url)))
+    status = spec.status.strip().lower() or "draft"
+    if status not in STATUSES:
+        raise AuthoringError(f"Unknown status '{spec.status}'. Use one of: {', '.join(STATUSES)}.")
+    g.add((c, ADMS.status, STATUSES[status]))
+    if status == "deprecated":
+        g.add((c, OWL.deprecated, Literal(True, datatype=XSD.boolean)))
+    if spec.replaced_by:
+        g.add((c, DCTERMS.isReplacedBy, resolver.resolve(spec.replaced_by)))
+    return c, g
+
+
+def concept_path(config: Config, module: Module, cid: str) -> Path:
+    return config.root / module.path / f"{cid}.ttl"
+
+
+def add_concept(config: Config, spec: ConceptSpec, overwrite: bool = False) -> Path:
+    module = config.module(spec.module)
+    ensure_module(config, module)
+    resolver = _Resolver(config)
+    cid = spec.id or slugify(spec.label)
+    path = concept_path(config, module, cid)
+    if path.exists() and not overwrite:
+        raise AuthoringError(f"A term with id '{cid}' already exists: {path.relative_to(config.root)}")
+    _, g = build_concept(config, spec, resolver)
+    return _write(config, g, path)
+
+
+# -- CSV import -------------------------------------------------------------------
+def _split(value: str | None) -> list[str]:
+    return [v for v in _SPLIT.split(value or "") if v]
+
+
+def read_csv_specs(config: Config, csv_path: Path, default_module: str | None) -> list[ConceptSpec]:
+    with csv_path.open(newline="", encoding="utf-8-sig") as fh:
+        rows = list(csv.DictReader(fh))
+    specs = []
+    for n, raw in enumerate(rows, start=2):
+        row = {(k or "").strip().lower(): (v or "").strip() for k, v in raw.items()}
+        label = row.get("label") or row.get("preflabel") or row.get("name") or ""
+        if not label:
+            continue
+        module = row.get("module") or default_module
+        if not module:
+            raise AuthoringError(f"Row {n}: no module given (add a 'module' column or pass --module).")
+        translations: dict[str, dict[str, object]] = {}
+        for key, value in row.items():
+            if "@" in key and value:
+                field_name, lang = key.split("@", 1)
+                entry = translations.setdefault(lang, {})
+                if field_name in ("label", "preflabel", "name"):
+                    entry["label"] = value
+                elif field_name == "definition":
+                    entry["definition"] = value
+                elif field_name in ("synonyms", "altlabel"):
+                    entry["synonyms"] = _split(value)
+        specs.append(
+            ConceptSpec(
+                label=label,
+                module=module,
+                id=row.get("id", ""),
+                definition=row.get("definition", ""),
+                broader=_split(row.get("broader")),
+                related=_split(row.get("related")),
+                synonyms=_split(row.get("synonyms") or row.get("altlabel")),
+                status=row.get("status") or "draft",
+                example=row.get("example", ""),
+                scope_note=row.get("scope_note") or row.get("scopenote", ""),
+                see_also=_split(row.get("see_also") or row.get("seealso")),
+                replaced_by=row.get("replaced_by", ""),
+                translations={k: v for k, v in translations.items() if k != config.default_language},
+            )
+        )
+    return specs
+
+
+def import_csv(config: Config, csv_path: Path, default_module: str | None = None, overwrite: bool = False) -> list[Path]:
+    specs = read_csv_specs(config, csv_path, default_module)
+    resolver = _Resolver(config)
+    # Register all new terms first, so rows can refer to rows further down.
+    for spec in specs:
+        spec.id = spec.id or slugify(spec.label)
+        resolver.register(URIRef(config.concept_iri(spec.id)), spec.label)
+    written, skipped = [], []
+    for spec in specs:
+        module = config.module(spec.module)
+        ensure_module(config, module)
+        path = concept_path(config, module, spec.id)
+        if path.exists() and not overwrite:
+            skipped.append(path)
+            continue
+        _, g = build_concept(config, spec, resolver)
+        written.append(_write(config, g, path))
+    return written
+
+
+def add_module_to_config(config: Config, module_id: str, title: str, stage: str, steward: str) -> Module:
+    """Append a module to ontology.yaml (keeps the file's comments) and create its scheme."""
+    from .config import CONFIG_FILE, STAGES
+
+    if any(m.id == module_id for m in config.modules):
+        module = config.module(module_id)
+    else:
+        if stage not in STAGES:
+            raise ConfigError(f"Unknown stage '{stage}'")
+        module = Module(id=module_id, title=title or module_id.title(), path=f"vocab/{module_id}", steward=steward, stage=stage)
+        cfg_path = config.root / CONFIG_FILE
+        text = cfg_path.read_text(encoding="utf-8").rstrip("\n")
+        block = (
+            f"\n  - id: {module.id}\n    title: {module.title}\n    path: {module.path}\n"
+            f"    stage: {module.stage}\n    steward: \"{module.steward}\"\n"
+        )
+        if re.search(r"^modules:\s*\[\]\s*$", text, flags=re.M):
+            text = re.sub(r"^modules:\s*\[\]\s*$", "modules:", text, flags=re.M)
+        if not re.search(r"^modules:", text, flags=re.M):
+            text += "\nmodules:"
+        cfg_path.write_text(_insert_module_block(text, block) + "\n", encoding="utf-8")
+        config.modules.append(module)
+    ensure_module(config, module)
+    return module
+
+
+def _insert_module_block(text: str, block: str) -> str:
+    lines = text.split("\n")
+    start = next(i for i, l in enumerate(lines) if l.startswith("modules:"))
+    end = start + 1
+    while end < len(lines) and (lines[end].startswith((" ", "\t")) or not lines[end].strip()):
+        end += 1
+    while end > start + 1 and not lines[end - 1].strip():
+        end -= 1
+    return "\n".join(lines[:end]) + block.rstrip("\n") + ("\n" + "\n".join(lines[end:]) if end < len(lines) else "")

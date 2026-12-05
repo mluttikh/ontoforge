@@ -1,0 +1,17 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:receiving
+    a skos:Concept ;
+    skos:prefLabel "Receiving"@en,
+        "Ontvangst"@nl ;
+    skos:altLabel "goods receipt"@en,
+        "goods-in"@en,
+        "goederenontvangst"@nl ;
+    skos:definition "Accepting and checking goods that arrive at the warehouse."@en,
+        "Het in ontvangst nemen en controleren van goederen die bij het magazijn aankomen."@nl ;
+    skos:broader acme:warehouse-process ;
+    skos:inScheme acme:warehousing ;
+    adms:status admsstatus:Completed .

@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% from "macros.html" import status_badge, ref_list %}
+{% block title %}{{ c.label }} · {{ cfg.title }}{% endblock %}
+{% block content %}
+<nav class="crumbs">
+  <a href="{{ root }}index.html">Home</a>
+  {% if c.module %} › <a href="{{ root }}m/{{ c.module.id }}.html">{{ c.module.title }}</a>{% endif %}
+  {% for p in c.path %} › <a href="{{ p.url }}">{{ p.label }}</a>{% endfor %}
+</nav>
+
+<div class="concept">
+  <article>
+    <h1>{{ c.label }} {{ status_badge(c.status) }}</h1>
+    {% if c.deprecated %}
+    <p class="notice">This term is deprecated{% if c.replaced_by %}. Use <a href="{{ c.replaced_by.url }}">{{ c.replaced_by.label }}</a> instead{% endif %}.</p>
+    {% endif %}
+    {% if c.definition %}<p class="definition">{{ c.definition }}</p>{% else %}<p class="definition muted">No definition yet.</p>{% endif %}
+
+    {% set own_syns = c.synonyms.get(cfg.default_language, []) + c.synonyms.get('', []) %}
+    {% if own_syns %}
+    <p><span class="label">Also called</span> {% for s in own_syns %}<span class="chip">{{ s }}</span>{% endfor %}</p>
+    {% endif %}
+    {% if c.example %}<p><span class="label">Example</span> {{ c.example }}</p>{% endif %}
+    {% if c.scope_note %}<p><span class="label">Scope</span> {{ c.scope_note }}</p>{% endif %}
+
+    <h2>Connections</h2>
+    <figure class="graph-wrap">{{ graph }}</figure>
+    <div class="grid3">
+      <div><h3>Broader</h3>{{ ref_list(c.broader, "Top term of its module") }}</div>
+      <div><h3>Narrower</h3>{{ ref_list(c.narrower) }}</div>
+      <div><h3>Related</h3>{{ ref_list(c.related) }}</div>
+    </div>
+
+    {% if c.labels|length > 1 or c.definitions|length > 1 %}
+    <h2>Other languages</h2>
+    <table class="langs">
+      <thead><tr><th>Language</th><th>Name</th><th>Synonyms</th><th>Definition</th></tr></thead>
+      <tbody>
+      {% for lang in cfg.languages if lang in c.labels or lang in c.definitions %}
+        <tr><td>{{ language_names.get(lang, lang) }}</td><td>{{ c.labels.get(lang, "") }}</td><td>{{ c.synonyms.get(lang, [])|join(", ") }}</td><td>{{ c.definitions.get(lang, "") }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+
+    {% if c.mappings %}
+    <h2>Links to other vocabularies</h2>
+    <ul class="plain">{% for kind, url, text in c.mappings %}<li><span class="label">{{ kind }}</span> <a href="{{ url }}" rel="noopener">{{ text }}</a></li>{% endfor %}</ul>
+    {% endif %}
+    {% if c.notes %}<h2>Notes</h2><ul>{% for n in c.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+
+    <details class="expert">
+      <summary>Technical details</summary>
+      <p><span class="label">Identifier</span> <code id="iri">{{ c.iri }}</code> <button type="button" class="copy" data-copy="{{ c.iri }}">Copy</button></p>
+      <p><span class="label">Short form</span> <code>{{ c.curie }}</code>{% if c.file %} · <span class="label">File</span> <code>{{ c.file }}</code>{% endif %}</p>
+      {% if repo %}<p><a href="{{ repo.view }}">View on GitHub</a> · <a href="{{ repo.history }}">Change history</a> · <a href="{{ repo.edit }}">Edit file</a></p>{% endif %}
+      {% if c.source %}<pre class="source"><code>{{ c.source }}</code></pre>{% endif %}
+    </details>
+  </article>
+
+  <aside class="feedback" aria-labelledby="fb-title">
+    <h2 id="fb-title">Is this right?</h2>
+    {% if feedback %}
+    <p>Your input goes straight to the people who maintain this term{% if c.module and c.module.steward %} ({{ c.module.steward }}){% endif %}.</p>
+    <a class="btn primary" href="{{ feedback.comment }}" target="_blank" rel="noopener">Comment or ask a question</a>
+    <a class="btn" href="{{ feedback.change }}" target="_blank" rel="noopener">Suggest a change</a>
+    <a class="btn" href="{{ feedback.new }}" target="_blank" rel="noopener">Propose a narrower term</a>
+    <p class="muted small">Opens a short form on GitHub with this term already filled in. <a href="{{ root }}feedback.html">More about feedback</a></p>
+    {% else %}
+    <p class="muted">Feedback is not set up yet. Add <code>github.repo</code> to <code>ontology.yaml</code> to enable the feedback buttons.</p>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="{{ cfg.default_language }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ cfg.title }}{% endblock %}</title>
+<link rel="stylesheet" href="{{ root }}assets/style.css">
+<script src="{{ root }}assets/search-index.js" defer></script>
+<script src="{{ root }}assets/app.js" defer></script>
+</head>
+<body data-root="{{ root }}">
+<header class="top">
+  <div class="wrap top-inner">
+    <a class="brand" href="{{ root }}index.html">{{ cfg.title }}</a>
+    <nav class="modules">
+      {% for m in cfg.modules %}<a href="{{ root }}m/{{ m.id }}.html">{{ m.title }}</a>{% endfor %}
+    </nav>
+    <div class="search">
+      <input id="q" type="search" placeholder="Search terms and synonyms…" autocomplete="off" aria-label="Search terms">
+      <ol id="results" class="results" hidden></ol>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+{% block content %}{% endblock %}
+</main>
+<footer class="wrap foot">
+  <span>{{ cfg.title }}{% if version %} · version {{ version }}{% endif %} · built {{ built }}</span>
+  <span><a href="{{ root }}feedback.html">How to give feedback</a> · made with ontoforge {{ tool_version }}</span>
+</footer>
+</body>
+</html>

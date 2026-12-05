@@ -1,0 +1,61 @@
+"""Link a feedback issue to its term and steward (used by the feedback-triage workflow)."""
+
+from __future__ import annotations
+
+import re
+import uuid
+from dataclasses import dataclass
+
+from rdflib import URIRef
+
+from .project import LoadedProject
+
+
+@dataclass
+class TriageResult:
+    found: bool
+    concept: str = ""
+    label: str = ""
+    module: str = ""
+    steward: str = ""
+    message: str = ""
+
+    @property
+    def assignee(self) -> str:
+        s = self.steward.strip()
+        return s[1:] if s.startswith("@") else ""
+
+    def github_output(self) -> str:
+        delim = f"EOF_{uuid.uuid4().hex}"
+        lines = [
+            f"found={'true' if self.found else 'false'}",
+            f"concept={self.concept}",
+            f"module={self.module}",
+            f"assignee={self.assignee}",
+            f"message<<{delim}",
+            self.message,
+            delim,
+        ]
+        return "\n".join(lines) + "\n"
+
+
+def triage(project: LoadedProject, body: str) -> TriageResult:
+    cfg = project.config
+    concepts = set(project.concepts())
+    candidates = re.findall(re.escape(cfg.base_iri) + r"[A-Za-z0-9_\-.]+", body)
+    for iri in candidates:
+        node = URIRef(iri.rstrip("."))
+        if node not in concepts:
+            continue
+        module = None
+        file = project.file_of(node)
+        if file is not None:
+            module = cfg.module_for_path(file)
+        label = project.label(node)
+        steward = module.steward if module else ""
+        parts = [f"Thanks for your feedback on **{label}**."]
+        if module:
+            parts.append(f"It belongs to the *{module.title}* module" + (f", maintained by {steward}." if steward else "."))
+        parts.append("We'll follow up here; you'll be notified of replies and when a change is published.")
+        return TriageResult(True, str(node), label, module.id if module else "", steward, " ".join(parts))
+    return TriageResult(False, message="No known term found in this issue.")

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "macros.html" import ladder %}
+{% block content %}
+<section class="hero">
+  <h1>{{ cfg.title }}</h1>
+  {% if cfg.description %}<p class="lead">{{ cfg.description }}</p>{% endif %}
+  <p class="stats"><strong>{{ total }}</strong> terms in <strong>{{ cfg.modules|length }}</strong> modules · languages: {{ cfg.languages|join(", ") }}</p>
+</section>
+
+<section>
+  <h2>Modules</h2>
+  <div class="cards">
+    {% for item in modules %}
+    {% set m = item.module %}
+    <a class="card" href="m/{{ m.id }}.html">
+      <h3>{{ m.title }}</h3>
+      {% if m.description %}<p>{{ m.description }}</p>{% endif %}
+      <p class="muted">{{ item.count }} terms{% for s, n in item.statuses|dictsort %} · {{ n }} {{ s }}{% endfor %}</p>
+      <p class="muted">Stage: <strong>{{ m.stage_label }}</strong>{% if m.steward %} · steward {{ m.steward }}{% endif %}</p>
+      {{ ladder(m, stages) }}
+    </a>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="two">
+  <div class="panel">
+    <h2>Something missing or wrong?</h2>
+    <p>Every term page has buttons to comment, suggest a change or propose a new term. You don't need to know anything about ontologies: describe it in your own words and the module steward takes it from there.</p>
+    <p><a href="feedback.html">How feedback works</a></p>
+  </div>
+  <div class="panel">
+    <h2>Downloads</h2>
+    <ul class="plain">
+      {% for f in downloads %}<li><a href="downloads/{{ f.name }}" download>{{ f.label }}</a> <span class="muted">{{ f.name }}</span></li>{% endfor %}
+    </ul>
+  </div>
+</section>
+{% endblock %}

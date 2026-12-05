@@ -1,0 +1,167 @@
+"""Project configuration (``ontology.yaml``)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+CONFIG_FILE = "ontology.yaml"
+
+# The maturity ladder. Keys are stored in ontology.yaml, labels are shown to people.
+STAGES: dict[str, str] = {
+    "vocabulary": "Controlled vocabulary",
+    "metadata": "Metadata standard",
+    "taxonomy": "Taxonomy",
+    "thesaurus": "Thesaurus",
+    "ontology": "Ontology",
+    "knowledge-graph": "Knowledge graph",
+}
+
+
+class ConfigError(Exception):
+    """Raised when ontology.yaml is missing or invalid."""
+
+
+@dataclass
+class Module:
+    id: str
+    title: str
+    path: str
+    steward: str = ""
+    stage: str = "vocabulary"
+    description: str = ""
+
+    @property
+    def stage_label(self) -> str:
+        return STAGES.get(self.stage, self.stage)
+
+    @property
+    def stage_index(self) -> int:
+        keys = list(STAGES)
+        return keys.index(self.stage) if self.stage in keys else 0
+
+
+@dataclass
+class GitHubConfig:
+    repo: str = ""  # "owner/name"
+    branch: str = "main"
+
+    @property
+    def enabled(self) -> bool:
+        return "/" in self.repo and not self.repo.startswith("your-org/")
+
+    @property
+    def url(self) -> str:
+        return f"https://github.com/{self.repo}" if self.repo else ""
+
+
+@dataclass
+class Config:
+    root: Path
+    title: str
+    base_iri: str
+    prefix: str
+    description: str = ""
+    languages: list[str] = field(default_factory=lambda: ["en"])
+    prefixes: dict[str, str] = field(default_factory=dict)
+    modules: list[Module] = field(default_factory=list)
+    github: GitHubConfig = field(default_factory=GitHubConfig)
+    shapes: list[str] = field(default_factory=lambda: ["shapes"])
+    site_url: str = ""
+
+    @property
+    def default_language(self) -> str:
+        return self.languages[0] if self.languages else "en"
+
+    def module(self, module_id: str) -> Module:
+        for m in self.modules:
+            if m.id == module_id:
+                return m
+        known = ", ".join(m.id for m in self.modules) or "none"
+        raise ConfigError(f"Unknown module '{module_id}'. Known modules: {known}")
+
+    def module_for_path(self, path: Path) -> Module | None:
+        path = path.resolve()
+        for m in self.modules:
+            mdir = (self.root / m.path).resolve()
+            if mdir == path or mdir in path.parents:
+                return m
+        return None
+
+    def concept_iri(self, concept_id: str) -> str:
+        return self.base_iri + concept_id
+
+    def scheme_iri(self, module_id: str) -> str:
+        return self.base_iri + module_id
+
+    def all_prefixes(self) -> dict[str, str]:
+        """Standard prefixes, overridden by the project's own."""
+        from .namespaces import STANDARD_PREFIXES
+
+        merged = dict(STANDARD_PREFIXES)
+        merged.update(self.prefixes)
+        merged[self.prefix] = self.base_iri
+        return merged
+
+
+def find_root(start: Path | None = None) -> Path:
+    """Find the directory containing ontology.yaml, walking up from ``start``."""
+    current = (start or Path.cwd()).resolve()
+    for candidate in [current, *current.parents]:
+        if (candidate / CONFIG_FILE).is_file():
+            return candidate
+    raise ConfigError(
+        f"No {CONFIG_FILE} found in {current} or any parent folder. "
+        "Run 'ontoforge init' to create a project, or pass --project."
+    )
+
+
+def load_config(root: Path | None = None) -> Config:
+    root = find_root(root)
+    raw = yaml.safe_load((root / CONFIG_FILE).read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{CONFIG_FILE} must contain a mapping")
+
+    missing = [k for k in ("title", "base_iri", "prefix") if not raw.get(k)]
+    if missing:
+        raise ConfigError(f"{CONFIG_FILE} is missing required fields: {', '.join(missing)}")
+
+    base_iri = str(raw["base_iri"])
+    if not base_iri.endswith(("/", "#")):
+        raise ConfigError("base_iri must end with '/' or '#'")
+
+    modules = []
+    for m in raw.get("modules") or []:
+        if "id" not in m:
+            raise ConfigError("every module needs an 'id'")
+        stage = m.get("stage", "vocabulary")
+        if stage not in STAGES:
+            raise ConfigError(f"module '{m['id']}': unknown stage '{stage}' (use one of {', '.join(STAGES)})")
+        modules.append(
+            Module(
+                id=str(m["id"]),
+                title=str(m.get("title", m["id"])),
+                path=str(m.get("path", f"vocab/{m['id']}")),
+                steward=str(m.get("steward", "")),
+                stage=stage,
+                description=str(m.get("description", "")),
+            )
+        )
+
+    gh = raw.get("github") or {}
+    site = raw.get("site") or {}
+    return Config(
+        root=root,
+        title=str(raw["title"]),
+        base_iri=base_iri,
+        prefix=str(raw["prefix"]),
+        description=str(raw.get("description", "")),
+        languages=[str(x) for x in raw.get("languages") or ["en"]],
+        prefixes={str(k): str(v) for k, v in (raw.get("prefixes") or {}).items()},
+        modules=modules,
+        github=GitHubConfig(repo=str(gh.get("repo", "")), branch=str(gh.get("branch", "main"))),
+        shapes=[str(x) for x in raw.get("shapes") or ["shapes"]],
+        site_url=str(site.get("url", "")),
+    )

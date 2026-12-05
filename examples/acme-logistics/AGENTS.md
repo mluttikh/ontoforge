@@ -1,0 +1,50 @@
+# Working on this ontology (guide for AI agents and contributors)
+
+This repository holds a SKOS vocabulary/ontology in Turtle, managed with **ontoforge**.
+Configuration is in `ontology.yaml`; the published website is generated from these files.
+
+## Layout
+
+- `vocab/<module>/_scheme.ttl`: the module (a `skos:ConceptScheme`).
+- `vocab/<module>/<id>.ttl`: **one term per file**. The file name is the term's id.
+- `shapes/`: SHACL rules every term must satisfy.
+- `dist/`: generated output. Never edit it.
+
+## Rules
+
+1. **Never change an existing id or file name.** Ids are permanent; rename by changing `skos:prefLabel`.
+2. Store only `skos:broader` (never `skos:narrower`) and `skos:topConceptOf` for terms without a broader
+   term. Narrower links and `skos:hasTopConcept` are derived on publish, so a change touches one file.
+3. Every term needs: one `skos:prefLabel` per language, a `skos:definition`, `skos:inScheme`, and an
+   `adms:status` (draft, approved, deprecated, withdrawn). New terms start as **draft**.
+4. Definitions: one or two sentences; start with the broader kind of thing, then what makes it
+   different ("A shipping unit that ..."). Do not repeat the term in its own definition.
+5. Synonyms go in `skos:altLabel`; they must not equal any `skos:prefLabel` in the same module.
+6. Do not delete terms that were ever approved: set status `deprecated`, add `owl:deprecated true`
+   and `dcterms:isReplacedBy` pointing at the replacement.
+7. Before committing, run:
+   ```
+   ontoforge fmt          # canonical formatting, keeps diffs clean
+   ontoforge validate     # must report no errors
+   ```
+
+## Useful commands
+
+```
+ontoforge add --module <module> --label "Name" --definition "..." --broader <id> --synonym "..."
+ontoforge import-csv glossary.csv --module <module>
+ontoforge diff --base origin/main     # plain-language summary of your change
+ontoforge build && open dist/site/index.html
+```
+
+## Handling feedback issues
+
+Issues labelled `feedback` come from domain experts via the website. The form fields include the
+term's identifier (`Term`), the current definition and the suggestion.
+
+1. Read the suggestion and the term file (`vocab/<module>/<id>.ttl`).
+2. Make the smallest change that addresses it; keep the expert's wording where it is accurate.
+3. Open a pull request whose description says, in plain language, what changed and includes
+   `Closes #<issue>`. Ask the module steward (see `ontology.yaml`) to review.
+4. Never merge your own pull request. If the request is unclear or conflicts with other terms,
+   comment on the issue instead of guessing.

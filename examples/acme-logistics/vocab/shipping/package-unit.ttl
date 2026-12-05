@@ -1,0 +1,18 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:package-unit
+    a skos:Concept ;
+    skos:prefLabel "Package unit"@en,
+        "Colli"@nl ;
+    skos:definition "Former name for a shipping unit."@en,
+        "Voormalige naam voor een verzendeenheid."@nl ;
+    skos:topConceptOf acme:shipping ;
+    skos:inScheme acme:shipping ;
+    adms:status admsstatus:Deprecated ;
+    owl:deprecated true ;
+    dcterms:isReplacedBy acme:shipping-unit .

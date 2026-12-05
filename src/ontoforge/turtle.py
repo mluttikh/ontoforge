@@ -1,0 +1,254 @@
+"""Canonical, deterministic Turtle serialization.
+
+The same graph always produces the same bytes, so a one-term change is a small,
+readable Git diff. Rules:
+
+* only prefixes that are used are declared, sorted by prefix name;
+* subjects are sorted (ontology and concept-scheme headers first, then by IRI);
+* predicates follow a fixed, human-friendly order, then alphabetical;
+* objects are sorted (IRIs, then literals by language and text, then blank nodes);
+* blank nodes used once are written inline as ``[ ... ]``, RDF lists as ``( ... )``;
+* one predicate per line, extra objects on their own line.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+
+from rdflib import BNode, Graph, Literal, URIRef
+from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS, XSD
+
+from .namespaces import ADMS, SH
+
+INDENT = "    "
+
+PREDICATE_ORDER = [
+    RDF.type,
+    SKOS.prefLabel,
+    RDFS.label,
+    DCTERMS.title,
+    SKOS.altLabel,
+    SKOS.hiddenLabel,
+    SKOS.definition,
+    DCTERMS.description,
+    RDFS.comment,
+    SKOS.scopeNote,
+    SKOS.example,
+    SKOS.broader,
+    RDFS.subClassOf,
+    SKOS.narrower,
+    SKOS.related,
+    SKOS.topConceptOf,
+    SKOS.hasTopConcept,
+    SKOS.inScheme,
+    SKOS.exactMatch,
+    SKOS.closeMatch,
+    SKOS.broadMatch,
+    SKOS.narrowMatch,
+    SKOS.relatedMatch,
+    RDFS.seeAlso,
+    ADMS.status,
+    OWL.deprecated,
+    DCTERMS.isReplacedBy,
+    SKOS.notation,
+    SKOS.note,
+    SKOS.editorialNote,
+    SKOS.changeNote,
+    SKOS.historyNote,
+    DCTERMS.creator,
+    DCTERMS.contributor,
+    DCTERMS.created,
+    DCTERMS.modified,
+    SH.targetClass,
+    SH.path,
+    SH.name,
+    SH.description,
+]
+_PRED_RANK = {p: i for i, p in enumerate(PREDICATE_ORDER)}
+
+_HEADER_TYPES = {OWL.Ontology: 0, SKOS.ConceptScheme: 1}
+
+_PN_LOCAL = re.compile(r"^(?:[A-Za-z0-9_](?:[A-Za-z0-9_.\-]*[A-Za-z0-9_\-])?)?$")
+_INTEGER = re.compile(r"^[+-]?\d+$")
+_DECIMAL = re.compile(r"^[+-]?\d*\.\d+$")
+
+
+def _escape(text: str, long: bool) -> str:
+    text = text.replace("\\", "\\\\").replace('"', '\\"')
+    if not long:
+        text = text.replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return text
+
+
+class _Writer:
+    def __init__(self, graph: Graph, prefixes: dict[str, str], languages: list[str]):
+        self.g = graph
+        # Longest namespace first so the most specific prefix wins.
+        self.prefixes = sorted(prefixes.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        self.used: set[str] = set()
+        self.lang_rank = {lang: i for i, lang in enumerate(languages)}
+        self.refs = Counter(o for o in graph.objects() if isinstance(o, BNode))
+        self.labels: dict[BNode, str] = {}
+
+    # -- terms ---------------------------------------------------------------
+    def iri(self, uri: URIRef, record: bool = True) -> str:
+        s = str(uri)
+        for prefix, ns in self.prefixes:
+            if s.startswith(ns):
+                local = s[len(ns) :]
+                if _PN_LOCAL.match(local):
+                    if record:
+                        self.used.add(prefix)
+                    return f"{prefix}:{local}"
+        return f"<{s}>"
+
+    def literal(self, lit: Literal) -> str:
+        lex = str(lit)
+        dt = lit.datatype
+        if lit.language:
+            return self._quote(lex) + "@" + lit.language
+        if dt is None or dt == XSD.string:
+            return self._quote(lex)
+        if dt == XSD.boolean and lex in ("true", "false"):
+            return lex
+        if dt == XSD.integer and _INTEGER.match(lex):
+            return lex
+        if dt == XSD.decimal and _DECIMAL.match(lex):
+            return lex
+        return self._quote(lex) + "^^" + self.iri(dt)
+
+    @staticmethod
+    def _quote(lex: str) -> str:
+        if "\n" in lex:
+            return '"""' + _escape(lex, long=True) + '"""'
+        return '"' + _escape(lex, long=False) + '"'
+
+    # -- blank nodes ---------------------------------------------------------
+    def inlinable(self, b: BNode) -> bool:
+        return self.refs[b] == 1
+
+    def as_list(self, b: BNode) -> list | None:
+        """Return the items if ``b`` heads a well-formed RDF list that can be inlined."""
+        items, node, seen = [], b, set()
+        while node != RDF.nil:
+            if not isinstance(node, BNode) or node in seen:
+                return None
+            seen.add(node)
+            preds = list(self.g.predicate_objects(node))
+            if sorted(str(p) for p, _ in preds) != sorted([str(RDF.first), str(RDF.rest)]):
+                return None
+            if node is not b and self.refs[node] != 1:
+                return None
+            items.append(self.g.value(node, RDF.first))
+            node = self.g.value(node, RDF.rest)
+        return items
+
+    def obj(self, o, indent: int, stack: frozenset) -> str:
+        if isinstance(o, URIRef):
+            return self.iri(o)
+        if isinstance(o, Literal):
+            return self.literal(o)
+        if isinstance(o, BNode):
+            if o in stack or not self.inlinable(o):
+                return self.label(o)
+            items = self.as_list(o)
+            if items is not None:
+                return self.collection(items, indent, stack | {o})
+            body = self.predicate_lines(o, indent + 1, stack | {o})
+            if not body:
+                return "[]"
+            pad = INDENT * indent
+            return "[\n" + " ;\n".join(body) + "\n" + pad + "]"
+        raise TypeError(f"Unsupported term {o!r}")
+
+    def collection(self, items: list, indent: int, stack: frozenset) -> str:
+        if not items:
+            return "()"
+        if not any(isinstance(i, BNode) for i in items):
+            return "( " + " ".join(self.obj(i, indent, stack) for i in items) + " )"
+        pad = INDENT * (indent + 1)
+        inner = "\n".join(pad + self.obj(i, indent + 1, stack) for i in items)
+        return "(\n" + inner + "\n" + INDENT * indent + ")"
+
+    def label(self, b: BNode) -> str:
+        if b not in self.labels:
+            self.labels[b] = f"_:b{len(self.labels)}"
+        return self.labels[b]
+
+    # -- sorting -------------------------------------------------------------
+    def object_key(self, o, rendered: str):
+        if isinstance(o, URIRef):
+            return (0, 0, rendered)
+        if isinstance(o, Literal):
+            lang = o.language or ""
+            return (1, self.lang_rank.get(lang, len(self.lang_rank)), lang + "\x00" + rendered)
+        return (2, 0, rendered)
+
+    def predicate_key(self, p: URIRef):
+        return (_PRED_RANK.get(p, len(_PRED_RANK)), self.iri(p, record=False))
+
+    # -- blocks --------------------------------------------------------------
+    def predicate_lines(self, s, indent: int, stack: frozenset) -> list[str]:
+        pad = INDENT * indent
+        lines = []
+        for p in sorted(set(self.g.predicates(s)), key=self.predicate_key):
+            verb = "a" if p == RDF.type else self.iri(p)
+            objs = list(self.g.objects(s, p))
+            # Sort on a stable rendering (indent 0), then render in place.
+            keyed = sorted(objs, key=lambda o: self.object_key(o, self._probe(o, stack)))
+            first = self.obj(keyed[0], indent, stack)
+            rest = [pad + INDENT + self.obj(o, indent + 1, stack) for o in keyed[1:]]
+            lines.append(pad + verb + " " + ",\n".join([first, *rest]))
+        return lines
+
+    def _probe(self, o, stack: frozenset) -> str:
+        if isinstance(o, BNode):
+            saved_used, saved_labels = set(self.used), dict(self.labels)
+            text = self.obj(o, 0, stack)
+            self.used, self.labels = saved_used, saved_labels
+            return text
+        return self.obj(o, 0, stack)
+
+    def subject_key(self, s):
+        types = set(self.g.objects(s, RDF.type))
+        rank = min((_HEADER_TYPES.get(t, 9) for t in types), default=9)
+        if isinstance(s, BNode):
+            return (rank, 1, self._probe_subject(s))
+        return (rank, 0, str(s))
+
+    def _probe_subject(self, s: BNode) -> str:
+        saved_used, saved_labels = set(self.used), dict(self.labels)
+        text = "\n".join(self.predicate_lines(s, 1, frozenset({s})))
+        self.used, self.labels = saved_used, saved_labels
+        return text
+
+    def write(self) -> str:
+        subjects = set(self.g.subjects())
+        top = [s for s in subjects if not (isinstance(s, BNode) and self.inlinable(s))]
+        blocks = []
+        for s in sorted(top, key=self.subject_key):
+            head = self.iri(s) if isinstance(s, URIRef) else self.label(s)
+            body = self.predicate_lines(s, 1, frozenset({s}))
+            blocks.append(head + "\n" + " ;\n".join(body) + " .\n")
+        header = "".join(
+            f"@prefix {p}: <{ns}> .\n" for p, ns in sorted(self.prefixes) if p in self.used
+        )
+        return header + ("\n" if header and blocks else "") + "\n".join(blocks)
+
+
+def serialize(graph: Graph, prefixes: dict[str, str], languages: list[str] | None = None) -> str:
+    """Serialize ``graph`` to canonical Turtle."""
+    if len(graph) == 0:
+        return ""
+    return _Writer(graph, prefixes, languages or []).write()
+
+
+def parse_turtle(text: str, source: str = "<string>") -> Graph:
+    g = Graph(bind_namespaces="none")
+    g.parse(data=text, format="turtle", publicID=None)
+    return g
+
+
+def file_prefixes(graph: Graph) -> dict[str, str]:
+    return {p: str(ns) for p, ns in graph.namespaces() if p}

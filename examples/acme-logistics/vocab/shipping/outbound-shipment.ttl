@@ -1,0 +1,15 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:outbound-shipment
+    a skos:Concept ;
+    skos:prefLabel "Outbound shipment"@en,
+        "Uitgaande zending"@nl ;
+    skos:definition "A shipment that leaves one of our facilities for a customer."@en,
+        "Een zending die een van onze locaties verlaat richting een klant."@nl ;
+    skos:broader acme:shipment ;
+    skos:related acme:dispatch ;
+    skos:inScheme acme:shipping ;
+    adms:status admsstatus:Completed .

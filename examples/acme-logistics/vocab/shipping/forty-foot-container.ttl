@@ -1,0 +1,16 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:forty-foot-container
+    a skos:Concept ;
+    skos:prefLabel "Forty-foot container"@en,
+        "Veertigvoetscontainer"@nl ;
+    skos:altLabel "40ft container"@en,
+        "FEU"@en ;
+    skos:definition "A container 40 feet long, equal to two twenty-foot equivalent units."@en,
+        "Een container van 40 voet lang, gelijk aan twee TEU."@nl ;
+    skos:broader acme:container ;
+    skos:inScheme acme:shipping ;
+    adms:status admsstatus:Completed .

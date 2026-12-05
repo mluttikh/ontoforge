@@ -1,0 +1,15 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:proof-of-delivery
+    a skos:Concept ;
+    skos:prefLabel "Proof of delivery"@en,
+        "Afleverbewijs"@nl ;
+    skos:altLabel "POD"@en ;
+    skos:definition "A record confirming that the consignee received the shipment, such as a signature or photo."@en,
+        "Een vastlegging die bevestigt dat de ontvanger de zending heeft ontvangen, zoals een handtekening of foto."@nl ;
+    skos:broader acme:delivery ;
+    skos:inScheme acme:shipping ;
+    adms:status admsstatus:Completed .

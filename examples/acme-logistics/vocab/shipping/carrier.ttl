@@ -1,0 +1,18 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:carrier
+    a skos:Concept ;
+    skos:prefLabel "Carrier"@en,
+        "Vervoerder"@nl ;
+    skos:altLabel "haulier"@en,
+        "transporter"@en,
+        "transporteur"@nl ;
+    skos:definition "A company that physically transports shipments on our behalf."@en,
+        "Een bedrijf dat namens ons zendingen fysiek vervoert."@nl ;
+    skos:related acme:transport-mode ;
+    skos:topConceptOf acme:shipping ;
+    skos:inScheme acme:shipping ;
+    adms:status admsstatus:Completed .

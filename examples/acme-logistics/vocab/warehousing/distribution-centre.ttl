@@ -1,0 +1,17 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:distribution-centre
+    a skos:Concept ;
+    skos:prefLabel "Distribution centre"@en,
+        "Distributiecentrum"@nl ;
+    skos:altLabel "DC"@en,
+        "distribution center"@en,
+        "DC"@nl ;
+    skos:definition "A warehouse designed for fast throughput of goods to customers or stores rather than long-term storage."@en,
+        "Een magazijn dat is ingericht op snelle doorstroom van goederen naar klanten of winkels in plaats van langdurige opslag."@nl ;
+    skos:broader acme:warehouse ;
+    skos:inScheme acme:warehousing ;
+    adms:status admsstatus:Completed .

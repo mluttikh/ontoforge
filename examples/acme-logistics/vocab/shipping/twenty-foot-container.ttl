@@ -1,0 +1,16 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:twenty-foot-container
+    a skos:Concept ;
+    skos:prefLabel "Twenty-foot container"@en,
+        "Twintigvoetscontainer"@nl ;
+    skos:altLabel "20ft container"@en,
+        "TEU"@en ;
+    skos:definition "A container 20 feet long, equal to one twenty-foot equivalent unit (TEU)."@en,
+        "Een container van 20 voet lang, gelijk aan één TEU."@nl ;
+    skos:broader acme:container ;
+    skos:inScheme acme:shipping ;
+    adms:status admsstatus:Completed .

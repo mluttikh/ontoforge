@@ -1,0 +1,44 @@
+name: Comment on a term
+description: Something seems unclear, wrong or incomplete, or you have a question.
+title: "[comment] "
+labels: [feedback, comment]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for helping! Write in your own words; no ontology knowledge needed.
+  - type: dropdown
+    id: verdict
+    attributes:
+      label: Is the current description right?
+      options:
+        - "Not quite"
+        - "It is wrong"
+        - "I have a question"
+        - "It is right, but I have a remark"
+    validations:
+      required: true
+  - type: textarea
+    id: comment
+    attributes:
+      label: Your comment
+      description: What is unclear or wrong? Examples and sources help.
+    validations:
+      required: true
+  - type: input
+    id: concept
+    attributes:
+      label: Term
+      description: Filled in automatically when you come from the website.
+  - type: textarea
+    id: current
+    attributes:
+      label: Current definition
+      description: Filled in automatically.
+  - type: input
+    id: page
+    attributes:
+      label: Page
+  - type: input
+    id: version
+    attributes:
+      label: Version

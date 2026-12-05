@@ -1,0 +1,49 @@
+name: Suggest a change to a term
+description: Propose a better name, definition, synonym or place in the hierarchy.
+title: "[change] "
+labels: [feedback, change]
+body:
+  - type: dropdown
+    id: field
+    attributes:
+      label: What should change?
+      options:
+        - Definition
+        - Name
+        - Synonyms
+        - Broader term (place in the hierarchy)
+        - Related terms
+        - Translation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: proposed
+    attributes:
+      label: Your suggestion
+      description: The new text, or what should be different.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why?
+      description: Context, examples or sources that support the change.
+  - type: input
+    id: concept
+    attributes:
+      label: Term
+      description: Filled in automatically when you come from the website.
+  - type: textarea
+    id: current
+    attributes:
+      label: Current definition
+      description: Filled in automatically.
+  - type: input
+    id: page
+    attributes:
+      label: Page
+  - type: input
+    id: version
+    attributes:
+      label: Version

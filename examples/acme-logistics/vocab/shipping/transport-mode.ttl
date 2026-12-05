@@ -1,0 +1,16 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:transport-mode
+    a skos:Concept ;
+    skos:prefLabel "Transport mode"@en,
+        "Vervoerswijze"@nl ;
+    skos:altLabel "mode of transport"@en,
+        "modaliteit"@nl ;
+    skos:definition "The means by which a shipment is moved from one place to another."@en,
+        "De manier waarop een zending van de ene naar de andere plaats wordt verplaatst."@nl ;
+    skos:topConceptOf acme:shipping ;
+    skos:inScheme acme:shipping ;
+    adms:status admsstatus:Completed .

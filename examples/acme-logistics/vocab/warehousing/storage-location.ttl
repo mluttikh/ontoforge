@@ -1,0 +1,17 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:storage-location
+    a skos:Concept ;
+    skos:prefLabel "Storage location"@en,
+        "Opslaglocatie"@nl ;
+    skos:altLabel "bin location"@en,
+        "slot"@en,
+        "locatie"@nl ;
+    skos:definition "An addressable place in a warehouse where goods can be stored."@en,
+        "Een adresseerbare plek in een magazijn waar goederen kunnen worden opgeslagen."@nl ;
+    skos:topConceptOf acme:warehousing ;
+    skos:inScheme acme:warehousing ;
+    adms:status admsstatus:Completed .

@@ -1,0 +1,17 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acme:cross-dock
+    a skos:Concept ;
+    skos:prefLabel "Cross-dock"@en,
+        "Crossdock"@nl ;
+    skos:altLabel "cross-docking terminal"@en ;
+    skos:definition "A facility where incoming goods are moved directly to outbound vehicles with little or no storage."@en,
+        "Een locatie waar binnenkomende goederen zonder of met zeer korte opslag direct naar uitgaande voertuigen gaan."@nl ;
+    skos:broader acme:warehouse ;
+    skos:inScheme acme:warehousing ;
+    rdfs:seeAlso <https://en.wikipedia.org/wiki/Cross-docking> ;
+    adms:status admsstatus:Completed .
