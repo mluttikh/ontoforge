@@ -60,7 +60,13 @@
 
   <aside class="feedback" aria-labelledby="fb-title">
     <h2 id="fb-title">Is this right?</h2>
-    {% if feedback %}
+    {% if cfg.feedback.enabled %}
+    <p>Your input goes straight to the people who maintain this term{% if c.module and c.module.steward %} ({{ c.module.steward }}){% endif %}.</p>
+    <button type="button" class="btn primary" data-fb-open="comment">Comment or ask a question</button>
+    <button type="button" class="btn" data-fb-open="change">Suggest a change</button>
+    <button type="button" class="btn" data-fb-open="new">Propose a narrower term</button>
+    <p class="muted small">A short form on this page; no account needed. <a href="{{ root }}feedback.html">More about feedback</a></p>
+    {% elif feedback %}
     <p>Your input goes straight to the people who maintain this term{% if c.module and c.module.steward %} ({{ c.module.steward }}){% endif %}.</p>
     <a class="btn primary" href="{{ feedback.comment }}" target="_blank" rel="noopener">Comment or ask a question</a>
     <a class="btn" href="{{ feedback.change }}" target="_blank" rel="noopener">Suggest a change</a>
@@ -70,5 +76,6 @@
     <p class="muted">Feedback is not set up yet. Add <code>github.repo</code> to <code>ontology.yaml</code> to enable the feedback buttons.</p>
     {% endif %}
   </aside>
+  {% if cfg.feedback.enabled %}{% include "feedback-form.html" %}{% endif %}
 </div>
 {% endblock %}

@@ -59,6 +59,16 @@ class GitHubConfig:
 
 
 @dataclass
+class FeedbackConfig:
+    endpoint: str = ""  # URL of the feedback bot; enables the form on the website
+    turnstile_site_key: str = ""  # optional Cloudflare Turnstile key (spam protection)
+
+    @property
+    def enabled(self) -> bool:
+        return self.endpoint.startswith(("https://", "http://"))
+
+
+@dataclass
 class Config:
     root: Path
     title: str
@@ -71,6 +81,7 @@ class Config:
     github: GitHubConfig = field(default_factory=GitHubConfig)
     shapes: list[str] = field(default_factory=lambda: ["shapes"])
     site_url: str = ""
+    feedback: FeedbackConfig = field(default_factory=FeedbackConfig)
 
     @property
     def default_language(self) -> str:
@@ -153,6 +164,7 @@ def load_config(root: Path | None = None) -> Config:
 
     gh = raw.get("github") or {}
     site = raw.get("site") or {}
+    fb = raw.get("feedback") or {}
     return Config(
         root=root,
         title=str(raw["title"]),
@@ -166,4 +178,6 @@ def load_config(root: Path | None = None) -> Config:
                             path=str(gh.get("path", "") or "").strip("/")),
         shapes=[str(x) for x in raw.get("shapes") or ["shapes"]],
         site_url=str(site.get("url", "")),
+        feedback=FeedbackConfig(endpoint=str(fb.get("endpoint", "") or ""),
+                                turnstile_site_key=str(fb.get("turnstile_site_key", "") or "")),
     )

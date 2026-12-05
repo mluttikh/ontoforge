@@ -17,6 +17,12 @@ github:
 site:
   url: "https://mluttikh.github.io/acme-logistics-demo/"   # public address of the published site, e.g. https://owner.github.io/repo/
 
+# Feedback without a GitHub account: the address of your feedback bot (see feedback-bot/README.md).
+# When empty, the feedback buttons open GitHub's own issue forms.
+feedback:
+  endpoint: ""
+  turnstile_site_key: ""   # optional, for Cloudflare Turnstile spam protection
+
 # Folders with SHACL rules that every term must satisfy.
 shapes: [shapes]
 

@@ -76,6 +76,34 @@ def test_site_build_with_feedback_links(config, tmp_path):
     published = (out / "downloads" / "t.ttl").read_text()
     assert "skos:narrower" in published and "skos:hasTopConcept" in published
     assert "TERMLOOM_INDEX" in (out / "assets" / "search-index.js").read_text()
+    assert 'id="fb-dialog"' not in page  # no bot configured: GitHub forms only
+
+
+def test_site_with_feedback_bot_shows_the_form(project_dir, tmp_path):
+    from termloom.config import load_config
+
+    cfg_path = project_dir / "ontology.yaml"
+    cfg_path.write_text(cfg_path.read_text().replace('  endpoint: ""', '  endpoint: "https://bot.example.workers.dev"'))
+    config = load_config(project_dir)
+    assert config.feedback.enabled
+    out = tmp_path / "site"
+    SiteBuilder(load_project(config), out).build()
+    page = (out / "c" / "truck.html").read_text()
+    assert 'id="fb-dialog"' in page and 'data-endpoint="https://bot.example.workers.dev"' in page
+    assert 'data-term="https://example.org/test/truck"' in page
+    assert 'data-fb-open="change"' in page
+    assert "Use the GitHub form instead" in page  # fallback for people with an account
+    assert "turnstile" not in page
+    assert "You don't need an account" in (out / "feedback.html").read_text()
+
+
+def test_scaffold_configures_the_feedback_bot(project_dir):
+    toml = (project_dir / "feedback-bot" / "wrangler.toml").read_text()
+    assert 'name = "test-vocab-feedback"' in toml
+    assert 'GITHUB_REPO = "acme/test-vocab"' in toml
+    assert 'BASE_IRI = "https://example.org/test/"' in toml
+    assert 'ALLOWED_ORIGINS = "https://acme.github.io"' in toml
+    assert (project_dir / "feedback-bot" / "worker.js").exists()
 
 
 def test_triage_finds_term_and_steward(config):
@@ -85,6 +113,8 @@ def test_triage_finds_term_and_steward(config):
     assert "Truck" in result.message
     assert "found=true" in result.github_output()
     assert not triage(load_project(config), "nothing here").found
+    via_bot = triage(load_project(config), body + "\n\n<!-- termloom:website-form -->")
+    assert "won't get a notification" in via_bot.message and "you'll be notified" not in via_bot.message
 
 
 def test_triage_falls_back_to_issue_title(config):

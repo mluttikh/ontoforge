@@ -27,6 +27,8 @@ def init_project(
         base_iri += "/"
     if (target / "ontology.yaml").exists() and not force:
         raise FileExistsError(f"{target / 'ontology.yaml'} already exists (use --force to overwrite templates)")
+    owner, _, name = (repo or "").partition("/")
+    slug = "".join(ch if ch.isalnum() else "-" for ch in (name or prefix).lower()).strip("-") or "vocabulary"
     values = {
         "__TITLE__": title,
         "__DESCRIPTION__": description or f"Shared vocabulary for {title}.",
@@ -34,6 +36,8 @@ def init_project(
         "__PREFIX__": prefix,
         "__REPO__": repo or "your-org/your-repo",
         "__TERMLOOM_SPEC__": tool_spec,
+        "__SLUG__": slug,
+        "__ORIGINS__": f"https://{owner.lower()}.github.io" if owner and name else "",
     }
     written = []
     for src in sorted(TEMPLATE_DIR.rglob("*")):

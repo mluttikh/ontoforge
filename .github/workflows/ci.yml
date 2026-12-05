@@ -16,6 +16,9 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync
       - run: uv run pytest -q
+      - name: Test the feedback bot
+        working-directory: src/termloom/templates/project/feedback-bot
+        run: node --test
       - name: Check the demo project
         working-directory: examples/acme-logistics
         run: |

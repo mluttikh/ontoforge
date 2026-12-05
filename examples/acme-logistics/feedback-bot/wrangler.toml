@@ -1,0 +1,14 @@
+# Cloudflare Worker that turns feedback from the website into GitHub issues. See README.md.
+name = "acme-logistics-demo-feedback"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+GITHUB_REPO = "mluttikh/acme-logistics-demo"
+BASE_IRI = "https://example.org/acme/def/"
+# Origins (scheme + host, no path) of the website that may send feedback, comma-separated.
+ALLOWED_ORIGINS = "https://mluttikh.github.io"
+
+# Secrets (never put these in this file):
+#   npx wrangler secret put GITHUB_TOKEN        fine-grained token, "Issues: read and write" on GITHUB_REPO only
+#   npx wrangler secret put TURNSTILE_SECRET    optional, enables the Turnstile spam check

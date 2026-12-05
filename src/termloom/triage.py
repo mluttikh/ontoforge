@@ -39,6 +39,7 @@ class TriageResult:
         return "\n".join(lines) + "\n"
 
 
+WEBSITE_MARKER = "<!-- termloom:website-form -->"  # added by the feedback bot
 TITLE_PREFIX = re.compile(r"^\s*\[[^\]]*\]\s*(?:under\s+)?", re.IGNORECASE)
 
 
@@ -71,6 +72,9 @@ def triage(project: LoadedProject, body: str, title: str = "") -> TriageResult:
         parts = [f"Thanks for your feedback on **{label}**."]
         if module:
             parts.append(f"It belongs to the *{module.title}* module" + (f", maintained by {steward}." if steward else "."))
-        parts.append("We'll follow up here; you'll be notified of replies and when a change is published.")
+        if WEBSITE_MARKER in body:
+            parts.append("We'll reply on this page; bookmark it to check back, as you won't get a notification.")
+        else:
+            parts.append("We'll follow up here; you'll be notified of replies and when a change is published.")
         return TriageResult(True, str(node), label, module.id if module else "", steward, " ".join(parts))
     return TriageResult(False, message="No known term found in this issue.")

@@ -65,14 +65,21 @@ site version filled in. The `feedback-triage` workflow labels the issue with its
 steward and thanks the contributor. A pull request then gets a plain-language change summary
 from the `ontology-checks` workflow; merging republishes the site.
 
+**Without a GitHub account.** Every new project also gets `feedback-bot/`, a small Cloudflare
+Worker (free plan). Deploy it and set `feedback.endpoint` in `ontology.yaml`: the buttons then
+open a short form on the page itself, and the bot files the issue in the same layout as the GitHub
+forms. Spam protection: a hidden trap field, a minimum fill-in time, only your own website may
+post, length limits, defused `@mentions`, and optional Cloudflare Turnstile. See
+`feedback-bot/README.md`; `node dev.mjs` runs it locally without any account.
+
 ## Development
 
 ```bash
 uv sync && uv run pytest
+(cd src/termloom/templates/project/feedback-bot && node --test)
 ```
 
 ## Roadmap
 
-Next steps from the report: an in-page feedback form with a small serverless bot (no GitHub account
-needed), review campaigns and pull-request previews, then the browser-based editor (concept pages,
-grid, tree) writing to the same files.
+Next steps from the report: review campaigns and pull-request previews, then the browser-based
+editor (concept pages, grid, tree) writing to the same files.

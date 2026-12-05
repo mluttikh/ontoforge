@@ -37,9 +37,9 @@ body:
     id: page
     attributes:
       label: Page
-      description: Filled in automatically.
+      description: Filled in automatically; no need to change this.
   - type: input
     id: version
     attributes:
       label: Version
-      description: Filled in automatically.
+      description: Filled in automatically; no need to change this.
