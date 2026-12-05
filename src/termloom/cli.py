@@ -106,8 +106,15 @@ def cmd_diff(args) -> int:
     from .project import load_project, load_project_at_revision
 
     cfg = _config(args)
-    base = load_project_at_revision(cfg, args.base)
-    head = load_project_at_revision(cfg, args.head) if args.head else load_project(cfg)
+    try:
+        base = load_project_at_revision(cfg, args.base)
+        head = load_project_at_revision(cfg, args.head) if args.head else load_project(cfg)
+    except RuntimeError as exc:
+        if "not a git repository" in str(exc):
+            print("Error: this project isn't in a Git repository yet. Run 'git init' and commit first.", file=sys.stderr)
+        else:
+            print(f"Error: can't compare with Git: {exc}", file=sys.stderr)
+        return 2
     print(render_markdown(base, head, compute_changes(base, head)))
     return 0
 
@@ -428,62 +435,65 @@ def cmd_doctor(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    # The help texts are also the documentation's command reference (scripts/docs.py).
     p = argparse.ArgumentParser(prog="termloom", description="Build, check, publish and review Git-based ontologies.")
-    p.add_argument("--version", action="version", version=f"termloom {__version__}")
-    p.add_argument("-C", "--project", help="project folder (default: search upwards for ontology.yaml)")
+    p.add_argument("--version", action="version", version=f"termloom {__version__}", help="show termloom's version")
+    p.add_argument("-C", "--project", help="project folder (default: the nearest folder upwards with an ontology.yaml)")
     sub = p.add_subparsers(dest="command", required=True)
 
     s = sub.add_parser("init", help="create a new ontology repository")
-    s.add_argument("directory", nargs="?", default=".")
-    s.add_argument("--title", required=True)
-    s.add_argument("--base-iri", required=True, help="e.g. https://data.example.com/def/")
-    s.add_argument("--prefix", required=True, help="short prefix, e.g. ex")
-    s.add_argument("--repo", help="GitHub repository owner/name, enables feedback buttons")
-    s.add_argument("--description")
-    s.add_argument("--tool-spec", default=None, help="pip requirement used in the GitHub workflows")
-    s.add_argument("--force", action="store_true")
+    s.add_argument("directory", nargs="?", default=".", help="folder to create it in (default: the current folder)")
+    s.add_argument("--title", required=True, help="the vocabulary's name")
+    s.add_argument("--base-iri", required=True, help="start of every term's identifier, e.g. https://data.example.com/def/")
+    s.add_argument("--prefix", required=True, help="short name for the base IRI, e.g. ex")
+    s.add_argument("--repo", help="GitHub repository as owner/name; enables the feedback buttons and the editor")
+    s.add_argument("--description", help="one or two sentences about the vocabulary")
+    s.add_argument("--tool-spec", default=None, help="what the workflows install, e.g. termloom==0.2.0")
+    s.add_argument("--force", action="store_true", help="write into a folder that isn't empty")
     s.add_argument("--host", default="github.com",
                    help="GitHub server: github.com, <company>.ghe.com, or your GitHub Enterprise Server")
     s.set_defaults(func=cmd_init)
 
     s = sub.add_parser("add-module", help="add a module (concept scheme) to the project")
-    s.add_argument("id")
-    s.add_argument("--title")
-    s.add_argument("--stage", default="vocabulary", choices=list(STAGES))
-    s.add_argument("--steward", help="e.g. @github-user")
+    s.add_argument("id", help="the module's identifier, e.g. warehousing")
+    s.add_argument("--title", help="the module's name (default: the id)")
+    s.add_argument("--stage", default="vocabulary", choices=list(STAGES), help="maturity stage")
+    s.add_argument("--steward", help="who looks after it, e.g. @github-user")
     s.set_defaults(func=cmd_add_module)
 
     s = sub.add_parser("add", help="add a term")
-    s.add_argument("--module", required=True)
-    s.add_argument("--label", required=True)
-    s.add_argument("--id")
-    s.add_argument("--definition")
-    s.add_argument("--broader", action="append", help="id or name of a broader term (repeatable)")
-    s.add_argument("--related", action="append")
-    s.add_argument("--synonym", action="append")
-    s.add_argument("--example")
-    s.add_argument("--status", default="draft", choices=["draft", "approved", "deprecated", "withdrawn"])
-    s.add_argument("--overwrite", action="store_true")
+    s.add_argument("--module", required=True, help="module the term belongs to")
+    s.add_argument("--label", required=True, help="the term's name in the default language")
+    s.add_argument("--id", help="identifier (default: made from the name, e.g. bonded-warehouse)")
+    s.add_argument("--definition", help="one or two sentences: the kind of thing, then what makes it different")
+    s.add_argument("--broader", action="append", help="id or name of a broader term")
+    s.add_argument("--related", action="append", help="id or name of a related term")
+    s.add_argument("--synonym", action="append", help="another name people use")
+    s.add_argument("--example", help="an example of the term in use")
+    s.add_argument("--status", default="draft", choices=["draft", "approved", "deprecated", "withdrawn"],
+                   help="the term's status")
+    s.add_argument("--overwrite", action="store_true", help="replace the term's file if it exists")
     s.set_defaults(func=cmd_add)
 
     s = sub.add_parser("import-csv", help="import terms from a spreadsheet (CSV)")
-    s.add_argument("file")
+    s.add_argument("file", help="CSV file with a header row; see the spreadsheet guide for the columns")
     s.add_argument("--module", help="module for rows without a 'module' column")
-    s.add_argument("--overwrite", action="store_true")
+    s.add_argument("--overwrite", action="store_true", help="replace terms that already exist")
     s.set_defaults(func=cmd_import_csv)
 
     s = sub.add_parser("fmt", help="format Turtle files canonically")
-    s.add_argument("paths", nargs="*")
+    s.add_argument("paths", nargs="*", help="files to format (default: all of the project's .ttl files)")
     s.add_argument("--check", action="store_true", help="only report files that need formatting")
     s.set_defaults(func=cmd_fmt)
 
     s = sub.add_parser("validate", help="check the ontology and report problems in plain language")
-    s.add_argument("--format", default="text", choices=["text", "github", "markdown", "json"])
+    s.add_argument("--format", default="text", choices=["text", "github", "markdown", "json"],
+                   help="text for people, github for annotations in workflows, markdown for comments, json for tools")
     s.add_argument("--strict", action="store_true", help="fail on warnings too")
     s.set_defaults(func=cmd_validate)
 
     s = sub.add_parser("diff", help="summarise changes against a Git revision")
-    s.add_argument("--base", required=True, help="e.g. origin/main")
+    s.add_argument("--base", required=True, help="the revision to compare with, e.g. origin/main")
     s.add_argument("--head", help="Git revision (default: working tree)")
     s.set_defaults(func=cmd_diff)
 
@@ -496,18 +506,19 @@ def build_parser() -> argparse.ArgumentParser:
                        help="build a preview of the changes since this Git revision, e.g. origin/main")
         s.add_argument("--preview-number", metavar="N", help="pull-request number of the preview")
         if name == "serve":
-            s.add_argument("--port", type=int, default=8000)
-            s.add_argument("--no-browser", action="store_true")
+            s.add_argument("--port", type=int, default=8000, help="port on this computer")
+            s.add_argument("--no-browser", action="store_true", help="don't open a browser")
         s.set_defaults(func=func)
 
     s = sub.add_parser("edit", help="open the editor in your browser; changes are saved to the project's files")
     s.add_argument("term", nargs="?", help="open this term (its id)")
-    s.add_argument("--port", type=int, default=8001)
-    s.add_argument("--no-browser", action="store_true")
+    s.add_argument("--port", type=int, default=8001, help="port on this computer")
+    s.add_argument("--no-browser", action="store_true", help="don't open a browser")
     s.set_defaults(func=cmd_edit)
 
     s = sub.add_parser("pages", help="publish the website or a pull-request preview to the gh-pages branch")
-    s.add_argument("action", choices=["publish", "remove", "url", "mode"])
+    s.add_argument("action", choices=["publish", "remove", "url", "mode"],
+                   help="publish or remove a site, print its address (url), or print the publishing setting (mode)")
     s.add_argument("site", nargs="?", help="folder with the built website (for publish)")
     s.add_argument("--preview", metavar="N", help="pull-request number: work on preview/pr-N instead of the official site")
     s.add_argument("--method", choices=["auto", "api", "git"], default="auto",
@@ -517,39 +528,39 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("comment", help="create or update a bot comment on an issue or pull request")
     s.add_argument("number", help="issue or pull-request number")
     s.add_argument("--marker", required=True, help="name of the comment, e.g. checks or preview")
-    s.add_argument("--body-file", required=True)
+    s.add_argument("--body-file", required=True, help="file with the comment's text (Markdown)")
     s.set_defaults(func=cmd_comment)
 
     s = sub.add_parser("suggestion", help="turn an accepted suggestion (a feedback issue) into a pull request")
-    s.add_argument("action", choices=["apply"])
-    s.add_argument("issue", type=int)
+    s.add_argument("action", choices=["apply"], help="what to do")
+    s.add_argument("issue", type=int, help="the issue's number")
     s.add_argument("--by", help="who accepted it (must have write access)")
     s.add_argument("--dry-run", action="store_true", help="only show the change")
     s.set_defaults(func=cmd_suggestion)
 
     s = sub.add_parser("merge", help="write all terms into one Turtle file, for tools like Protégé")
     s.add_argument("-o", "--output", help="where to write it (default: dist/edit/<prefix>.ttl)")
-    s.add_argument("--module", action="append", help="only this module (repeat for more)")
+    s.add_argument("--module", action="append", help="only this module")
     s.set_defaults(func=cmd_merge)
 
     s = sub.add_parser("split", help="put an edited merged file back into the term files")
     s.add_argument("file", help="Turtle (.ttl), RDF/XML (.owl, .rdf), N-Triples (.nt) or JSON-LD (.jsonld)")
-    s.add_argument("--module", action="append", help="the module(s) the file was merged from")
+    s.add_argument("--module", action="append", help="a module the file was merged from")
     s.add_argument("--allow-delete", action="store_true", help="delete files whose terms were removed")
     s.add_argument("--dry-run", action="store_true", help="only show what would change")
     s.set_defaults(func=cmd_split)
 
     s = sub.add_parser("layout", help="change how a module's term files are arranged in folders")
-    s.add_argument("module")
+    s.add_argument("module", help="the module's id")
     s.add_argument("layout", choices=["flat", "by-letter"], help="flat: <module>/<id>.ttl; by-letter: <module>/<letter>/<id>.ttl")
-    s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--dry-run", action="store_true", help="only show what would move")
     s.set_defaults(func=cmd_layout)
 
     s = sub.add_parser("doctor", help="check the repository's GitHub settings and explain what to change")
     s.set_defaults(func=cmd_doctor)
 
     s = sub.add_parser("setup-github", help="create feedback labels and enable GitHub Pages (uses gh)")
-    s.add_argument("--no-pages", action="store_true")
+    s.add_argument("--no-pages", action="store_true", help="only create the labels")
     s.set_defaults(func=cmd_setup_github)
 
     s = sub.add_parser(
@@ -559,15 +570,15 @@ def build_parser() -> argparse.ArgumentParser:
                     "terms (module, status and/or ids). 'sync' opens the tracking issue, which mentions the "
                     "reviewers and shows the progress; after the deadline it closes it. The review-campaigns "
                     "workflow runs 'sync' for you.")
-    s.add_argument("action", choices=["list", "sync"])
+    s.add_argument("action", choices=["list", "sync"], help="list the campaigns, or update their tracking issues")
     s.add_argument("names", nargs="*", help="campaigns to sync (default: all)")
     s.set_defaults(func=cmd_review)
 
     s = sub.add_parser("triage", help="find the term and steward for a feedback issue body")
-    s.add_argument("file")
+    s.add_argument("file", help="file with the issue's text")
     s.add_argument("--title", help="issue title; used when the body names no term")
     s.add_argument("--apply", metavar="ISSUE", help="label, assign and acknowledge this issue on GitHub")
-    s.add_argument("--github-output", action="store_true")
+    s.add_argument("--github-output", action="store_true", help="print the result as GitHub Actions step outputs")
     s.set_defaults(func=cmd_triage)
     return p
 

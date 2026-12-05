@@ -1,0 +1,142 @@
+# termloom's documentation site: https://mluttikh.github.io/termloom/
+# Build:   uv run --group docs zensical build --strict
+# Preview: uv run --group docs zensical serve
+# The pages in docs/reference/ are generated: run `python scripts/docs.py` after changing the code.
+
+[project]
+site_name = "termloom"
+site_description = "Build a shared vocabulary with people who aren't ontology experts, on GitHub."
+site_url = "https://mluttikh.github.io/termloom/"
+site_author = "termloom"
+repo_url = "https://github.com/mluttikh/termloom"
+repo_name = "mluttikh/termloom"
+edit_uri = "edit/main/docs/"
+docs_dir = "docs"
+copyright = "termloom is open source under the Apache 2.0 licence."
+
+nav = [
+  { "Home" = "index.md" },
+  { "Getting started" = [
+    "getting-started/index.md",
+    "getting-started/install.md",
+    { "Tutorial" = [
+      "getting-started/tutorial/1-create.md",
+      "getting-started/tutorial/2-check-and-publish-locally.md",
+      "getting-started/tutorial/3-github.md",
+      "getting-started/tutorial/4-feedback.md",
+    ] },
+    "getting-started/demo.md",
+  ] },
+  { "Guides" = [
+    "guides/index.md",
+    { "Stewards" = [
+      "guides/stewards/feedback.md",
+      "guides/stewards/suggestions.md",
+      "guides/stewards/reviews.md",
+      "guides/stewards/editor.md",
+      "guides/stewards/publishing.md",
+    ] },
+    { "Ontology engineers" = [
+      "guides/engineers/spreadsheet.md",
+      "guides/engineers/protege.md",
+      "guides/engineers/shacl.md",
+      "guides/engineers/large-modules.md",
+    ] },
+    { "GitHub administrators" = [
+      "guides/admins/company-github.md",
+      "guides/admins/doctor.md",
+      "guides/admins/feedback-bot.md",
+    ] },
+    { "Domain experts" = [
+      "guides/domain-experts.md",
+    ] },
+  ] },
+  { "Concepts" = [
+    "concepts/index.md",
+    "concepts/one-term-per-file.md",
+    "concepts/statuses.md",
+    "concepts/how-changes-flow.md",
+    "concepts/previews.md",
+    "concepts/company-github.md",
+  ] },
+  { "Reference" = [
+    "reference/index.md",
+    "reference/commands.md",
+    "reference/settings.md",
+    "reference/validation-rules.md",
+    "reference/workflows.md",
+    "reference/variables.md",
+    "reference/labels-and-forms.md",
+  ] },
+  { "Changelog" = "changelog.md" },
+  { "Contributing" = "contributing.md" },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.code.annotate",
+  "content.code.copy",
+  "content.tabs.link",
+  "content.tooltips",
+  "content.action.edit",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.snippets.check_paths = true
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tabbed.alternate_style = true
+pymdownx.tasklist.custom_checkbox = true
+
+# llms.txt and llms-full.txt, for AI assistants that help people use termloom (https://llmstxt.org/).
+[project.plugins.llmstxt]
+full_output = "llms-full.txt"
+markdown_description = "termloom keeps a SKOS vocabulary in a Git repository, one Turtle file per term; checks changes in plain language; publishes a website with feedback buttons; and turns accepted feedback into pull requests on GitHub."
+
+[project.plugins.llmstxt.sections]
+"Getting started" = ["getting-started/*.md", "getting-started/tutorial/*.md"]
+"Guides" = ["guides/*.md", "guides/*/*.md"]
+"Concepts" = ["concepts/*.md"]
+"Reference" = ["reference/*.md"]

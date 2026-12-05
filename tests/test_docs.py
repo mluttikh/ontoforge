@@ -1,0 +1,67 @@
+"""The documentation's reference pages are generated from the code; keep the sources complete."""
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from termloom import config, validate
+
+ROOT = Path(__file__).parents[1]
+
+
+def test_every_rule_validate_can_report_is_described():
+    source = (ROOT / "src/termloom/validate.py").read_text()
+    used = set(re.findall(r'(?:add\(\s*(?:"(?:error|warning)"|severity),\s*|Issue\([A-Z_ ]+(?:if[^,]+)?,\s*)"([a-z-]+)"', source))
+    assert used, "found no rules"
+    assert used == set(validate.RULES), (used ^ set(validate.RULES))
+
+
+def test_every_setting_load_config_reads_is_described():
+    import inspect
+
+    source = inspect.getsource(config.load_config)
+    scopes = {"raw": "", "m": "modules[].", "gh": "github.", "site": "site.", "fb": "feedback."}
+    used = {scopes[v] + k for v, k in re.findall(r'\b(raw|m|gh|site|fb)(?:\.get\(|\[)"([a-z_]+)"', source)}
+    used -= {"github", "site", "feedback", "modules"}
+    documented = {k for k, _, _ in config.SETTINGS}
+    assert used == documented, (used ^ documented)
+
+
+def test_generated_reference_is_current():
+    r = subprocess.run([sys.executable, str(ROOT / "scripts/docs.py"), "--check"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_diff_outside_git_says_what_to_do(tmp_path, capsys):
+    from termloom.cli import main
+
+    assert main(["init", str(tmp_path / "p"), "--title", "T", "--base-iri", "https://e.org/", "--prefix", "e"]) == 0
+    assert main(["-C", str(tmp_path / "p"), "diff", "--base", "HEAD"]) == 2
+    assert "isn't in a Git repository" in capsys.readouterr().err
+
+
+def _tested_blocks(page: Path):
+    """The ```bash blocks marked <!-- test --> (must succeed) or <!-- test: fails --> (must fail)."""
+    text = page.read_text(encoding="utf-8")
+    return [(mark == ": fails", body) for mark, body in
+            re.findall(r"<!-- test(: fails)? -->\n```bash\n(.*?)```", text, flags=re.S)]
+
+
+def test_tutorial_commands_work(tmp_path):
+    import os
+
+    pages = sorted((ROOT / "docs/getting-started/tutorial").glob("[12]-*.md"))
+    script = ["set -e"]
+    for page in pages:
+        blocks = _tested_blocks(page)
+        assert blocks, f"{page.name} has no tested commands"
+        for fails, body in blocks:
+            if fails:
+                script.append(f"if ( {body.strip()} ); then echo 'expected this to fail: {body.splitlines()[0]}'; exit 1; fi")
+            else:
+                script.append(body)
+    env = {**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
+    r = subprocess.run(["bash", "-c", "\n".join(script)], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "roastery/dist/site/index.html").exists()

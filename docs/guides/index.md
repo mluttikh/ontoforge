@@ -1,0 +1,32 @@
+# Guides
+
+Step-by-step instructions for one task each. They assume a project exists; if not, start with the
+[tutorial](../getting-started/tutorial/1-create.md).
+
+## Stewards
+
+A steward looks after one or more modules: answering feedback, deciding on changes and keeping the
+terms healthy. Stewards work on GitHub and on the website; no command line needed.
+
+- [Handle feedback](stewards/feedback.md)
+- [Accept suggestions](stewards/suggestions.md)
+- [Run a review campaign](stewards/reviews.md)
+- [Use the editor](stewards/editor.md)
+- [Publish and preview](stewards/publishing.md)
+
+## Ontology engineers
+
+- [Import a spreadsheet](engineers/spreadsheet.md)
+- [Work in Protégé or another ontology tool](engineers/protege.md)
+- [Write SHACL rules](engineers/shacl.md)
+- [Grow a large module](engineers/large-modules.md)
+
+## GitHub administrators
+
+- [Set up termloom on company GitHub](admins/company-github.md)
+- [Read the doctor report](admins/doctor.md)
+- [Deploy the feedback bot](admins/feedback-bot.md)
+
+## Domain experts
+
+- [Taking part](domain-experts.md): the page to send to the people you ask for feedback.

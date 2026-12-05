@@ -1,0 +1,38 @@
+# Reference
+
+Exact descriptions, for looking things up. Except for this one, these pages are generated from
+termloom's code and templates, so they match the version they were published with.
+
+| Page | What's in it |
+| --- | --- |
+| [Commands](commands.md) | Every `termloom` command and option. |
+| [`ontology.yaml` settings](settings.md) | Every setting of a project, with its default. |
+| [Validation rules](validation-rules.md) | Every problem `termloom validate` reports, and how to fix it. |
+| [Workflows](workflows.md) | The GitHub workflows of a project: when they run and what they may do. |
+| [Company variables](variables.md) | Repository and organisation variables the workflows read. |
+| [Labels and issue forms](labels-and-forms.md) | The feedback labels and the fields of each form. |
+
+## Files of a project
+
+| Path | Contents |
+| --- | --- |
+| `ontology.yaml` | The [settings](settings.md). |
+| `vocab/<module>/_scheme.ttl` | The module (a `skos:ConceptScheme`). |
+| `vocab/<module>/<id>.ttl` | One term (a `skos:Concept`); with `layout: by-letter`, `vocab/<module>/<letter>/<id>.ttl`. |
+| `shapes/*.ttl` | [SHACL rules](../guides/engineers/shacl.md). |
+| `reviews/<name>.yaml` | [Review campaigns](../guides/stewards/reviews.md). |
+| `.github/workflows/` | The [workflows](workflows.md). |
+| `.github/ISSUE_TEMPLATE/` | The [issue forms](labels-and-forms.md#issue-forms). |
+| `feedback-bot/` | The optional [feedback bot](../guides/admins/feedback-bot.md). |
+| `AGENTS.md` | The conventions, for people and AI coding assistants. |
+| `dist/` | Built website and merged files; not committed. |
+
+## Vocabularies used
+
+| Prefix | Vocabulary | Used for |
+| --- | --- | --- |
+| `skos:` | [SKOS](https://www.w3.org/TR/skos-reference/) | Terms, names, definitions, hierarchy, modules. |
+| `adms:`, `admsstatus:` | [ADMS](https://www.w3.org/TR/vocab-adms/) | [Statuses](../concepts/statuses.md). |
+| `dcterms:` | [DCMI Terms](https://www.dublincore.org/specifications/dublin-core/dcmi-terms/) | Replacements of deprecated terms, module metadata. |
+| `rdfs:` | [RDF Schema](https://www.w3.org/TR/rdf-schema/) | Links to other pages (`rdfs:seeAlso`), comments. |
+| `sh:` | [SHACL](https://www.w3.org/TR/shacl/) | Rules. |

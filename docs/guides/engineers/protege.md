@@ -1,0 +1,39 @@
+# Work in Protégé or another ontology tool
+
+Tools like [Protégé](https://protege.stanford.edu/), TopBraid and VocBench edit one file, not a
+folder of term files. `merge` makes that file, and `split` puts your changes back.
+
+```bash
+termloom merge -o ~/beans.ttl --module beans        # all terms of the module in one file
+# ... open ~/beans.ttl in the tool, edit, save as Turtle or RDF/XML ...
+termloom split ~/beans.ttl --module beans --dry-run  # what would change
+termloom split ~/beans.ttl --module beans            # write the changed terms
+termloom validate
+```
+
+Leave out `--module` to merge every module. Commit the result and open a pull request as usual.
+
+## What `split` does
+
+- It rewrites only the terms that changed; files of unchanged terms are left alone, byte for byte.
+- A new term gets its own file, in the module of its `skos:inScheme`.
+- `skos:narrower` links become `skos:broader` on the narrower term, because termloom
+  [stores only broader links](../../concepts/one-term-per-file.md#only-broader-links-are-stored).
+- What the tool adds by itself is left out: an ontology header, `owl:NamedIndividual`, declarations of
+  SKOS's own properties.
+- Terms you removed in the tool keep their file, unless you pass `--allow-delete`. Approved terms are
+  better deprecated than deleted: see [Statuses](../../concepts/statuses.md).
+- If anything can't be placed (a term without a module, a term outside the base IRI), it changes
+  nothing and says why.
+
+`split` reads Turtle (`.ttl`), RDF/XML (`.owl`, `.rdf`), N-Triples (`.nt`) and JSON-LD (`.jsonld`).
+
+!!! warning "Save the merged file outside the project"
+
+    termloom reads every `.ttl` file in the project as part of the vocabulary. Save the merged file
+    elsewhere, or in `dist/`, which is ignored. The default without `-o` is `dist/edit/<prefix>.ttl`.
+
+## Comments
+
+The term files are rewritten from the graph, so `#` comments in Turtle are lost. Put notes in
+`skos:editorialNote` or `rdfs:comment`, which tools show and termloom keeps.

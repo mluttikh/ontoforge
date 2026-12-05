@@ -1,0 +1,60 @@
+# Taking part
+
+*This page is for the people who know the subject: you were asked to look at terms, comment on them,
+or review them. You don't need to know anything about ontologies or Git.*
+
+## What the website is
+
+The website is your organisation's shared vocabulary: the words you use, each with a definition that
+everyone agrees on. Terms are grouped in **modules** and arranged from general to specific: a
+*Green bean* is a kind of *Coffee bean*.
+
+Each term has a page with its name in each language, its definition, other names people use, an
+example, and the broader, narrower and related terms. A term's **status** says how settled it is:
+
+| Status | Meaning |
+| --- | --- |
+| Draft | Proposed; still being discussed. Your comments are most useful here. |
+| Approved | Agreed; use it. |
+| Deprecated | Don't use it any more; the page links the term to use instead, if there is one. |
+
+## Giving feedback
+
+Every term page has three buttons:
+
+- **Comment or ask a question**: something is unclear, wrong or missing, or you have a question.
+- **Suggest a change**: a better definition, name, synonym, or place in the hierarchy. Write your
+  suggestion as you would like it to read.
+- **Propose a narrower term**: a more specific term that is missing.
+
+The form already knows which term you were looking at. Depending on how your organisation set it up,
+the form opens on the page itself, or on GitHub (then you need a GitHub account).
+
+!!! tip "Good feedback"
+
+    - Say what is wrong and why: "This also includes beans that are only washed, not dried."
+    - Suggest the text you would use, not only that it should change.
+    - Add an example or a source if you have one.
+
+## What happens next
+
+The person who looks after the module (the **steward**) gets your feedback and answers it. When your
+suggestion is accepted, you are credited for it, and it appears on the website after a review, usually
+within days. If you used GitHub, you get notified of the answer.
+
+## Reviewing terms
+
+When you are asked to review a set of terms, you get a link to a **review page**: a list of terms,
+each with **Looks good** and **Needs a change**.
+
+1. Open each term and read its definition, as someone who would use it.
+2. Click **Looks good** if it is right, or **Needs a change** and say what should change.
+3. The review page shows which terms you have already answered (on this device).
+
+You can change your mind: your latest verdict on a term counts.
+
+## Seeing a proposed change
+
+Sometimes you get a link to a **preview**: a copy of the website with a proposed change, opening on
+a page that shows what would change, with removed words struck through and new words marked. The
+feedback buttons on a preview go to the discussion of that change.

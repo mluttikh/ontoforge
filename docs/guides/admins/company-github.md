@@ -1,4 +1,4 @@
-# termloom on company GitHub
+# Set up termloom on company GitHub
 
 termloom works on every kind of GitHub a company may use, as long as **GitHub Pages** is available:
 
@@ -24,7 +24,7 @@ termloom doctor                               # checks everything below and says
 doesn't, and which fixes need the GitHub administrators: GitHub Pages, every branch rule that applies
 to `gh-pages` (including organisation rulesets), the Actions policy, variables and runners, recent
 workflow runs, the website and the feedback bot. Without admin rights on the repository some settings
-can't be read; those checks are marked as skipped.
+can't be read; those checks are marked as skipped. See [Read the doctor report](doctor.md).
 
 `setup-github` writes the site's address into `site.url`. On github.com a public site is at
 `https://<owner>.github.io/<repo>/`, but a **privately published** site gets a random address, and
@@ -85,6 +85,9 @@ Actions → Variables); no workflow file needs editing:
 | `TERMLOOM_RUNS_ON` | runner, as JSON | `["self-hosted", "linux"]` |
 | `TERMLOOM_SETUP_PYTHON` | `false` on runners that already have Python 3.11+ | `false` |
 
+All of them are in [Company variables](../../reference/variables.md); what each workflow does and needs is
+in [Workflows](../../reference/workflows.md).
+
 **Self-hosted runners** need bash, git and Python 3.11+ with `venv`. Runners without internet
 access can't use `actions/setup-python` unless the admin has filled the runner's tool cache; set
 `TERMLOOM_SETUP_PYTHON` to `false` and install Python on the runner instead. Behind a proxy, the usual
@@ -116,7 +119,7 @@ restrict personal tokens (fine-grained tokens need approval by default; some org
 them), and a token belongs to one person. The app gets only *Issues: read and write* on the one
 repository, the bot asks for short-lived tokens limited to that, and issues appear as created by the
 app. With an IP allow list, enable *IP allow list configuration for installed GitHub Apps* and add the
-bot's outgoing addresses to the app. Step-by-step instructions are in `feedback-bot/README.md`. The bot
+bot's outgoing addresses to the app. Step-by-step instructions are in [Deploy the feedback bot](feedback-bot.md). The bot
 runs on Cloudflare Workers, but is a standard web request handler that also runs on platforms your
 company allows (a container with Node.js, Deno, Bun).
 
@@ -129,7 +132,7 @@ no server of its own. People need write access to the repository; their saves go
 requires signed commits on all branches is fine; one that requires pull requests for *every* branch
 would block the editor's branches, so exclude `edit/**` from it. With an IP allow list, the editor only works from
 allowed networks, like GitHub itself. If personal access tokens are restricted, offer
-*Sign in with GitHub* through the feedback bot's GitHub App (see `feedback-bot/README.md`).
+*Sign in with GitHub* through the feedback bot's GitHub App (see [Deploy the feedback bot](feedback-bot.md#sign-in-with-github-for-the-editor-optional)).
 
 ## Checklist for the GitHub administrators
 

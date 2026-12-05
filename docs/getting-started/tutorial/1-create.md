@@ -1,0 +1,84 @@
+# 1. Create a vocabulary
+
+In this tutorial you build a small vocabulary for a coffee roastery, put it on GitHub, and handle the
+first feedback. You need termloom [installed](../install.md) and about half an hour.
+
+!!! note "Tested"
+
+    The commands of parts 1 and 2 run in termloom's own tests on every change, so they work as
+    written.
+
+## Create the project
+
+<!-- test -->
+```bash
+termloom init roastery --title "Roastery Vocabulary" \
+    --base-iri https://data.example.com/def/ --prefix rst
+cd roastery
+```
+
+termloom creates a folder with everything a project needs:
+
+| | |
+| --- | --- |
+| `ontology.yaml` | The project's [settings](../../reference/settings.md): title, base IRI, languages, modules. |
+| `vocab/` | The terms, one folder per module and one file per term. Empty for now. |
+| `shapes/` | [SHACL rules](../../guides/engineers/shacl.md) every term must satisfy. |
+| `.github/` | The [workflows](../../reference/workflows.md) and the feedback [issue forms](../../reference/labels-and-forms.md). |
+| `feedback-bot/` | Optional: [feedback without a GitHub account](../../guides/admins/feedback-bot.md). |
+| `AGENTS.md` | The repository's conventions, for people and for AI coding assistants. |
+
+The **base IRI** is the start of every term's identifier: the term `green-bean` becomes
+`https://data.example.com/def/green-bean`. Choose it once; changing it later changes every identifier.
+The **prefix** is its short name in files and messages: `rst:green-bean`.
+
+## Add a module
+
+Terms live in **modules**: groups with their own folder, website section and steward (the person who
+looks after them). A small vocabulary may need only one.
+
+<!-- test -->
+```bash
+termloom add-module beans --title "Coffee beans" --steward @your-github-name
+```
+
+## Add terms
+
+<!-- test -->
+```bash
+termloom add --module beans --label "Coffee bean" \
+    --definition "The seed of the coffee plant, used to make coffee."
+termloom add --module beans --label "Green bean" --broader "Coffee bean" --synonym "raw bean" \
+    --definition "A coffee bean that has been dried but not yet roasted."
+termloom add --module beans --label "Roasted bean" --broader "Coffee bean"
+```
+
+Each command writes one file. Open `vocab/beans/green-bean.ttl`:
+
+```turtle
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix rst: <https://data.example.com/def/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+rst:green-bean
+    a skos:Concept ;
+    skos:prefLabel "Green bean"@en ;
+    skos:altLabel "raw bean"@en ;
+    skos:definition "A coffee bean that has been dried but not yet roasted."@en ;
+    skos:broader rst:coffee-bean ;
+    skos:inScheme rst:beans ;
+    adms:status admsstatus:UnderDevelopment .
+```
+
+This is [SKOS](https://www.w3.org/TR/skos-primer/) in Turtle: a name (`prefLabel`), a synonym
+(`altLabel`), a definition, a broader term and a module (`inScheme`). New terms start as drafts
+(`UnderDevelopment`); see [statuses](../../concepts/statuses.md). You never have to write this by hand,
+but it is readable when you need to.
+
+!!! tip "Many terms at once"
+
+    If your terms are in a spreadsheet, `termloom import-csv` adds them all. See
+    [Import a spreadsheet](../../guides/engineers/spreadsheet.md).
+
+[Next: check and look at the website :material-arrow-right:](2-check-and-publish-locally.md){ .md-button }

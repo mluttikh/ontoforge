@@ -17,6 +17,7 @@ termloom = "termloom.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
+docs = ["zensical==0.1.5"]
 
 [build-system]
 requires = ["hatchling"]

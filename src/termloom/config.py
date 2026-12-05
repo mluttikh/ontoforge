@@ -20,6 +20,45 @@ STAGES: dict[str, str] = {
 }
 
 
+# Every setting in ontology.yaml: (key, default, description). The documentation's settings reference
+# is generated from this list, and a test checks that load_config reads nothing that isn't in it.
+SETTINGS: list[tuple[str, str, str]] = [
+    ("title", "(required)", "The vocabulary's name, shown on the website and in issues."),
+    ("description", '""', "One or two sentences about the vocabulary, shown on the website's home page."),
+    ("base_iri", "(required)", "Start of every term's identifier: a term's IRI is `base_iri` + its id. Must end with "
+     "`/` or `#`. Choose it once; changing it later changes every identifier."),
+    ("prefix", "(required)", "Short name for `base_iri` in Turtle files and messages, such as `acme` in `acme:pallet`."),
+    ("languages", "[en]", "Languages of names and definitions. The first is the default; the others are "
+     "translations."),
+    ("prefixes", "{}", "Extra prefixes for links to other vocabularies, such as `wd: http://www.wikidata.org/entity/`."),
+    ("shapes", "[shapes]", "Folders with SHACL rules that every term must satisfy."),
+    ("github.repo", '""', "The repository as `owner/name`. Enables the feedback buttons, history links and the "
+     "editor on the website."),
+    ("github.branch", "main", "The branch the website is published from and pull requests go to."),
+    ("github.path", '""', "Folder of this project inside the repository, when it isn't the repository's root."),
+    ("github.host", "github.com", "`github.com`, `<company>.ghe.com`, or the address of your GitHub Enterprise Server."),
+    ("github.api", '""', "The REST API address. Leave empty: it is derived from `github.host`."),
+    ("site.url", '""', "Address of the published website. `termloom setup-github` fills it in."),
+    ("site.publishing", "branch", "`branch`: the `gh-pages` branch holds the website and a preview of every pull "
+     "request. `actions`: GitHub's own Pages deployment, official website only, for organisations whose rules "
+     "don't let workflows update any branch."),
+    ("feedback.endpoint", '""', "Address of the feedback bot. When set, the website's buttons open a form on the "
+     "page itself; when empty, they open GitHub's issue forms."),
+    ("feedback.turnstile_site_key", '""', "Optional Cloudflare Turnstile site key, for spam protection on the "
+     "website's forms."),
+    ("modules[].id", "(required)", "The module's identifier; also the last part of its scheme's IRI."),
+    ("modules[].title", "the id", "The module's name, shown on the website."),
+    ("modules[].path", "vocab/<id>", "Folder with the module's term files."),
+    ("modules[].steward", '""', "GitHub user (`@name`) or team who looks after the module; feedback is assigned "
+     "to them."),
+    ("modules[].stage", "vocabulary", "Maturity stage: `vocabulary`, `metadata`, `taxonomy`, `thesaurus`, "
+     "`ontology` or `knowledge-graph`."),
+    ("modules[].description", '""', "A sentence about the module, shown on its page."),
+    ("modules[].layout", "flat", "`flat`: `<path>/<id>.ttl`. `by-letter`: `<path>/<first letter>/<id>.ttl`, for "
+     "modules with more than about 800 terms. Change it with `termloom layout`."),
+]
+
+
 class ConfigError(Exception):
     """Raised when ontology.yaml is missing or invalid."""
 

@@ -413,5 +413,5 @@ def render(config: Config, checks: list[Check]) -> str:
     out += ["", "All good." if not fails and not warns else f"{fails} problem(s), {warns} warning(s)."]
     admin = [c for c in checks if c.admin and c.status in (FAIL, WARN)]
     if admin:
-        out.append(f"{len(admin)} of them need your GitHub administrators; see docs/company-github.md for a checklist.")
+        out.append(f"{len(admin)} of them need your GitHub administrators; the checklist is at https://mluttikh.github.io/termloom/guides/admins/company-github/")
     return "\n".join(out)

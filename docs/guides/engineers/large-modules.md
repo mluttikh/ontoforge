@@ -1,0 +1,32 @@
+# Grow a large module
+
+termloom handles modules of thousands of terms. Two things change as a module grows.
+
+## GitHub's folder limit
+
+GitHub's website shows at most 1,000 files per folder. `termloom validate` warns when a module's folder
+reaches 800 files (rule `crowded-folder`), and reports an error above 1,000. Then switch the module to
+sub-folders by first letter:
+
+```bash
+termloom layout beans by-letter --dry-run    # what would move
+termloom layout beans by-letter
+termloom validate
+```
+
+`vocab/beans/green-bean.ttl` moves to `vocab/beans/g/green-bean.ttl`, with `git mv`, so each file's
+history is kept. Identifiers and IRIs don't change, and the website looks the same. The setting is
+stored as `layout: by-letter` on the module in `ontology.yaml`, and `add`, `import-csv`, the editor and
+`split` follow it. `termloom layout beans flat` moves them back.
+
+The editor on the website asks GitHub for files folder by folder, so it stays quick with sub-folders.
+
+## Splitting a module
+
+A module is also a unit of ownership: one steward, one section of the website, one review campaign at
+a time. When a module covers several areas with different experts, consider splitting it into
+modules instead, each with its own steward. Terms can link across modules with `broader` and `related`.
+
+## Why one file per term scales
+
+See [One term per file](../../concepts/one-term-per-file.md).

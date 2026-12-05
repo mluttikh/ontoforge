@@ -1,0 +1,33 @@
+# Try the demo
+
+The demo is the vocabulary of **Acme Logistics**, a fictional company: 39 terms about shipping,
+warehousing and the fleet, in English and Dutch, with stewards, a review campaign and real feedback.
+
+- **Website:** <https://mluttikh.github.io/acme-logistics-demo/>. Browse the tree, open a term and
+  try the buttons. The editor is at [`/edit/`](https://mluttikh.github.io/acme-logistics-demo/edit/).
+- **Repository:** <https://github.com/mluttikh/acme-logistics-demo>. Look at
+  [the issues](https://github.com/mluttikh/acme-logistics-demo/issues?q=is%3Aissue) (feedback, as the
+  triage workflow labelled and answered it) and
+  [the pull requests](https://github.com/mluttikh/acme-logistics-demo/pulls?q=is%3Apr) (each with a
+  change summary and a link to its preview).
+
+## On your computer
+
+The same project is in termloom's repository, in `examples/acme-logistics`:
+
+```bash
+git clone https://github.com/mluttikh/termloom && cd termloom
+uv sync
+cd examples/acme-logistics
+uv run termloom validate     # no problems
+uv run termloom serve        # the website, on http://127.0.0.1:8000
+uv run termloom edit         # the editor, saving into the files
+```
+
+Things to try:
+
+- Open `vocab/warehousing/picking.ttl`: this is a whole term.
+- Remove the definition from a term and run `termloom validate`.
+- Run `termloom edit picking`, change the definition, and see the file change with `git diff`.
+
+Put everything back with `git checkout .` afterwards.

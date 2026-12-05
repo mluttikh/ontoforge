@@ -1,0 +1,52 @@
+# Accept suggestions
+
+When a suggested change or a proposed new term is good, you don't retype it: add the label
+**`accepted`** to the issue, and termloom turns it into a pull request.
+
+## Steps
+
+1. Read the suggestion. If the wording needs work, **edit the issue**: click :octicons-kebab-horizontal-16:
+   → *Edit* on the issue's first comment and change the text under *Your suggestion* (or *Name of the
+   new term* and *What does it mean?*).
+2. Add the label **`accepted`**.
+3. Within a minute the **Accept suggestion** workflow comments on the issue with a link to a new pull
+   request. The pull request
+    - is on the branch `suggestion/issue-<number>`,
+    - shows the term before and after,
+    - closes the issue when it is merged,
+    - credits the person who made the suggestion as co-author of the commit (or names them, when they
+      used the website without a GitHub account),
+    - gets the checks and a [preview](../../concepts/previews.md).
+4. Review the pull request and merge it. The website is republished.
+
+Only people with write access to the repository can accept; when someone else adds the label, the
+workflow says so in the issue and changes nothing.
+
+## What can be applied
+
+| Suggestion | What termloom does |
+| --- | --- |
+| Definition | Replaces the definition in the default language. |
+| Name | Renames the term and keeps the old name as a synonym, so searches still find it. The identifier doesn't change. |
+| Synonyms | Adds the suggested synonyms (separated by semicolons) that the term doesn't have yet. |
+| Broader term | Moves the term under the named term. |
+| Related terms | Adds links to the named terms. |
+| New term | Adds the term as a draft, under the broader term from the form. |
+
+These can't be applied automatically: translations, *Other*, and suggestions that would break a rule
+(a name that already exists, a broader term that would make a loop, a term that can't be found). The
+workflow then removes the label and says why in the issue. Fix the suggestion and add the label
+again, or make the change in the [editor](editor.md).
+
+## When the workflow can't open the pull request
+
+GitHub has a setting *Allow GitHub Actions to create and approve pull requests*. Many organisations
+keep it off. termloom then still makes the branch and the commit, and posts a link on the issue:
+click it, and then **Create pull request**. You become the pull request's author; everything else is
+the same. `termloom doctor` reports which way your repository works.
+
+## On the command line
+
+```bash
+termloom suggestion apply 12 --dry-run     # show the change the workflow would make
+```

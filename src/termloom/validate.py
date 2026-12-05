@@ -17,6 +17,49 @@ ERROR, WARNING, INFO = "error", "warning", "info"
 _SEVERITY = {SH.Violation: ERROR, SH.Warning: WARNING, SH.Info: INFO}
 
 
+# Every rule `validate` can report: rule id -> (severity, what it means, how to fix it). The
+# documentation's rule reference is generated from this, and a test checks it is complete.
+RULES: dict[str, tuple[str, str, str]] = {
+    "syntax": ("error", "A file can't be read as Turtle.",
+               "Fix the line the message names. `termloom fmt` then rewrites the file neatly."),
+    "shape": ("error or warning", "A term breaks one of the SHACL rules in `shapes/`; the rule's own message says "
+              "which (for example a missing definition or status).",
+              "Add or correct what the message names."),
+    "one-name-per-language": ("error", "A term has more than one preferred name in the same language.",
+                              "Keep one name; make the others synonyms (`skos:altLabel`)."),
+    "synonym-equals-name": ("error", "A synonym is the same as the term's own name.", "Remove the synonym."),
+    "duplicate-name": ("error", "Two terms in the same module have the same name in the same language.",
+                       "Rename one, or merge them and deprecate the other."),
+    "unknown-broader": ("error", "A term's broader term doesn't exist.", "Point to an existing term, or remove the link."),
+    "unknown-related": ("error", "A term's related term doesn't exist.", "Point to an existing term, or remove the link."),
+    "unknown-module": ("error", "A term belongs to a module (`skos:inScheme`) that isn't in `ontology.yaml`.",
+                       "Use an existing module, or add the module with `termloom add-module`."),
+    "hierarchy-loop": ("error", "Broader links form a loop, so a term is (indirectly) broader than itself.",
+                       "Remove one of the broader links in the loop the message lists."),
+    "missing-scheme": ("error", "A module in `ontology.yaml` has no `_scheme.ttl` file.",
+                       "Run `termloom add-module <id>`, or create the file."),
+    "case-clash": ("error", "Two identifiers or file names differ only in upper/lower case; on Windows and macOS "
+                   "they would be the same file.", "Rename one of them."),
+    "review-campaign": ("error", "A file in `reviews/` names unknown terms, modules or statuses, or has an invalid date.",
+                        "Correct the file the message names."),
+    "crowded-folder": ("warning, error above 1,000", "A folder holds 800 or more files; GitHub shows at most 1,000 "
+                       "per folder.", "Run `termloom layout <module> by-letter`, or split the module."),
+    "file-location": ("warning", "A term file isn't where its module's layout puts it.",
+                      "Run `termloom layout <module> <layout>` to move the files, or change the layout setting."),
+    "orphan": ("warning", "A term has no broader term and isn't marked as a top term, so it is missing from the tree.",
+               "Give it a broader term, or make it a top term (`skos:topConceptOf`)."),
+    "top-with-broader": ("warning", "A term is marked as a top term but also has a broader term.",
+                         "Remove one of the two."),
+    "foreign-iri": ("warning", "A term's identifier doesn't start with the project's `base_iri`.",
+                    "Use an identifier under `base_iri`, or check `base_iri` in `ontology.yaml`."),
+    "related-and-broader": ("warning", "Two terms are both related and in the same branch of the hierarchy, which "
+                            "SKOS doesn't allow.", "Keep either the related link or the hierarchy."),
+    "split-definition": ("warning", "One term is described in more than one file.", "Keep one file per term."),
+    "wrong-folder": ("warning", "A term is stored in one module's folder but belongs to another module.",
+                     "Move the file, or correct `skos:inScheme`."),
+}
+
+
 @dataclass
 class Issue:
     severity: str

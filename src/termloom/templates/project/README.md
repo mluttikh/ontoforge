@@ -65,8 +65,17 @@ tracks the progress; it is closed after the deadline. `termloom review list` sho
    to ask your GitHub administrators.
 
 On company GitHub (Enterprise Cloud, `ghe.com` or your own server) see
-<https://github.com/mluttikh/termloom/blob/main/docs/company-github.md>: which branch rules work,
+<https://mluttikh.github.io/termloom/guides/admins/company-github/>: which branch rules work,
 runner and package settings, and a checklist for the GitHub administrators.
 
 Every change goes through a pull request. The checks format, validate and summarise the change in
 plain language, and a preview website shows the proposal to reviewers; merging publishes the website. See `AGENTS.md` for the conventions.
+
+## More about termloom
+
+The documentation is at <https://mluttikh.github.io/termloom/>. Useful pages for this project:
+
+- for the people you ask for feedback: [Taking part](https://mluttikh.github.io/termloom/guides/domain-experts/);
+- for stewards: [Handle feedback](https://mluttikh.github.io/termloom/guides/stewards/feedback/) and
+  [Accept suggestions](https://mluttikh.github.io/termloom/guides/stewards/suggestions/);
+- if a check fails: [Validation rules](https://mluttikh.github.io/termloom/reference/validation-rules/).

@@ -1,0 +1,59 @@
+# Import a spreadsheet
+
+Most vocabularies start as a spreadsheet. `termloom import-csv` turns one into term files.
+
+## Prepare the file
+
+Save the spreadsheet as **CSV (UTF-8)** with a header row. Column names are case-insensitive; only
+`label` is required.
+
+| Column | Meaning |
+| --- | --- |
+| `label` | The term's name in the default language. Rows without one are skipped. Also accepted: `name`, `prefLabel`. |
+| `id` | Identifier. Default: made from the label (`Green bean` → `green-bean`). |
+| `module` | Module id. Or give `--module` for all rows. |
+| `definition` | The definition in the default language. |
+| `broader` | Broader terms, by id or by label. |
+| `related` | Related terms, by id or by label. |
+| `synonyms` | Other names. Also accepted: `altLabel`. |
+| `status` | `draft` (default), `approved`, `deprecated` or `withdrawn`. |
+| `example` | An example of the term in use. |
+| `scope_note` | When to use the term, and when not. |
+| `see_also` | Links to other pages. |
+| `replaced_by` | For deprecated terms: the term to use instead. |
+| `label@nl`, `definition@nl`, `synonyms@nl` | The same in another language (any language code). |
+
+Separate several values in one cell with `;` or `|`. A broader term may be a term in the same file,
+in any order.
+
+```csv
+id,module,label,definition,broader,synonyms,status,label@nl
+coffee-bean,beans,Coffee bean,"The seed of the coffee plant, used to make coffee.",,,approved,Koffieboon
+arabica,beans,Arabica,"Beans of the Coffea arabica plant, with a mild, sweet taste.",coffee-bean,,draft,Arabica
+robusta,beans,Robusta,"Beans of the Coffea canephora plant, with a strong, bitter taste.",coffee-bean,canephora,draft,Robusta
+```
+
+## Import
+
+```bash
+termloom add-module beans --title "Coffee beans"      # if the module doesn't exist yet
+termloom import-csv glossary.csv
+termloom validate
+```
+
+Terms that already have a file are skipped, so you can run the import again after adding rows. With
+`--overwrite` they are replaced by the spreadsheet's version.
+
+Translations need the language in `languages` in `ontology.yaml`, for example `languages: [en, nl]`.
+
+## After the import
+
+Run `termloom validate` and fix what it reports: usually duplicate names, missing definitions, and
+broader terms that don't exist because of a typo. Then commit, push and open a pull request.
+
+From then on, treat the files as the source, not the spreadsheet: people edit through the website,
+the [editor](../stewards/editor.md) or pull requests. Everyone can still download the whole vocabulary
+as CSV from the website.
+
+The demo's spreadsheet is a complete example:
+[`examples/acme-logistics/import/glossary.csv`](https://github.com/mluttikh/termloom/blob/main/examples/acme-logistics/import/glossary.csv).

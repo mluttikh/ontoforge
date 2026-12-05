@@ -1,0 +1,62 @@
+# 2. Check it and see the website
+
+## Check the vocabulary
+
+<!-- test: fails -->
+```bash
+termloom validate
+```
+
+```text
+ERROR    Roasted bean (rst:roasted-bean): has no definition yet (or more than one in the same language).  [vocab/beans/roasted-bean.ttl]
+
+1 error(s), 0 warning(s).
+```
+
+We left out a definition on purpose. `validate` runs the project's [rules](../../reference/validation-rules.md)
+and says, in plain words, which term has which problem and in which file. On GitHub, every pull request
+runs the same check, and an error blocks the change from being merged.
+
+Give the term a definition. `--overwrite` replaces the file:
+
+<!-- test -->
+```bash
+termloom add --module beans --label "Roasted bean" --broader "Coffee bean" --overwrite \
+    --definition "A coffee bean that has been heated until it turns brown and develops its flavour."
+termloom validate
+```
+
+```text
+Validation passed. No problems found.
+```
+
+## Keep the files tidy
+
+<!-- test -->
+```bash
+termloom fmt
+```
+
+`fmt` writes every Turtle file in one fixed way: same content, same bytes. Whoever or whatever edited
+a file (a text editor, Protégé, the website's editor), a change then shows up as the few lines that
+really changed. `termloom fmt --check` only reports files that need it; the pull-request checks run
+that.
+
+## Look at the website
+
+<!-- test -->
+```bash
+termloom build
+```
+
+```bash
+termloom serve
+```
+
+`build` writes the website to `dist/site/`; `serve` builds it and opens it in your browser. You see the
+module as a tree, a page per term with its definition, synonyms, broader and narrower terms, and
+downloads of the whole vocabulary as Turtle, JSON-LD and CSV.
+
+The feedback buttons on each term page don't work yet: they need a GitHub repository. That is next.
+
+[Next: put it on GitHub :material-arrow-right:](3-github.md){ .md-button }
