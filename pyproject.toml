@@ -1,5 +1,5 @@
 [project]
-name = "ontoforge"
+name = "termloom"
 version = "0.1.0"
 description = "Git-native toolkit to build, validate, publish and review SKOS/RDF ontologies with domain experts."
 readme = "README.md"
@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.scripts]
-ontoforge = "ontoforge.cli:main"
+termloom = "termloom.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
@@ -23,7 +23,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/ontoforge"]
+packages = ["src/termloom"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

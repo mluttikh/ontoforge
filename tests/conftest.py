@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from ontoforge.authoring import add_module_to_config, import_csv
-from ontoforge.config import load_config
-from ontoforge.scaffold import init_project
+from termloom.authoring import add_module_to_config, import_csv
+from termloom.config import load_config
+from termloom.scaffold import init_project
 
 CSV = """id,module,label,definition,broader,synonyms,related,status,label@nl
 vehicle,fleet,Vehicle,A machine that transports people or goods.,,conveyance,,approved,Voertuig

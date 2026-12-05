@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  ONTOFORGE_SPEC: "__ONTOFORGE_SPEC__"
+  TERMLOOM_SPEC: "__TERMLOOM_SPEC__"
 
 jobs:
   build:
@@ -25,8 +25,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install "$ONTOFORGE_SPEC"
-      - run: ontoforge build --out _site
+      - run: pip install "$TERMLOOM_SPEC"
+      - run: termloom build --out _site
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

@@ -115,7 +115,7 @@ def find_root(start: Path | None = None) -> Path:
             return candidate
     raise ConfigError(
         f"No {CONFIG_FILE} found in {current} or any parent folder. "
-        "Run 'ontoforge init' to create a project, or pass --project."
+        "Run 'termloom init' to create a project, or pass --project."
     )
 
 

@@ -7,5 +7,5 @@ Closes #
 ## Checklist
 
 - [ ] One term per file; ids of existing terms are unchanged
-- [ ] `ontoforge fmt` and `ontoforge validate` pass locally
+- [ ] `termloom fmt` and `termloom validate` pass locally
 - [ ] The module steward is asked to review

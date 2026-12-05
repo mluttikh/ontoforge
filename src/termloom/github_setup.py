@@ -1,4 +1,4 @@
-"""``ontoforge setup-github``: one-time repository setup using the GitHub CLI (gh)."""
+"""``termloom setup-github``: one-time repository setup using the GitHub CLI (gh)."""
 
 from __future__ import annotations
 

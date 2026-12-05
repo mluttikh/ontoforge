@@ -1,6 +1,6 @@
 # Acme Logistics Vocabulary
 
-Shared terms for shipping and warehousing at Acme Logistics, a fictional company used to demonstrate ontoforge.
+Shared terms for shipping and warehousing at Acme Logistics, a fictional company used to demonstrate termloom.
 
 This repository is the single source of truth for the vocabulary. It is stored as Turtle (RDF)
 files, one term per file, and published as a website where anyone can browse it and give feedback.
@@ -13,18 +13,18 @@ Open the website, find a term and use the buttons **Comment**, **Suggest a chang
 ## For maintainers
 
 ```bash
-pip install "ontoforge @ git+https://github.com/mluttikh/ontoforge"
-ontoforge add-module <id> --title "Title" --steward @github-user
-ontoforge add --module <id> --label "Term" --definition "..."
-ontoforge import-csv glossary.csv --module <id>
-ontoforge fmt && ontoforge validate
-ontoforge serve                  # build the website and open it locally
+pip install "termloom @ git+https://github.com/mluttikh/termloom"
+termloom add-module <id> --title "Title" --steward @github-user
+termloom add --module <id> --label "Term" --definition "..."
+termloom import-csv glossary.csv --module <id>
+termloom fmt && termloom validate
+termloom serve                  # build the website and open it locally
 ```
 
 ## Setting up GitHub (once)
 
 1. Create the repository on GitHub and push this folder to it.
-2. Run `ontoforge setup-github` (needs the GitHub CLI `gh`, logged in). It creates the labels the
+2. Run `termloom setup-github` (needs the GitHub CLI `gh`, logged in). It creates the labels the
    feedback forms use and enables GitHub Pages with "GitHub Actions" as the source.
 3. Set `site.url` in `ontology.yaml` to the published address, e.g. `https://<owner>.github.io/<repo>/`.
 

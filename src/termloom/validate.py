@@ -202,7 +202,7 @@ def _structure_checks(project: LoadedProject, add) -> None:
                     add("warning", "wrong-folder", c, f"is stored in the '{module.title}' folder but is not part of that module.")
     for m in cfg.modules:
         if (URIRef(cfg.scheme_iri(m.id)), RDF.type, SKOS.ConceptScheme) not in project.data:
-            issue_text = f"Module '{m.id}' has no concept scheme file. Run 'ontoforge add-module {m.id}' or create {m.path}/_scheme.ttl."
+            issue_text = f"Module '{m.id}' has no concept scheme file. Run 'termloom add-module {m.id}' or create {m.path}/_scheme.ttl."
             add("error", "missing-scheme", None, issue_text)
 
 

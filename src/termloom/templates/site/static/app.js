@@ -31,7 +31,7 @@
   }
 
   function render(q) {
-    const index = window.ONTOFORGE_INDEX || [];
+    const index = window.TERMLOOM_INDEX || [];
     const nq = normalise(q.trim());
     if (!nq) { list.hidden = true; list.innerHTML = ""; return; }
     const hits = index

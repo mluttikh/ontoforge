@@ -1,4 +1,4 @@
-"""``ontoforge init``: create a new ontology repository from templates."""
+"""``termloom init``: create a new ontology repository from templates."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from pathlib import Path
 
 TEMPLATE_DIR = Path(__file__).parent / "templates" / "project"
 RENAMES = {"_github": ".github", "gitignore": ".gitignore", "pre-commit-config.yaml": ".pre-commit-config.yaml"}
-DEFAULT_SPEC = "ontoforge @ git+https://github.com/mluttikh/ontoforge"
+DEFAULT_SPEC = "termloom @ git+https://github.com/mluttikh/termloom"
 
 
 def _target_name(rel: Path) -> Path:
@@ -33,7 +33,7 @@ def init_project(
         "__BASE_IRI__": base_iri,
         "__PREFIX__": prefix,
         "__REPO__": repo or "your-org/your-repo",
-        "__ONTOFORGE_SPEC__": tool_spec,
+        "__TERMLOOM_SPEC__": tool_spec,
     }
     written = []
     for src in sorted(TEMPLATE_DIR.rglob("*")):

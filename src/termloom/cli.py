@@ -1,4 +1,4 @@
-"""Command-line interface: ``ontoforge <command>``."""
+"""Command-line interface: ``termloom <command>``."""
 
 from __future__ import annotations
 
@@ -28,8 +28,8 @@ def cmd_init(args) -> int:
         description=args.description or "", tool_spec=args.tool_spec or DEFAULT_SPEC, force=args.force,
     )
     print(f"Created {len(written)} files in {target}")
-    print("Next: ontoforge add-module <id> --title \"...\"  then  ontoforge add --module <id> --label \"...\"")
-    print("On GitHub: push the folder, then run 'ontoforge setup-github' (labels and Pages).")
+    print("Next: termloom add-module <id> --title \"...\"  then  termloom add --module <id> --label \"...\"")
+    print("On GitHub: push the folder, then run 'termloom setup-github' (labels and Pages).")
     return 0
 
 
@@ -79,7 +79,7 @@ def cmd_fmt(args) -> int:
         verb = "needs formatting" if args.check else "formatted"
         print(f"{verb:16} {r.path.relative_to(cfg.root)}")
     if args.check and changed:
-        print(f"\n{len(changed)} file(s) are not formatted. Run 'ontoforge fmt' to fix.")
+        print(f"\n{len(changed)} file(s) are not formatted. Run 'termloom fmt' to fix.")
     elif not changed and not failed:
         print(f"All {len(results)} Turtle files are formatted.")
     return 1 if failed or (args.check and changed) else 0
@@ -181,8 +181,8 @@ def cmd_setup_github(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="ontoforge", description="Build, check, publish and review Git-based ontologies.")
-    p.add_argument("--version", action="version", version=f"ontoforge {__version__}")
+    p = argparse.ArgumentParser(prog="termloom", description="Build, check, publish and review Git-based ontologies.")
+    p.add_argument("--version", action="version", version=f"termloom {__version__}")
     p.add_argument("-C", "--project", help="project folder (default: search upwards for ontology.yaml)")
     sub = p.add_subparsers(dest="command", required=True)
 

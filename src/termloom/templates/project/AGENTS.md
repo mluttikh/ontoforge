@@ -1,6 +1,6 @@
 # Working on this ontology (guide for AI agents and contributors)
 
-This repository holds a SKOS vocabulary/ontology in Turtle, managed with **ontoforge**.
+This repository holds a SKOS vocabulary/ontology in Turtle, managed with **termloom**.
 Configuration is in `ontology.yaml`; the published website is generated from these files.
 
 ## Layout
@@ -24,17 +24,17 @@ Configuration is in `ontology.yaml`; the published website is generated from the
    and `dcterms:isReplacedBy` pointing at the replacement.
 7. Before committing, run:
    ```
-   ontoforge fmt          # canonical formatting, keeps diffs clean
-   ontoforge validate     # must report no errors
+   termloom fmt          # canonical formatting, keeps diffs clean
+   termloom validate     # must report no errors
    ```
 
 ## Useful commands
 
 ```
-ontoforge add --module <module> --label "Name" --definition "..." --broader <id> --synonym "..."
-ontoforge import-csv glossary.csv --module <module>
-ontoforge diff --base origin/main     # plain-language summary of your change
-ontoforge build && open dist/site/index.html
+termloom add --module <module> --label "Name" --definition "..." --broader <id> --synonym "..."
+termloom import-csv glossary.csv --module <module>
+termloom diff --base origin/main     # plain-language summary of your change
+termloom build && open dist/site/index.html
 ```
 
 ## Handling feedback issues

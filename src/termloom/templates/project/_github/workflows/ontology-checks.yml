@@ -10,8 +10,8 @@ permissions:
   pull-requests: write
 
 env:
-  # How to install the toolkit, e.g. "ontoforge @ git+https://github.com/<owner>/ontoforge"
-  ONTOFORGE_SPEC: "__ONTOFORGE_SPEC__"
+  # How to install the toolkit, e.g. "termloom @ git+https://github.com/<owner>/termloom"
+  TERMLOOM_SPEC: "__TERMLOOM_SPEC__"
 
 jobs:
   check:
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install "$ONTOFORGE_SPEC"
+      - run: pip install "$TERMLOOM_SPEC"
 
       - name: Summarise changes for reviewers
         if: github.event_name == 'pull_request'
@@ -31,9 +31,9 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           {
-            ontoforge diff --base "origin/$BASE_REF"
+            termloom diff --base "origin/$BASE_REF"
             echo
-            ontoforge validate --format markdown || true
+            termloom validate --format markdown || true
           } > summary.md
           cat summary.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -46,8 +46,8 @@ jobs:
 
       - name: Formatting
         if: always()
-        run: ontoforge fmt --check
+        run: termloom fmt --check
 
       - name: Validation
         if: always()
-        run: ontoforge validate --format github
+        run: termloom validate --format github

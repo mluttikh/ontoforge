@@ -1,8 +1,8 @@
-# ontoforge
+# termloom
 
 A Git-native toolkit for building a shared vocabulary or ontology with people who are **not**
 ontology experts. The ontology lives in a Git repository as clean, reviewable Turtle (RDF) files;
-ontoforge formats, validates and publishes it as a static website where domain experts can browse
+termloom formats, validates and publishes it as a static website where domain experts can browse
 terms and give feedback with one click.
 
 It implements the foundation (Phase 0) of the plan in the research report: repository conventions,
@@ -12,25 +12,25 @@ requests, a static website with feedback buttons, and GitHub workflows that tie 
 ## Try the demo
 
 ```bash
-uv sync                                   # or: pip install -e .   (or: pip install "ontoforge @ git+https://github.com/mluttikh/ontoforge")
+uv sync                                   # or: pip install -e .   (or: pip install "termloom @ git+https://github.com/mluttikh/termloom")
 cd examples/acme-logistics                # a fictional logistics company, 39 terms, English and Dutch
-uv run ontoforge validate
-uv run ontoforge serve                    # builds the site and opens it in your browser
+uv run termloom validate
+uv run termloom serve                    # builds the site and opens it in your browser
 ```
 
 ## Start your own ontology
 
 ```bash
-ontoforge init my-vocabulary --title "My Company Vocabulary" \
+termloom init my-vocabulary --title "My Company Vocabulary" \
     --base-iri https://data.example.com/def/ --prefix ex --repo my-org/my-vocabulary
 cd my-vocabulary
-ontoforge add-module products --title "Products" --stage vocabulary --steward @jane
-ontoforge import-csv glossary.csv --module products     # or add terms one by one:
-ontoforge add --module products --label "Bundle" --definition "A product sold as a set of other products."
-ontoforge fmt && ontoforge validate && ontoforge serve
+termloom add-module products --title "Products" --stage vocabulary --steward @jane
+termloom import-csv glossary.csv --module products     # or add terms one by one:
+termloom add --module products --label "Bundle" --definition "A product sold as a set of other products."
+termloom fmt && termloom validate && termloom serve
 ```
 
-Push the folder to GitHub and run `ontoforge setup-github` (creates the feedback labels and enables
+Push the folder to GitHub and run `termloom setup-github` (creates the feedback labels and enables
 GitHub Pages); the workflows do the rest. Live demo: https://mluttikh.github.io/acme-logistics-demo/
 (source: https://github.com/mluttikh/acme-logistics-demo).
 

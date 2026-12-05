@@ -1,6 +1,6 @@
-# ontoforge project configuration. See README.md for how to work in this repository.
+# termloom project configuration. See README.md for how to work in this repository.
 title: Acme Logistics Vocabulary
-description: Shared terms for shipping and warehousing at Acme Logistics, a fictional company used to demonstrate ontoforge.
+description: Shared terms for shipping and warehousing at Acme Logistics, a fictional company used to demonstrate termloom.
 
 # Every term's identifier is base_iri + id. Choose these once; never change them later.
 base_iri: https://example.org/acme/def/

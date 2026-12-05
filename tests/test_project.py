@@ -1,13 +1,13 @@
 import subprocess
 
-from ontoforge.authoring import AuthoringError, ConceptSpec, add_concept
-from ontoforge.cli import main
-from ontoforge.diff import compute_changes, render_markdown
-from ontoforge.fmt import format_files
-from ontoforge.project import load_project, load_project_at_revision
-from ontoforge.site import SiteBuilder
-from ontoforge.triage import triage
-from ontoforge.validate import validate
+from termloom.authoring import AuthoringError, ConceptSpec, add_concept
+from termloom.cli import main
+from termloom.diff import compute_changes, render_markdown
+from termloom.fmt import format_files
+from termloom.project import load_project, load_project_at_revision
+from termloom.site import SiteBuilder
+from termloom.triage import triage
+from termloom.validate import validate
 
 import pytest
 
@@ -75,7 +75,7 @@ def test_site_build_with_feedback_links(config, tmp_path):
     assert (out / "m" / "fleet.html").exists()
     published = (out / "downloads" / "t.ttl").read_text()
     assert "skos:narrower" in published and "skos:hasTopConcept" in published
-    assert "ONTOFORGE_INDEX" in (out / "assets" / "search-index.js").read_text()
+    assert "TERMLOOM_INDEX" in (out / "assets" / "search-index.js").read_text()
 
 
 def test_triage_finds_term_and_steward(config):

@@ -1,4 +1,4 @@
-"""Format Turtle files canonically (``ontoforge fmt``)."""
+"""Format Turtle files canonically (``termloom fmt``)."""
 
 from __future__ import annotations
 

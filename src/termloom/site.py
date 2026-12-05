@@ -84,7 +84,7 @@ class SiteBuilder:
         self.narrower = self._narrower_index()
         self.version = _git_version(self.cfg.root)
         self.env = Environment(
-            loader=PackageLoader("ontoforge", "templates/site"),
+            loader=PackageLoader("termloom", "templates/site"),
             autoescape=select_autoescape(["html"]),
             trim_blocks=True,
             lstrip_blocks=True,
@@ -359,7 +359,7 @@ class SiteBuilder:
                 "x": v.status,
             })
         entries.sort(key=lambda e: e["l"].lower())
-        js = "window.ONTOFORGE_INDEX = " + json.dumps(entries, ensure_ascii=False) + ";\n"
+        js = "window.TERMLOOM_INDEX = " + json.dumps(entries, ensure_ascii=False) + ";\n"
         (self.out / "assets" / "search-index.js").write_text(js, encoding="utf-8")
 
 

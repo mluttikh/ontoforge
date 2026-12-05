@@ -3,8 +3,8 @@ import random
 from rdflib import Graph
 from rdflib.compare import isomorphic
 
-from ontoforge.namespaces import STANDARD_PREFIXES
-from ontoforge.turtle import parse_turtle, serialize
+from termloom.namespaces import STANDARD_PREFIXES
+from termloom.turtle import parse_turtle, serialize
 
 PREFIXES = {**STANDARD_PREFIXES, "ex": "https://example.org/"}
 

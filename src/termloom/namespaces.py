@@ -1,4 +1,4 @@
-"""Namespaces and vocabulary constants used throughout ontoforge."""
+"""Namespaces and vocabulary constants used throughout termloom."""
 
 from rdflib import Namespace
 from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS, XSD

@@ -10,7 +10,7 @@ permissions:
   issues: write
 
 env:
-  ONTOFORGE_SPEC: "__ONTOFORGE_SPEC__"
+  TERMLOOM_SPEC: "__TERMLOOM_SPEC__"
 
 jobs:
   triage:
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install "$ONTOFORGE_SPEC"
+      - run: pip install "$TERMLOOM_SPEC"
 
       - name: Find the term and its steward
         id: term
@@ -30,7 +30,7 @@ jobs:
           TITLE: ${{ github.event.issue.title }}
         run: |
           printf '%s' "$BODY" > issue-body.md
-          ontoforge triage issue-body.md --title "$TITLE" --github-output >> "$GITHUB_OUTPUT"
+          termloom triage issue-body.md --title "$TITLE" --github-output >> "$GITHUB_OUTPUT"
 
       - name: Label, assign and acknowledge
         if: steps.term.outputs.found == 'true'

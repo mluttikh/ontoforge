@@ -19,11 +19,11 @@ jobs:
       - name: Check the demo project
         working-directory: examples/acme-logistics
         run: |
-          uv run ontoforge fmt --check
-          uv run ontoforge validate --format github
+          uv run termloom fmt --check
+          uv run termloom validate --format github
       - name: Build the demo website
         working-directory: examples/acme-logistics
-        run: uv run ontoforge build --out "$GITHUB_WORKSPACE/_site"
+        run: uv run termloom build --out "$GITHUB_WORKSPACE/_site"
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name == 'push' && vars.DEPLOY_DEMO == 'true'
         with:

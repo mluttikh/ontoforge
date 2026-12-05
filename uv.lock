@@ -196,33 +196,6 @@ wheels = [
 ]
 
 [[package]]
-name = "ontoforge"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "jinja2" },
-    { name = "pyshacl" },
-    { name = "pyyaml" },
-    { name = "rdflib" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "jinja2", specifier = ">=3.1" },
-    { name = "pyshacl", specifier = ">=0.26" },
-    { name = "pyyaml", specifier = ">=6.0" },
-    { name = "rdflib", specifier = ">=7.0" },
-]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8" }]
-
-[[package]]
 name = "owlrl"
 version = "7.6.2"
 source = { registry = "https://pypi.org/simple" }
@@ -403,6 +376,33 @@ wheels = [
 html = [
     { name = "html5rdf" },
 ]
+
+[[package]]
+name = "termloom"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "jinja2" },
+    { name = "pyshacl" },
+    { name = "pyyaml" },
+    { name = "rdflib" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "jinja2", specifier = ">=3.1" },
+    { name = "pyshacl", specifier = ">=0.26" },
+    { name = "pyyaml", specifier = ">=6.0" },
+    { name = "rdflib", specifier = ">=7.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8" }]
 
 [[package]]
 name = "wcwidth"
