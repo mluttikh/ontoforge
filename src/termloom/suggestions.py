@@ -470,7 +470,7 @@ def apply_suggestion(api, config: Config, project: LoadedProject, number: int, b
         upsert_comment(api, number, MARKER,
                        f"**Accepted.** The change is ready on the branch `{branch}`: **[open the pull request]({url})** "
                        f"to have it checked and reviewed.\n\n_(This repository doesn't let workflows open pull requests "
-                       f"themselves: {e}.)_")
+                       f"themselves: {str(e).rstrip('.')}.)_")
         log.append(f"could not open the pull request ({e}); posted a link instead")
         return log
     log.append(f"pull request #{pr['number']}: {pr['html_url']}")
