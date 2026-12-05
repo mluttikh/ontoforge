@@ -6,4 +6,4 @@ dist/
 _site/
 .DS_Store
 
-site/
+/site/

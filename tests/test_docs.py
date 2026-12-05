@@ -65,3 +65,12 @@ def test_tutorial_commands_work(tmp_path):
     r = subprocess.run(["bash", "-c", "\n".join(script)], cwd=tmp_path, env=env, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
     assert (tmp_path / "roastery/dist/site/index.html").exists()
+
+
+def test_no_package_file_is_gitignored():
+    """The package build leaves out gitignored files; a broad pattern (like site/) once dropped the templates."""
+    files = [str(p.relative_to(ROOT)) for p in (ROOT / "src/termloom").rglob("*")
+             if p.is_file() and "__pycache__" not in p.parts and "node_modules" not in p.parts]
+    r = subprocess.run(["git", "check-ignore", "--no-index", "--stdin"], cwd=ROOT, input="\n".join(files),
+                       capture_output=True, text=True)
+    assert r.stdout.strip() == "", f"gitignored, so missing from the package:\n{r.stdout}"
