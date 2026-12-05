@@ -57,7 +57,7 @@ RULES: dict[str, tuple[str, str, str]] = {
     "split-definition": ("warning", "One term is described in more than one file.", "Keep one file per term."),
     "wrong-folder": ("warning", "A term, class or property is stored in one module's folder but belongs to another "
                      "module.", "Move the file (`termloom tidy` does), or correct `skos:inScheme` or `rdfs:isDefinedBy`."),
-    "class-name": ("error", "A class or property has no name (`rdfs:label`) in the default language.",
+    "class-name": ("error", "A class or property has no name (`rdfs:label`, or `skos:prefLabel`) in the default language.",
                    "Add an `rdfs:label`."),
     "class-definition": ("warning", "A class or property has no definition (`skos:definition` or `rdfs:comment`).",
                          "Add a definition: for a class, what every member of it is."),
@@ -384,7 +384,7 @@ def _owl_checks(project: LoadedProject, add) -> None:
 
     for s in sorted(own_classes | own_props, key=str):
         what = "class" if s in own_classes else "property"
-        if not has_text(s, RDFS.label):
+        if not has_text(s, RDFS.label, SKOS.prefLabel):
             add("error", "class-name", s, f"is a {what} without a name (rdfs:label) in '{lang}'.")
         if not has_text(s, SKOS.definition, RDFS.comment):
             add("warning", "class-definition", s, f"is a {what} without a definition yet.")

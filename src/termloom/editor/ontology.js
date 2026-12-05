@@ -18,6 +18,9 @@ const REPLACED_BY = NS.dcterms + "isReplacedBy";
 const CONCEPT_LINK = NS.dcterms + "subject";
 const MODULE_LINK = RDFS("isDefinedBy");
 const FUNCTIONAL = OWL("FunctionalProperty");
+const COMMENT = RDFS("comment");
+const PREF_LABEL = SKOS("prefLabel");
+const ALT_LABEL = SKOS("altLabel");
 const BOOLEAN = NS.xsd + "boolean";
 
 export const CLASS_TYPES = [OWL("Class"), RDFS("Class")];
@@ -25,11 +28,34 @@ export const KINDS = { [OWL("ObjectProperty")]: "object", [OWL("DatatypeProperty
 const KIND_TYPE = { object: OWL("ObjectProperty"), datatype: OWL("DatatypeProperty"), annotation: OWL("AnnotationProperty") };
 export const KIND_NAMES = { class: "Class", object: "Relationship", datatype: "Value", annotation: "Annotation", property: "Property" };
 
-// Statements the class and property forms manage. Rules (restrictions: blank nodes in rdfs:subClassOf)
-// are managed too, as form.rules; anything else of the resource is kept as it is.
-const NAMED = new Set([RDFS("subClassOf"), OWL("disjointWith"), RDFS("domain"), RDFS("range"), RDFS("subPropertyOf"), OWL("inverseOf")]);
-const MANAGED_TYPES = new Set([OWL("Class"), ...Object.keys(KIND_TYPE).map((k) => KIND_TYPE[k]), FUNCTIONAL]);
-const MANAGED = new Set([RDFS("label"), SKOS("definition"), STATUS, DEPRECATED, REPLACED_BY, MODULE_LINK, CONCEPT_LINK, ...NAMED]);
+// Property characteristics the property form has a checkbox for (OWL types), with which kinds allow them.
+export const CHARACTERISTICS = {
+  functional: { type: FUNCTIONAL, kinds: ["object", "datatype"], label: "At most one value", hint: "A thing has it once, or not at all." },
+  inverseFunctional: { type: OWL("InverseFunctionalProperty"), kinds: ["object"], label: "Identifies", hint: "No two things have it to the same thing, like a tracking number's parcel." },
+  transitive: { type: OWL("TransitiveProperty"), kinds: ["object"], label: "Passes along", hint: "If A has it to B, and B to C, then A has it to C, like \"part of\"." },
+  symmetric: { type: OWL("SymmetricProperty"), kinds: ["object"], label: "Both ways", hint: "If A has it to B, B has it to A, like \"next to\"." },
+  asymmetric: { type: OWL("AsymmetricProperty"), kinds: ["object"], label: "Never both ways", hint: "If A has it to B, B never has it to A, like \"inside\"." },
+};
+
+// How statements the forms have no field for are named, when they are listed as "kept as written".
+const PREDICATE_WORDS = {
+  [RDF_TYPE]: "is a", [RDFS("label")]: "name", [PREF_LABEL]: "name", [ALT_LABEL]: "other name", [SKOS("definition")]: "definition",
+  [COMMENT]: "comment", [RDFS("seeAlso")]: "see also", [MODULE_LINK]: "defined by", [CONCEPT_LINK]: "models the term",
+  [OWL("equivalentClass")]: "is exactly", [OWL("equivalentProperty")]: "same as", [OWL("propertyDisjointWith")]: "never together with",
+  [OWL("propertyChainAxiom")]: "follows from", [RDFS("subClassOf")]: "is a kind of", [OWL("disjointWith")]: "never overlaps with",
+  [RDFS("domain")]: "used for", [RDFS("range")]: "value", [RDFS("subPropertyOf")]: "is a kind of", [OWL("inverseOf")]: "other direction",
+  [STATUS]: "status", [DEPRECATED]: "deprecated", [REPLACED_BY]: "replaced by", [OWL("hasKey")]: "identified by",
+};
+/** All plain texts of `s` for `p`, per language: {lang: [values]}. */
+function groupTexts(g, s, p) {
+  const out = {};
+  for (const o of g.objects(s, p).filter((x) => x.t === "lit" && !x.dt)) (out[o.lang || ""] ||= []).push(o.v);
+  return out;
+}
+// Types the property form has no checkbox for, in words.
+const TYPE_WORDS = { [OWL("ReflexiveProperty")]: "everything has it to itself", [OWL("IrreflexiveProperty")]: "nothing has it to itself",
+  [OWL("NamedIndividual")]: "an individual", [OWL("Thing")]: "a thing" };
+const tripleKey = (t) => termKey(t[0]) + " " + t[1].v + " " + termKey(t[2]);
 
 /** 'Pallet jack' -> 'PalletJack'; 'has weight' -> 'hasWeight' (as termloom add-class and add-property). */
 function words(label) {
@@ -77,6 +103,7 @@ export class Graph {
 }
 
 const isNamed = (t) => t && t.t === "iri";
+const isTrue = (t) => t && t.t === "lit" && t.v === "true" && t.dt === BOOLEAN;
 const ruleKey = (r) => (r.fixed ? "fixed" : [r.prop, r.how, ["some", "only"].includes(r.how) ? "" : Number(r.n), r.value].join(" "));
 const int = (t) => (t && t.t === "lit" && /^\d+$/.test(t.v) ? Number(t.v) : null);
 
@@ -115,7 +142,7 @@ export class Ontology {
     return {
       iri: v, id: v.slice(this.ns.length), path, kind, editable: !broken,
       module: (modules[0] || folder || {}).id || "",
-      labels: Object.fromEntries(texts(RDFS("label")).map((o) => [o.lang || "", o.v])),
+      labels: Object.fromEntries((texts(RDFS("label")).length ? texts(RDFS("label")) : texts(PREF_LABEL)).reverse().map((o) => [o.lang || "", o.v])),
       definition,
       status: this.V.statusByIri[(this.g.value(s, STATUS) || {}).v] || "",
       parents: this.g.objects(s, RDFS("subClassOf")).filter(isNamed).map((o) => o.v),
@@ -133,8 +160,9 @@ export class Ontology {
     if (this.s.datatypeNames[v]) return this.s.datatypeNames[v];
     const label = this.g.objects(iri(v), RDFS("label")).find((o) => o.t === "lit");
     if (label) return label.v;
-    for (const [p, ns] of Object.entries(this.s.prefixes)) if (v.startsWith(ns) && v.length > ns.length) return `${p}:${v.slice(ns.length)}`;
-    return v.split(/[/#]/).pop() || v;
+    // prefix:name with the longest namespace that fits, else the whole IRI
+    const fit = Object.entries(this.s.prefixes).filter(([, ns]) => v.startsWith(ns) && v.length > ns.length).sort((a, b) => b[1].length - a[1].length)[0];
+    return fit ? `${fit[0]}:${v.slice(fit[1].length)}` : v;
   }
 
   sorted(iris) {
@@ -211,6 +239,8 @@ export class Ontology {
       const items = g.value(node, p);
       if (items) return g.list(items).map(sub).join(joiner);
     }
+    const inverse = g.value(node, OWL("inverseOf"));
+    if (inverse) return `the other direction of ${sub(inverse)}`;
     const c = g.value(node, OWL("complementOf"));
     if (c) return `not ${sub(c)}`;
     const one = g.value(node, OWL("oneOf"));
@@ -235,27 +265,60 @@ export class Ontology {
 
   // -- the forms --------------------------------------------------------------------------------------
 
-  /** Form values for class or property `v` from the triples of its file. */
+  /** Form values for class or property `v` from the triples of its file. The form owns every statement about
+   * `v`: what it has no field for is in `form.kept`, shown in words and saved as it was. */
   toForm(v, triples, moduleId) {
     const g = new Graph(triples);
     const s = iri(v);
     const types = g.objects(s, RDF_TYPE).map((o) => o.v);
-    const kind = types.some((t) => CLASS_TYPES.includes(t)) ? "class" : types.map((t) => KINDS[t]).find(Boolean) || "object";
-    const texts = (p) => Object.fromEntries(g.objects(s, p).filter((o) => o.t === "lit").map((o) => [o.lang || "", o.v]));
-    const named = (p) => g.objects(s, p).filter(isNamed).map((o) => o.v);
-    const form = {
-      iri: v, kind, module: moduleId, home: moduleId,
-      labels: texts(RDFS("label")), definitions: texts(SKOS("definition")),
-      status: this.V.statusByIri[(g.value(s, STATUS) || {}).v] || "", replacedBy: (g.value(s, REPLACED_BY) || { v: "" }).v,
-      term: (g.objects(s, CONCEPT_LINK).find(isNamed) || { v: "" }).v,
-      superclasses: named(RDFS("subClassOf")), disjoint: named(OWL("disjointWith")),
-      domain: named(RDFS("domain")), range: (g.objects(s, RDFS("range")).find(isNamed) || { v: "" }).v,
-      superproperties: named(RDFS("subPropertyOf")), inverse: (g.objects(s, OWL("inverseOf")).find(isNamed) || { v: "" }).v,
-      functional: types.includes(FUNCTIONAL),
-      rules: g.objects(s, RDFS("subClassOf")).filter((o) => o.t === "bnode").map((b) => this.ruleOf(g, b)),
+    const typeIri = types.find((t) => CLASS_TYPES.includes(t)) || types.find((t) => KINDS[t]) || OWL("ObjectProperty");
+    const kind = CLASS_TYPES.includes(typeIri) ? "class" : KINDS[typeIri];
+    // Texts per language: the first goes in the field, more of the same language are listed (names) or kept.
+    const texts = (p) => {
+      const first = {}, more = {};
+      for (const o of g.objects(s, p).filter((x) => x.t === "lit" && !x.dt)) {
+        const lang = o.lang || "";
+        if (!(lang in first)) first[lang] = o.v;
+        else (more[lang] ||= []).push(o.v);
+      }
+      return [first, more];
     };
-    form.superclasses.sort(compareStrings);
+    const named = (p) => g.objects(s, p).filter(isNamed).map((o) => o.v);
+    const one = (p) => (g.objects(s, p).find(isNamed) || { v: "" }).v;
+    // Names: rdfs:label, or skos:prefLabel (and skos:altLabel) in files that name things the SKOS way.
+    const labelPredicate = !g.objects(s, RDFS("label")).length && g.objects(s, PREF_LABEL).length ? PREF_LABEL : RDFS("label");
+    const [labels, moreLabels] = texts(labelPredicate);
+    const otherNames = labelPredicate === PREF_LABEL ? groupTexts(g, s, ALT_LABEL) : moreLabels;
+    const status = this.V.statusByIri[(g.objects(s, STATUS).find(isNamed) || {}).v] || "";
+    const form = {
+      iri: v, kind, typeIri, module: moduleId, home: moduleId, labelPredicate,
+      labels, otherNames, definitions: texts(SKOS("definition"))[0], comments: texts(COMMENT)[0],
+      status, deprecated: g.objects(s, DEPRECATED).some(isTrue), replacedBy: one(REPLACED_BY), term: one(CONCEPT_LINK),
+      superclasses: named(RDFS("subClassOf")).sort(compareStrings), equivalent: named(OWL("equivalentClass")), disjoint: named(OWL("disjointWith")),
+      domain: named(RDFS("domain")), range: one(RDFS("range")), superproperties: named(RDFS("subPropertyOf")), inverse: one(OWL("inverseOf")),
+      characteristics: Object.fromEntries(Object.entries(CHARACTERISTICS).map(([k, c]) => [k, types.includes(c.type) && c.kinds.includes(kind)])),
+      rules: kind === "class" ? g.objects(s, RDFS("subClassOf")).filter((o) => o.t === "bnode").map((b) => this.ruleOf(g, b)) : [],
+      kept: [],
+    };
+    // Everything about `v` that the fields above don't produce is kept as it is.
+    const produced = new Set(this.formTriples(form).map(tripleKey));
+    for (const t of triples) {
+      if (t[0].t !== "iri" || t[0].v !== v || produced.has(tripleKey(t))) continue;
+      form.kept.push({ p: t[1].v, words: this.statementWords(g, t[1].v, t[2]), triples: [t, ...(t[2].t === "bnode" ? closureOf(triples, t[2]) : [])] });
+    }
     return form;
+  }
+
+  /** A statement the form has no field for, in words: "is exactly: Truck and (has driver: at least one Person)". */
+  statementWords(g, p, o) {
+    const pred = PREDICATE_WORDS[p] || this.name(p);
+    let obj;
+    if (p === RDF_TYPE && TYPE_WORDS[o.v]) return TYPE_WORDS[o.v];
+    if (o.t === "lit") obj = `"${o.v}"${o.lang ? ` (${this.s.languageNames?.[o.lang] || o.lang})` : ""}`;
+    else if (o.t === "iri") obj = this.name(o.v);
+    else if (g.value(o, RDF_FIRST)) obj = g.list(o).map((x) => (x.t === "iri" ? this.name(x.v) : this.describe(x, undefined, g))).join(p === OWL("propertyChainAxiom") ? ", then " : ", ");
+    else obj = this.describe(o, undefined, g);
+    return `${pred}: ${obj}`;
   }
 
   /** A rule as the form edits it: { prop, how: some|only|exactly|min|max, n, value }, or { fixed: words, node }
@@ -292,9 +355,10 @@ export class Ontology {
 
   newForm(moduleId, kind, { parent = "", term = "", domain = "" } = {}) {
     const form = {
-      iri: "", isNew: true, kind, module: moduleId, labels: {}, definitions: {}, status: "draft", replacedBy: "", term: "",
-      superclasses: parent ? [parent] : [], disjoint: [], domain: domain ? [domain] : [], range: "", superproperties: [], inverse: "",
-      functional: false, rules: [],
+      iri: "", isNew: true, kind, typeIri: kind === "class" ? OWL("Class") : KIND_TYPE[kind], module: moduleId, labelPredicate: RDFS("label"),
+      labels: {}, otherNames: {}, definitions: {}, comments: {}, status: "draft", deprecated: false, replacedBy: "", term: "",
+      superclasses: parent ? [parent] : [], equivalent: [], disjoint: [], domain: domain ? [domain] : [], range: "", superproperties: [], inverse: "",
+      characteristics: Object.fromEntries(Object.keys(CHARACTERISTICS).map((k) => [k, false])), rules: [], kept: [],
     };
     const t = term && this.V.terms.get(term);
     if (t) { // a class that models a term: its names and definitions, as termloom add-class --term
@@ -308,28 +372,38 @@ export class Ontology {
     return form;
   }
 
-  /** The file's new triples after applying `form`; other triples (and other resources) are kept. */
+  /** The file's new triples after applying `form`: the statements about the resource (and the blank nodes
+   * they lead to) are replaced by the form's; other resources in the file stay as they are. */
   applyForm(triples, form) {
+    const mine = triples.filter((x) => x[0].t === "iri" && x[0].v === form.iri);
+    const gone = new Set([...mine, ...mine.filter((x) => x[2].t === "bnode").flatMap((x) => closureOf(triples, x[2]))]);
+    const out = triples.filter((x) => !gone.has(x));
+    out.push(...this.formTriples(form));
+    for (const k of form.kept || []) out.push(...k.triples);
+    return out;
+  }
+
+  /** The statements the form's fields make (not those it keeps as written). */
+  formTriples(form) {
     const s = iri(form.iri);
-    const mine = (x) => x[0].t === "iri" && x[0].v === form.iri;
-    const oldRules = triples.filter((x) => mine(x) && x[1].v === RDFS("subClassOf") && x[2].t === "bnode").map((x) => x[2]);
-    const ruleTriples = new Set(oldRules.flatMap((b) => closureOf(triples, b)));
-    const keep = triples.filter((x) => !ruleTriples.has(x) && !(mine(x) && (MANAGED.has(x[1].v) || (x[1].v === RDF_TYPE && MANAGED_TYPES.has(x[2].v)))));
-    const out = [...keep];
+    const out = [];
     const add = (p, o) => out.push([s, iri(p), o]);
-    const hasType = (t) => keep.some((x) => mine(x) && x[1].v === RDF_TYPE && x[2].v === t);
-    if (form.kind === "class") { if (!hasType(RDFS("Class"))) add(RDF_TYPE, iri(OWL("Class"))); }
-    else if (KIND_TYPE[form.kind]) add(RDF_TYPE, iri(KIND_TYPE[form.kind]));
-    if (form.functional && form.kind !== "class") add(RDF_TYPE, iri(FUNCTIONAL));
-    for (const [lang, v] of Object.entries(form.labels)) if (v && v.trim()) add(RDFS("label"), lit(v.trim(), lang));
-    for (const [lang, v] of Object.entries(form.definitions)) if (v && v.trim()) add(SKOS("definition"), lit(v.trim(), lang));
+    const isClass = form.kind === "class";
+    add(RDF_TYPE, iri(form.typeIri || (isClass ? OWL("Class") : KIND_TYPE[form.kind])));
+    for (const [k, c] of Object.entries(CHARACTERISTICS)) if (form.characteristics?.[k] && c.kinds.includes(form.kind)) add(RDF_TYPE, iri(c.type));
+    const otherPredicate = form.labelPredicate === PREF_LABEL ? ALT_LABEL : form.labelPredicate;
+    for (const [lang, v] of Object.entries(form.labels)) if (v) add(form.labelPredicate, lit(v, lang));
+    for (const [lang, list] of Object.entries(form.otherNames || {})) for (const v of list) if (v) add(otherPredicate, lit(v, lang));
+    for (const [lang, v] of Object.entries(form.definitions)) if (v) add(SKOS("definition"), lit(v, lang));
+    for (const [lang, v] of Object.entries(form.comments || {})) if (v) add(COMMENT, lit(v, lang));
     if (form.status) add(STATUS, iri(this.s.statuses[form.status] || form.status));
-    if (form.status === "deprecated") add(DEPRECATED, lit("true", "", BOOLEAN));
+    if (form.status === "deprecated" || form.deprecated) add(DEPRECATED, lit("true", "", BOOLEAN));
     if (form.replacedBy) add(REPLACED_BY, iri(form.replacedBy));
-    add(MODULE_LINK, iri(this.s.baseIri + form.module));
+    if (form.module) add(MODULE_LINK, iri(this.s.baseIri + form.module));
     if (form.term) add(CONCEPT_LINK, iri(form.term));
-    if (form.kind === "class") {
+    if (isClass) {
       for (const c of form.superclasses) add(RDFS("subClassOf"), iri(c));
+      for (const c of form.equivalent || []) add(OWL("equivalentClass"), iri(c));
       for (const c of form.disjoint) add(OWL("disjointWith"), iri(c));
       for (const r of form.rules) {
         if (r.fixed || (r.orig && r.orig.key === ruleKey(r))) { // kept as it was
@@ -364,6 +438,12 @@ export class Ontology {
       if (form.inverse && form.kind === "object") add(OWL("inverseOf"), iri(form.inverse));
     }
     return out;
+  }
+
+  /** `form` as it is saved: names and texts without spaces around them. */
+  tidy(form) {
+    const trim = (o) => Object.fromEntries(Object.entries(o || {}).map(([l, v]) => [l, Array.isArray(v) ? v.map((x) => x.trim()).filter(Boolean) : v.trim()]));
+    return { ...form, labels: trim(form.labels), otherNames: trim(form.otherNames), definitions: trim(form.definitions), comments: trim(form.comments) };
   }
 
   /** The file changes that save `form` for `item` (null for a new one), from `file`. */

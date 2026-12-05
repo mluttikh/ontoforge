@@ -10,6 +10,11 @@ termloom is in early development. It has no releases yet: install it from the `m
 - **The editor** moves terms to another module (a *Module* field on the form), deletes terms that were
   never approved, and undoes saved changes (*Undo* in *Your changes*). A move, a deletion and an undo
   are each one commit. See [Use the editor](guides/stewards/editor.md).
+- The editor shows everything in a class's or property's file: other names, comments, *exactly the
+  same as* (`owl:equivalentClass`) and property characteristics have fields, and statements the form
+  has no field for are listed in words under *Also in the file* and saved as they were. Saving a class
+  with two names in one language no longer drops one. Problems that were already in a file don't
+  block saving. `class-name` accepts `skos:prefLabel` as a name.
 - The editor edits the ontology: an **Ontology** tab per module with forms for classes (name,
   definition, the term it models, broader classes, disjoint classes and rules, one line per rule)
   and properties (relationship or value, used for, value, at most one value, other direction).

@@ -4,7 +4,7 @@
 // personal branch, and "Submit for review" opens a pull request.
 
 import { Vocabulary, LINK_KINDS, slugify } from "./model.js";
-import { Ontology, KIND_NAMES, classId, propertyId } from "./ontology.js";
+import { Ontology, KIND_NAMES, CHARACTERISTICS, classId, propertyId } from "./ontology.js";
 import { NS } from "./turtle.js";
 import { LocalBackend, GitHubBackend, ConflictError } from "./backends.js";
 
@@ -454,7 +454,7 @@ function ontologySection(form, ro) {
 
 function updateFormState() {
   if (!editor || !editor.saveBtn) return;
-  const problems = (editor.onto ? O.check(editor.form, editor.id, editor.form.isNew ? null : editor.file) : V.check(editor.form, editor.id)).filter((p) => editor.dirty || p.level === "error" || !editor.form.isNew);
+  const problems = (editor.onto ? ontoProblems() : V.check(editor.form, editor.id)).filter((p) => editor.dirty || p.level === "error" || !editor.form.isNew);
   const shown = editor.dirty || editor.attempted ? problems : problems.filter((p) => p.level === "warning" && !editor.form.isNew);
   editor.problemsEl.replaceChildren(...shown.map((p) => h("li", { class: p.level }, p.message)));
   document.querySelectorAll(".ed-form [aria-invalid]").forEach((el) => el.removeAttribute("aria-invalid"));
@@ -466,7 +466,7 @@ function updateFormState() {
   if (editor.sourceBox.open) {
     try {
       editor.source.textContent = editor.onto
-        ? V.write(O.applyForm(editor.file.triples, { ...editor.form, iri: editor.form.iri || S.ontologyNs + (editor.id || "…") }), editor.file.prefixes)
+        ? V.write(O.applyForm(editor.file.triples, { ...O.tidy(editor.form), iri: editor.form.iri || S.ontologyNs + (editor.id || "…") }), editor.file.prefixes)
         : V.write(V.applyForm(editor.file.triples, { ...editor.form, iri: editor.form.iri || S.baseIri + (editor.id || "…") }), editor.file.prefixes);
     } catch (e) {
       editor.source.textContent = e.message;
@@ -597,8 +597,8 @@ async function askDelete() {
 
 // -- form widgets --------------------------------------------------------------------------------------
 
-function chips(form, lang, ro) {
-  const list = (form.synonyms[lang] ||= []);
+function chips(form, lang, ro, key = "synonyms") {
+  const list = ((form[key] ||= {})[lang] ||= []);
   const box = h("div", { class: "ed-chips" });
   const input = h("input", { type: "text", disabled: ro, placeholder: list.length ? "" : "Type a name and press Enter", "aria-label": `Other names (${langName(lang)})`,
     onkeydown: (e) => {
@@ -800,9 +800,10 @@ function renderTable(moduleId) {
 
 const HOW = { some: "at least one", only: "only", exactly: "exactly", min: "at least", max: "at most" };
 const KIND_HINT = { object: "Links one thing to another, such as a shipment to its carrier.", datatype: "Holds a value, such as a weight, a date or a code." };
-const FIELD_WORDS = { labels: "name", definitions: "definition", superclasses: "broader classes", disjoint: "classes it never overlaps with",
-  rules: "rules", status: "status", replacedBy: "replacement", term: "term", domain: "used for", range: "value", superproperties: "broader properties",
-  inverse: "other direction", functional: "number of values", kind: "kind" };
+const FIELD_WORDS = { labels: "name", otherNames: "other names", definitions: "definition", comments: "comment", superclasses: "broader classes",
+  equivalent: "equivalent classes", disjoint: "classes it never overlaps with", rules: "rules", status: "status", replacedBy: "replacement",
+  term: "term", domain: "used for", range: "value", superproperties: "broader properties", inverse: "other direction",
+  characteristics: "characteristics", kind: "kind", kept: "other statements" };
 
 const moduleTitle = (id) => (S.modules.find((m) => m.id === id) || {}).title || id || "";
 const itemHref = (v) => (O.items.has(v) ? `#class=${encodeURIComponent(O.items.get(v).id)}` : null);
@@ -904,7 +905,7 @@ async function openItem(v) {
   editor = { onto: true, form, original: clone(form), file, id: item.id, dirty: false, readOnly: !canWrite || !!file.error || !editable };
   renderItemForm();
   if (file.error) notice(`This file can't be changed here: ${file.error}`, true);
-  else if (!editable) notice(`${KIND_NAMES[form.kind]} properties can't be changed in the editor yet; change the file instead.`);
+  else if (!editable) notice(`${KIND_NAMES[form.kind]} properties can't be changed in the editor; change the file instead.`);
 }
 
 function openNewItem(moduleId, kind, opts) {
@@ -921,7 +922,9 @@ function renderItemForm() {
   const ro = editor.readOnly;
   const isClass = form.kind === "class";
   const name = form.labels[lang] || "";
-  const others = S.languages.filter((l) => l !== lang);
+  // Other languages, and texts without a language tag (common in files written elsewhere).
+  const untagged = ["labels", "definitions", "comments"].some((k) => form[k][""]) || (form.otherNames[""] || []).length;
+  const others = [...S.languages.filter((l) => l !== lang), ...(untagged ? [""] : [])];
   const toId = isClass ? classId : propertyId;
 
   const text = (fieldName, l, opts = {}) => {
@@ -963,10 +966,12 @@ function renderItemForm() {
 
   const sections = [];
   sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Name and meaning"),
-    isClass ? null : field("Kind", "", h("select", { disabled: ro || !form.isNew, name: "kind", onchange: (e) => { form.kind = e.target.value; form.range = ""; markDirty(); renderItemForm(); } },
+    isClass ? null : field("Kind", "", h("select", { disabled: ro || !form.isNew, name: "kind", onchange: (e) => { form.kind = e.target.value; form.typeIri = NS.owl + (form.kind === "object" ? "ObjectProperty" : "DatatypeProperty"); form.range = ""; markDirty(); renderItemForm(); } },
       ["object", "datatype"].map((k) => h("option", { value: k, selected: k === form.kind }, `${KIND_NAMES[k]}: ${KIND_HINT[k].split(",")[0].toLowerCase()}`))), "kind"),
     field("Name", isClass ? "A kind of thing, in the singular: Shipment, Pallet." : "What it says about a thing: has carrier, gross weight.", text("labels", lang), "label"),
+    field("Other names", "Other names people use for it. Press Enter after each.", chips(form, lang, ro, "otherNames"), "otherNames"),
     field("Definition", isClass ? "What every member of this class is." : "What the property means.", text("definitions", lang, { long: true }), "definition"),
+    field("Comment", "Notes for people who use it in data: how, and when not.", text("comments", lang, { long: true, rows: 2 }), "comments"),
     isClass ? field("Models the term", "The term in the vocabulary that this class puts into data. Its name and definition are a good start.", picker(form, "term", { single: true, ro, source: SOURCES.term }), "term") : null));
 
   if (isClass) {
@@ -977,6 +982,7 @@ function renderItemForm() {
     sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Place among the classes"),
       moduleField,
       field("Is a kind of", "Broader classes: every member of this class is also a member of these.", picker(form, "superclasses", { ro, source: SOURCES.class }), "superclasses"),
+      field("Exactly the same as", "Classes with exactly the same members, for example the same class in another ontology.", picker(form, "equivalent", { ro, source: SOURCES.class }), "equivalent"),
       field("Never overlaps with", "Classes that can't share a member with this one: nothing is both.", picker(form, "disjoint", { ro, source: SOURCES.class }), "disjoint")));
     sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Rules"),
       h("p", { class: "ed-hint" }, `What is true of every ${name || "member"}: for example, "has shipper: exactly 1 Shipper".`),
@@ -995,20 +1001,34 @@ function renderItemForm() {
       moduleField,
       field("Used for", "The classes this property describes. Anything that has it is then a member of these.", picker(form, "domain", { ro, source: SOURCES.class }), "domain"),
       field(form.kind === "datatype" ? "Kind of value" : "Links to", form.kind === "datatype" ? "" : "The class of the things it links to.", rangeControl, "range"),
-      h("label", { class: "ed-check" }, h("input", { type: "checkbox", checked: form.functional, disabled: ro, onchange: (e) => { form.functional = e.target.checked; markDirty(); } }),
-        " At most one value: a thing has this property once, or not at all"),
+      h("fieldset", { class: "ed-checks", dataset: { field: "characteristics" } }, h("legend", {}, "Characteristics"),
+        Object.entries(CHARACTERISTICS).filter(([, c]) => c.kinds.includes(form.kind)).map(([k, c]) => h("label", { class: "ed-check" },
+          h("input", { type: "checkbox", checked: !!form.characteristics[k], disabled: ro, onchange: (e) => { form.characteristics[k] = e.target.checked; markDirty(); } }),
+          h("span", {}, h("strong", {}, c.label), " ", h("span", { class: "ed-hint" }, c.hint))))),
       field("Is a kind of", "Broader properties: whatever has this property also has these.", picker(form, "superproperties", { ro, source: SOURCES.property }), "superproperties"),
       form.kind === "object" ? field("Other direction", "The property that says the same, the other way round: \"carries\" for \"carried by\".", picker(form, "inverse", { single: true, ro, source: SOURCES.property }), "inverse") : null));
   }
   if (others.length) {
     sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Other languages"),
-      others.map((l) => h("div", { class: "ed-lang" }, h("h3", {}, langName(l)),
-        field("Name", "", text("labels", l)), field("Definition", "", text("definitions", l, { long: true, rows: 2 }))))));
+      others.map((l) => h("div", { class: "ed-lang" }, h("h3", {}, l ? langName(l) : "Without a language"),
+        h("div", { class: "ed-grid2" }, field("Name", "", text("labels", l)), field("Other names", "", chips(form, l, ro, "otherNames"))),
+        field("Definition", "", text("definitions", l, { long: true, rows: 2 })),
+        form.comments[l] ? field("Comment", "", text("comments", l, { long: true, rows: 2 })) : null))));
   }
   sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Status"),
-    field("Status", "", h("select", { disabled: ro, name: "status", onchange: (e) => { form.status = e.target.value; replaced.hidden = form.status !== "deprecated"; hint.textContent = statusHelp[form.status] || ""; markDirty(); } },
+    field("Status", "", h("select", { disabled: ro, name: "status", onchange: (e) => { form.status = e.target.value; form.deprecated = form.status === "deprecated"; replaced.hidden = form.status !== "deprecated"; hint.textContent = statusHelp[form.status] || ""; markDirty(); } },
+      form.status ? null : h("option", { value: "", selected: true }, "(none)"),
       Object.keys(S.statuses).map((k) => h("option", { value: k, selected: k === form.status }, k[0].toUpperCase() + k.slice(1)))), "status"),
     hint, replaced));
+  if (form.kept.length) {
+    const list = h("ul", { class: "ed-kept" });
+    const drawKept = () => list.replaceChildren(...form.kept.map((k, i) => h("li", {}, h("span", {}, k.words),
+      ro ? null : h("button", { class: "ed-btn link", type: "button", "aria-label": `Remove: ${k.words}`, onclick: () => { form.kept.splice(i, 1); drawKept(); markDirty(); } }, "Remove"))));
+    drawKept();
+    sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Also in the file"),
+      h("p", { class: "ed-hint" }, `Statements this form has no field for, in words. They are saved as they are; change them in the file or in an ontology tool.`),
+      list));
+  }
 
   const view = form.isNew ? null : h("a", { href: S.siteUrl ? `${S.siteUrl}o/${encodeURIComponent(editor.id)}.html` : `../o/${encodeURIComponent(editor.id)}.html`, target: "_blank", rel: "noopener", class: "small" }, "View on the website");
   $("#ed-content").replaceChildren(h("form", { class: "ed-form", onsubmit: (e) => { e.preventDefault(); saveItem(); } },
@@ -1025,6 +1045,17 @@ function renderItemForm() {
         form.isNew ? null : h("button", { class: "ed-btn link danger", type: "button", onclick: askDeleteItem }, `Delete ${what(form.kind)}…`))));
   updateFormState();
   renderTree();
+}
+
+/** The problems of the open class or property. Errors that were already there before this change (in a
+ * file written elsewhere) don't block saving: they are warnings, so people can still fix other things. */
+function ontoProblems() {
+  const file = editor.form.isNew ? null : editor.file;
+  const problems = O.check(editor.form, editor.id, file);
+  if (!editor.original) return problems;
+  if (!editor.before) editor.before = new Set(O.check(editor.original, editor.id, file).filter((p) => p.level === "error").map((p) => p.message));
+  return problems.map((p) => (p.level === "error" && editor.before.has(p.message)
+    ? { ...p, level: "warning", message: `${p.message} (This was already so before your change.)` } : p));
 }
 
 /** One rule: [property] [at least one | only | exactly | at least | at most] [n] [class or kind of value]. */
@@ -1065,7 +1096,7 @@ async function saveItem() {
   if (!editor || editor.readOnly || editor.saving) return;
   editor.attempted = true;
   const { form } = editor;
-  if (O.check(form, editor.id, editor.form.isNew ? null : editor.file).some((p) => p.level === "error")) {
+  if (ontoProblems().some((p) => p.level === "error")) {
     editor.dirty = true;
     updateFormState();
     editor.problemsEl.scrollIntoView({ block: "center" });
@@ -1073,7 +1104,7 @@ async function saveItem() {
   }
   const isNew = !!form.isNew;
   const id = editor.id;
-  const target = { ...form, iri: isNew ? S.ontologyNs + id : form.iri };
+  const target = { ...O.tidy(form), iri: isNew ? S.ontologyNs + id : form.iri };
   const changes = O.fileChanges(isNew ? null : O.items.get(form.iri), editor.file, target, id);
   const name = form.labels[S.defaultLanguage] || id;
   if (changes.length === 1 && changes[0].text === editor.file.text) {

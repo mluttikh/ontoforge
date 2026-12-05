@@ -27,7 +27,7 @@
 | `related-and-broader` | warning | Two terms are both related and in the same branch of the hierarchy, which SKOS doesn't allow. | Keep either the related link or the hierarchy. |
 | `split-definition` | warning | One term is described in more than one file. | Keep one file per term. |
 | `wrong-folder` | warning | A term, class or property is stored in one module's folder but belongs to another module. | Move the file (`termloom tidy` does), or correct `skos:inScheme` or `rdfs:isDefinedBy`. |
-| `class-name` | error | A class or property has no name (`rdfs:label`) in the default language. | Add an `rdfs:label`. |
+| `class-name` | error | A class or property has no name (`rdfs:label`, or `skos:prefLabel`) in the default language. | Add an `rdfs:label`. |
 | `class-definition` | warning | A class or property has no definition (`skos:definition` or `rdfs:comment`). | Add a definition: for a class, what every member of it is. |
 | `class-module` | error | A class or property doesn't say which module it belongs to. | Add `rdfs:isDefinedBy` with the module's IRI (`termloom add-class` and `add-property` do). |
 | `unknown-class` | error | A class or property refers to a class of this ontology that doesn't exist (as superclass, domain, range or in a restriction). | Add the class with `termloom add-class`, or correct the reference. |

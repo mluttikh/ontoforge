@@ -248,3 +248,77 @@ def test_every_editor_file_is_served():
 
     folder = ROOT / "src" / "termloom" / "editor"
     assert sorted(EDITOR_FILES) == sorted(p.name for p in folder.iterdir() if p.suffix in (".js", ".css", ".html"))
+
+
+FOREIGN_ONTOLOGY = """
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix t: <https://example.org/test/> .
+@prefix to: <https://example.org/test/ontology/> .
+
+to:Lorry a owl:Class ;
+  rdfs:label "Lorry"@en, "Truck"@en, "Vrachtwagen"@nl, "untagged" ;
+  rdfs:comment "Written by hand."@en, "A second comment."@en ;
+  skos:definition "A big vehicle."@en, "Another definition."@en ;
+  rdfs:isDefinedBy <https://example.org/test/ontology>, t:fleet ;
+  rdfs:seeAlso <https://en.wikipedia.org/wiki/Truck> ;
+  rdfs:subClassOf to:Vehicle, [ owl:onProperty to:hasDriver ; owl:someValuesFrom to:Person ],
+    [ owl:unionOf ( to:Vehicle to:Person ) ], [ owl:onProperty to:plate ; owl:hasValue "XX-01" ] ;
+  owl:equivalentClass to:Truck2, [ owl:intersectionOf ( to:Vehicle [ owl:onProperty to:hasDriver ; owl:minCardinality 1 ] ) ] ;
+  owl:deprecated true ;
+  owl:hasKey ( to:plate ) .
+
+to:Truck2 a rdfs:Class ; skos:prefLabel "Truck two"@en, "Second truck name"@en ; skos:altLabel "T2"@en ;
+  rdfs:isDefinedBy t:fleet ; dcterms:isReplacedBy to:Lorry, to:Vehicle .
+
+to:hasDriver a owl:ObjectProperty, owl:FunctionalProperty, owl:TransitiveProperty, owl:IrreflexiveProperty ;
+  rdfs:label "has driver"@en ; rdfs:isDefinedBy t:fleet ;
+  rdfs:domain [ owl:unionOf ( to:Vehicle to:Lorry ) ] ; rdfs:range to:Person, to:Driver ;
+  owl:propertyChainAxiom ( to:hasVehicle to:hasDriver ) ; owl:equivalentProperty to:drivenBy ;
+  owl:inverseOf [ owl:inverseOf to:drives ] .
+
+to:plate a owl:DatatypeProperty ; rdfs:label "plate"@en ; rdfs:isDefinedBy t:fleet ;
+  rdfs:range [ a rdfs:Datatype ; owl:onDatatype xsd:string ; owl:withRestrictions ( [ xsd:maxLength 8 ] ) ] .
+"""
+
+
+def test_saving_classes_written_by_hand_loses_nothing(config):
+    """Every class and property of a file the editor didn't write: saved unchanged, the graph stays the same;
+    with a new definition, only that changes. What the form has no field for is listed in words."""
+    from rdflib import Literal, URIRef
+    from rdflib.compare import isomorphic
+    from rdflib.namespace import SKOS
+
+    from termloom.editing import settings
+
+    path = "vocab/fleet/_ontology/Lorry.ttl"
+    payload = {"settings": settings(config, "local"), "files": {path: FOREIGN_ONTOLOGY}}
+    r = subprocess.run(["node", str(ROOT / "tests" / "js" / "ontology_roundtrip.mjs")], input=json.dumps(payload),
+                       capture_output=True, text=True, check=True)
+    result = json.loads(r.stdout)[path]
+    assert len(result) == 4
+    original = Graph().parse(data=FOREIGN_ONTOLOGY, format="turtle")
+    for subject, saved in result.items():
+        assert isomorphic(Graph().parse(data=saved["same"], format="turtle"), original), subject
+        changed = Graph().parse(data=saved["changed"], format="turtle")
+        expected = Graph().parse(data=FOREIGN_ONTOLOGY, format="turtle")
+        s = URIRef(subject)
+        first = sorted(o for o in expected.objects(s, SKOS.definition) if o.language == "en")[:1]
+        for o in first:
+            expected.remove((s, SKOS.definition, o))
+        expected.add((s, SKOS.definition, Literal("Changed in the editor.", lang="en")))
+        assert isomorphic(changed, expected), subject
+    kept = result["https://example.org/test/ontology/Lorry"]["kept"]
+    assert "is exactly: to:Vehicle and (has driver: at least 1)" in kept
+    assert "see also: https://en.wikipedia.org/wiki/Truck" in kept
+    lorry = result["https://example.org/test/ontology/Lorry"]
+    assert lorry["fixedRules"] == ["to:Vehicle or to:Person", "plate: XX-01"]  # read-only rules
+    assert any(k.startswith("identified by: ") for k in kept)
+    assert 'definition: "Another definition." (English)' in kept
+    driver = result["https://example.org/test/ontology/hasDriver"]["kept"]
+    assert "follows from: to:hasVehicle, then has driver" in driver
+    assert "nothing has it to itself" in driver and "other direction: the other direction of to:drives" in driver
+    assert "used for: to:Vehicle or Lorry" in driver  # only named classes are fields

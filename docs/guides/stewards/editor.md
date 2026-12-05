@@ -51,7 +51,18 @@ shows the module's classes as a tree and its properties as a list. They have for
   broader classes are listed below, because they apply too. Rules the form can't show, such as
   "only things that are not a truck", are shown in words and kept as they are.
 - **A property**: a *relationship* (it links to things of a class) or a *value* (text, a number, a
-  date, ...), which classes it is used for, and whether a thing has it at most once.
+  date, ...), which classes it is used for, and its characteristics: *at most one value*,
+  *identifies*, *passes along* (transitive), *both ways* (symmetric) and *never both ways*.
+
+Both have other names and a comment, besides the name and definition.
+
+**Files written elsewhere.** Ontologies made in Protégé or another tool often say more than the form
+has fields for: a full definition (`owl:equivalentClass` with an expression), keys, property chains,
+a second comment. The form lists those under **Also in the file**, in words, and saves them as they
+are; you can remove them, but change them in the file or in an ontology tool. Saving changes only what
+you changed. Names may be `rdfs:label` or, the SKOS way, `skos:prefLabel` with `skos:altLabel`; the
+editor keeps whichever the file uses. A problem that was already in the file, such as a reference to a
+class that isn't in the project, is shown as a warning and doesn't stop you from saving.
 
 On a term's form, **Model as a class** starts a class with the term's names and definitions. On a
 class, **+ Property** starts a property used for that class. Moving, deleting and undoing work as
