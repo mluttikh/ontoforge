@@ -47,6 +47,8 @@ def settings(config: Config, mode: str) -> dict:
 
 
 def module_files(config: Config) -> list[Path]:
+    """Every file in the module folders. The editor changes only term files, but reads the others too, for
+    instance to see that a class models a term."""
     files = []
     for m in config.modules:
         folder = config.root / m.path
@@ -87,13 +89,16 @@ class LocalEditor:
         self.cfg = config
 
     def resolve(self, rel: str) -> Path:
-        """Only .ttl files inside a module folder may be read or written."""
+        """Only term files may be read or written: .ttl files inside a module folder, but not the module's
+        own files and folders (_scheme.ttl, _ontology/)."""
+        from .config import reserved_name
+
         root = self.cfg.root.resolve()
         path = (root / rel).resolve()
-        folders = [(root / m.path).resolve() for m in self.cfg.modules]
-        if path.suffix != ".ttl" or not any(f in path.parents for f in folders):
-            raise EditError(403, f"Not a term file of this project: {rel}")
-        return path
+        for folder in ((root / m.path).resolve() for m in self.cfg.modules):
+            if path.suffix == ".ttl" and folder in path.parents and not reserved_name(path.relative_to(folder).parts[0]):
+                return path
+        raise EditError(403, f"Not a term file of this project: {rel}")
 
     def read(self, rel: str) -> dict:
         path = self.resolve(rel)
@@ -103,31 +108,60 @@ class LocalEditor:
         return {"exists": True, "text": data.decode("utf-8"), "sha": blob_sha(data)}
 
     def write(self, rel: str, text: str, sha: str | None) -> dict:
+        result = self.commit([{"path": rel, "text": text, "sha": sha}])
+        return {"sha": blob_sha(text.encode("utf-8")), "issues": result["issues"]}
+
+    def commit(self, changes: list[dict]) -> dict:
+        """Write and delete several files: all are checked first, so either all change or none does.
+        `text` None deletes the file; `sha` is what the file must be now (None: it must not exist)."""
         from .fmt import format_text
         from .project import load_project
         from .validate import validate
 
+        plan = []
+        for c in changes:
+            path, text, sha = self.resolve(c["path"]), c["text"], c.get("sha")
+            if sha is None and text is not None and path.parent.is_dir():
+                clash = next((p.name for p in path.parent.iterdir()
+                              if p.name != path.name and p.name.casefold() == path.name.casefold()), "")
+                if clash:
+                    raise EditError(409, f"There is already a file {clash} whose name differs only in "
+                                         "upper/lower case. Choose another identifier.")
+            current = path.read_bytes() if path.exists() else None
+            if (current is None) != (sha is None) or (current is not None and blob_sha(current) != sha):
+                raise EditError(409, "This term was changed outside the editor in the meantime. It has been "
+                                     "reloaded; please make your change again.")
+            if text is not None and text != self.original(c["path"]).get("text"):  # putting back is always fine
+                try:
+                    canonical = format_text(self.cfg, text)
+                except Exception as e:
+                    raise EditError(400, f"The editor produced Turtle that can't be read: {e}") from e
+                if canonical != text:  # the browser's formatter must agree with termloom fmt
+                    raise EditError(500, "The editor's Turtle differs from 'termloom fmt'. Please report this; "
+                                         "nothing was saved.")
+            plan.append((path, text))
+        folders = [(self.cfg.root / m.path).resolve() for m in self.cfg.modules]
+        for path, text in plan:
+            if text is None:
+                path.unlink(missing_ok=True)
+                parent = path.parent  # remove folders left empty (by-letter layout), not the module's own
+                while parent not in folders and parent.is_dir() and not any(parent.iterdir()):
+                    parent.rmdir()
+                    parent = parent.parent
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+        touched = {path.relative_to(self.cfg.root.resolve()).as_posix() for path, _ in plan}
+        return {"issues": [i.to_dict() for i in validate(load_project(self.cfg)) if i.file in touched]}
+
+    def original(self, rel: str) -> dict:
+        """The file as in Git's last commit (HEAD), the version before this editing session."""
         path = self.resolve(rel)
-        if sha is None and path.parent.is_dir():
-            clash = next((p.name for p in path.parent.iterdir() if p.name != path.name and p.name.casefold() == path.name.casefold()), "")
-            if clash:
-                raise EditError(409, f"There is already a file {clash} whose name differs only in "
-                                     "upper/lower case. Choose another identifier.")
-        current = path.read_bytes() if path.exists() else None
-        if (current is None) != (sha is None) or (current is not None and blob_sha(current) != sha):
-            raise EditError(409, "This term was changed outside the editor in the meantime. It has been reloaded; "
-                                 "please make your change again.")
-        try:
-            canonical = format_text(self.cfg, text)
-        except Exception as e:
-            raise EditError(400, f"The editor produced Turtle that can't be read: {e}") from e
-        if canonical != text:  # the browser's formatter must agree with termloom fmt
-            raise EditError(500, "The editor's Turtle differs from 'termloom fmt'. Please report this; nothing was saved.")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-        rel_posix = path.relative_to(self.cfg.root.resolve()).as_posix()
-        issues = [i.to_dict() for i in validate(load_project(self.cfg)) if i.file == rel_posix]
-        return {"sha": blob_sha(text.encode("utf-8")), "issues": issues}
+        r = subprocess.run(["git", "show", f"HEAD:./{path.relative_to(self.cfg.root.resolve()).as_posix()}"],
+                           cwd=self.cfg.root, capture_output=True)
+        if r.returncode != 0:
+            return {"exists": False}
+        return {"exists": True, "text": r.stdout.decode("utf-8")}
 
     def changes(self) -> list[dict]:
         folders = [m.path for m in self.cfg.modules]
@@ -194,6 +228,8 @@ def make_handler(editor: LocalEditor, port: int):
                     self.send_json(snapshot(editor.cfg))
                 elif p == "/edit/api/file":
                     self.send_json(editor.read(parse_qs(url.query).get("path", [""])[0]))
+                elif p == "/edit/api/original":
+                    self.send_json(editor.original(parse_qs(url.query).get("path", [""])[0]))
                 elif p == "/edit/api/changes":
                     self.send_json({"files": editor.changes()})
                 else:
@@ -212,6 +248,22 @@ def make_handler(editor: LocalEditor, port: int):
             except EditError as e:
                 self.send_json({"message": str(e)}, e.status)
             except (ValueError, KeyError) as e:
+                self.send_json({"message": f"Bad request: {e}"}, 400)
+
+        def do_POST(self):
+            if not self.guard(True):
+                return
+            if urlparse(self.path).path != "/edit/api/commit":
+                return self.send_json({"message": "Not found"}, 404)
+            try:
+                data = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+                changes = data["changes"]
+                if not isinstance(changes, list) or not changes:
+                    raise ValueError("no changes")
+                self.send_json(editor.commit(changes))
+            except EditError as e:
+                self.send_json({"message": str(e)}, e.status)
+            except (ValueError, KeyError, TypeError) as e:
                 self.send_json({"message": f"Bad request: {e}"}, 400)
 
         def static(self, p: str) -> None:

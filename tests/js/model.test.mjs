@@ -46,3 +46,65 @@ test("terms in a hand-written file with several terms are found, and new terms c
   const out = V.applyForm(V.files.get("vocab/fleet/roasts.ttl").triples, edit);
   assert.ok(out.some(([s, , o]) => s.v === BASE + "light-roast" && o.v === "Light roast"));
 });
+
+const two = { ...settings, statuses: { draft: "http://purl.org/adms/status/UnderDevelopment", approved: "http://purl.org/adms/status/Completed" },
+  modules: [{ id: "fleet", path: "vocab/fleet" }, { id: "yard", path: "vocab/yard", layout: "by-letter" }] };
+const withStatus = (id, label, status, extra = "") => term(id, label).replace(/ \.\n$/, ` ;\n    <http://www.w3.org/ns/adms#status> <${two.statuses[status]}>${extra} .\n`);
+const fileOf = (V, path) => ({ path, sha: "s1", ...V.files.get(path) });
+
+test("moving a term writes it in the other module's folder, with that module's scheme, and removes the old file", () => {
+  const V = new Vocabulary(two, { "vocab/fleet/pallet.ttl": term("pallet", "Pallet") });
+  const t = V.terms.get(BASE + "pallet");
+  const form = V.toForm(t.iri, V.files.get(t.path).triples, "fleet");
+  form.module = "yard";
+  assert.deepEqual(V.check(form, "pallet").filter((p) => p.level === "error"), []);
+  const changes = V.fileChanges(t, fileOf(V, t.path), form);
+  assert.deepEqual(changes.map((c) => [c.path, c.sha, c.text === null]), [["vocab/fleet/pallet.ttl", "s1", true], ["vocab/yard/p/pallet.ttl", null, false]]);
+  assert.match(changes[1].text, /skos:inScheme t:yard/);
+  assert.match(changes[1].text, /skos:topConceptOf t:yard/);
+  assert.doesNotMatch(changes[1].text, /t:fleet/);
+  assert.equal(Vocabulary.describe(V.toForm(t.iri, V.files.get(t.path).triples, "fleet"), form), "module");
+});
+
+test("a term moved out of a shared file leaves the other terms in it", () => {
+  const shared = term("light-roast", "Light roast") + "\n" + term("dark-roast", "Dark roast").split("\n\n")[1];
+  const V = new Vocabulary(two, { "vocab/fleet/roasts.ttl": shared, "vocab/yard/d/dark-roast.ttl": "" });
+  const t = V.terms.get(BASE + "light-roast");
+  const form = V.toForm(t.iri, V.files.get(t.path).triples, "fleet");
+  form.module = "yard";
+  const [old, moved] = V.fileChanges(t, fileOf(V, t.path), form);
+  assert.match(old.text, /t:dark-roast/);
+  assert.doesNotMatch(old.text, /light-roast/);
+  assert.equal(moved.path, "vocab/yard/l/light-roast.ttl");
+  const dark = V.terms.get(BASE + "dark-roast");
+  const darkForm = V.toForm(dark.iri, V.files.get(dark.path).triples, "fleet");
+  darkForm.module = "yard";
+  assert.match(V.check(darkForm, "dark-roast").find((p) => p.field === "module").message, /already exists in that module/);
+});
+
+test("only terms that were never approved, and that nothing refers to, can be deleted", () => {
+  const files = {
+    "vocab/fleet/pallet.ttl": withStatus("pallet", "Pallet", "approved"),
+    "vocab/fleet/crate.ttl": withStatus("crate", "Crate", "draft"),
+    "vocab/fleet/box.ttl": withStatus("box", "Box", "draft"),
+    "vocab/fleet/small-box.ttl": withStatus("small-box", "Small box", "draft", ` ;\n    skos:broader t:box`),
+  };
+  const V = new Vocabulary(two, files);
+  const official = Object.values(files);
+  assert.match(V.deletable(V.terms.get(BASE + "pallet"), official).reason, /approved in the official vocabulary.*deprecated/);
+  assert.match(V.deletable(V.terms.get(BASE + "box"), official).reason, /Other terms refer to "Box": Small box/);
+  assert.deepEqual(V.deletable(V.terms.get(BASE + "crate"), official), { ok: true, reason: "" });
+  // A term made a draft in this session is still approved in the official version.
+  assert.equal(V.deletable(V.terms.get(BASE + "pallet"), [files["vocab/fleet/pallet.ttl"]]).ok, false);
+  assert.deepEqual(V.deletion(V.terms.get(BASE + "crate"), fileOf(V, "vocab/fleet/crate.ttl")), [{ path: "vocab/fleet/crate.ttl", text: null, sha: "s1" }]);
+  assert.deepEqual([...V.termsIn(files["vocab/fleet/crate.ttl"])], [BASE + "crate"]);
+});
+
+test("a term whose broader term is in another module is a top term of its own module, as on the website", () => {
+  const V = new Vocabulary(two, {
+    "vocab/fleet/unit.ttl": term("unit", "Unit"),
+    "vocab/yard/p/parcel.ttl": term("parcel", "Parcel").replace("skos:inScheme t:fleet", "skos:inScheme t:yard ;\n    skos:broader t:unit"),
+  });
+  assert.deepEqual(V.roots("yard"), [BASE + "parcel"]);
+  assert.deepEqual(V.roots("fleet"), [BASE + "unit"]);
+});

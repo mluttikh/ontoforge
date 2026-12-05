@@ -103,10 +103,10 @@ export class Vocabulary {
     return [...iris].sort((a, b) => compareStrings(this.label(a).toLowerCase(), this.label(b).toLowerCase()));
   }
 
-  /** Top terms of a module: terms without a broader term inside the vocabulary. */
+  /** Top terms of a module: terms without a broader term in the same module (as on the website). */
   roots(moduleId) {
     const inModule = [...this.terms.values()].filter((t) => t.module === moduleId);
-    return this.sortByLabel(inModule.filter((t) => !t.broader.some((b) => this.terms.has(b))).map((t) => t.iri));
+    return this.sortByLabel(inModule.filter((t) => !t.broader.some((b) => this.terms.get(b)?.module === moduleId)).map((t) => t.iri));
   }
 
   childrenOf(iriValue) {
@@ -158,7 +158,7 @@ export class Vocabulary {
   toForm(iriValue, triples, moduleId) {
     const mine = triples.filter(([s]) => s.v === iriValue);
     const form = {
-      iri: iriValue, module: moduleId, labels: {}, synonyms: {}, definitions: {}, scopeNotes: {}, examples: {},
+      iri: iriValue, module: moduleId, home: moduleId, labels: {}, synonyms: {}, definitions: {}, scopeNotes: {}, examples: {},
       broader: [], related: [], status: "", replacedBy: "", links: [],
     };
     for (const [, p, o] of mine) {
@@ -185,11 +185,14 @@ export class Vocabulary {
     };
   }
 
-  /** The file's new triples after applying `form` to term `form.iri`; other triples are kept. */
+  /** The file's new triples after applying `form` to term `form.iri`; other triples are kept. A term that
+   * moves to another module (form.module differs from form.home) leaves its old module's skos:inScheme. */
   applyForm(triples, form) {
     const s = iri(form.iri);
     const scheme = this.s.baseIri + form.module;
-    const keep = triples.filter(([x, p]) => x.v !== form.iri || !MANAGED.has(p.v));
+    const oldScheme = form.home && form.home !== form.module ? this.s.baseIri + form.home : null;
+    const keep = triples.filter(([x, p, o]) => x.v !== form.iri ||
+      (!MANAGED.has(p.v) && !(oldScheme && p.v === SKOS("inScheme") && o.v === oldScheme)));
     const out = [...keep];
     const add = (p, o) => out.push([s, iri(p), o]);
     if (!keep.some(([x, p]) => x.v === form.iri && p.v === RDF_TYPE)) add(RDF_TYPE, iri(SKOS("Concept")));
@@ -212,6 +215,66 @@ export class Vocabulary {
     return out;
   }
 
+  /** The terms described in a file's text (an empty set for no text, or text the editor can't read). */
+  termsIn(text) {
+    if (!text) return new Set();
+    try {
+      return new Set(parse(text).triples.filter(([, p, o]) => p.v === RDF_TYPE && o.v === SKOS("Concept")).map(([s]) => s.v));
+    } catch (e) {
+      return new Set();
+    }
+  }
+
+  /** Statements in any file, about another resource, that point to `iriValue`: [{ subject, predicate, path }]. */
+  referencesTo(iriValue) {
+    const out = [];
+    for (const [path, f] of this.files) {
+      for (const [s, p, o] of f.triples) if (o.v === iriValue && s.v !== iriValue) out.push({ subject: s.v, predicate: p.v, path });
+    }
+    return out;
+  }
+
+  /** The file changes that save `form` (term `t`, read from `file`). A term that moves to another module
+   * gets a file there, and leaves its old file (deleted, or kept for the other terms in it). */
+  fileChanges(t, file, form) {
+    if (!form.home || form.home === form.module) {
+      return [{ path: file.path, text: this.write(this.applyForm(file.triples, form), file.prefixes), sha: file.sha }];
+    }
+    const mine = file.triples.filter(([s]) => s.v === t.iri);
+    const rest = file.triples.filter(([s]) => s.v !== t.iri);
+    return [
+      { path: file.path, text: rest.length ? this.write(rest, file.prefixes) : null, sha: file.sha },
+      { path: this.pathFor(form.module, t.id), text: this.write(this.applyForm(mine, form), file.prefixes), sha: null },
+    ];
+  }
+
+  /** Can term `t` be deleted? `officialTexts` are files of the official version (the term may be in any
+   * of them, or in none if it is new). Only terms that were never approved, and that no other term refers
+   * to, can be; others are deprecated instead. */
+  deletable(t, officialTexts) {
+    for (const text of officialTexts) {
+      if (!text.includes(t.id)) continue;
+      let triples;
+      try { triples = parse(text).triples; } catch (e) { continue; }
+      const status = triples.find(([s, p]) => s.v === t.iri && p.v === STATUS);
+      if (status && this.statusByIri[status[2].v] !== "draft") {
+        return { ok: false, reason: `"${this.label(t.iri)}" is ${this.statusByIri[status[2].v] || "published"} in the official vocabulary, and others may already use it. Set its status to deprecated (or withdrawn) instead.` };
+      }
+    }
+    const refs = this.referencesTo(t.iri).filter((r) => r.subject !== this.s.baseIri + t.module);
+    if (refs.length) {
+      const names = [...new Set(refs.map((r) => (this.terms.has(r.subject) ? this.label(r.subject) : r.subject)))];
+      return { ok: false, reason: `Other terms refer to "${this.label(t.iri)}": ${names.slice(0, 5).join(", ")}${names.length > 5 ? ", …" : ""}. Change those first.` };
+    }
+    return { ok: true, reason: "" };
+  }
+
+  /** The file change that deletes term `t` from `file`: the file goes, unless other terms are in it. */
+  deletion(t, file) {
+    const rest = file.triples.filter(([s]) => s.v !== t.iri);
+    return [{ path: file.path, text: rest.length ? this.write(rest, file.prefixes) : null, sha: file.sha }];
+  }
+
   /** Canonical Turtle for a file, as `termloom fmt` writes it. */
   write(triples, filePrefixes = {}) {
     return serialize(triples, prefixesFor(this.s.prefixes, filePrefixes), this.s.languages);
@@ -226,6 +289,11 @@ export class Vocabulary {
     const err = (field, message) => problems.push({ level: "error", field, message });
     const warn = (field, message) => problems.push({ level: "warning", field, message });
     if (!name) err("label", "Give the term a name.");
+    if (!form.isNew && form.home && form.module !== form.home) {
+      const path = this.pathFor(form.module, id).toLowerCase();
+      const taken = [...this.files.keys()].find((p) => p.toLowerCase() === path);
+      if (taken) err("module", `The file ${taken} already exists in that module. Ask an engineer to look at it before moving this term.`);
+    }
     if (form.isNew) {
       if ((id || "").startsWith("_")) err("id", "The identifier can't start with an underscore: names starting with _ are reserved for module files such as _scheme.ttl.");
       else if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id || "")) err("id", "The identifier may only contain letters, digits, dashes, dots and underscores.");
@@ -265,7 +333,8 @@ export class Vocabulary {
     const fields = [];
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const names = { labels: "name", synonyms: "synonyms", definitions: "definition", scopeNotes: "scope note", examples: "example",
-      broader: "broader term", related: "related terms", status: "status", replacedBy: "replacement", links: "links" };
+      broader: "broader term", related: "related terms", status: "status", replacedBy: "replacement", links: "links",
+      module: "module" };
     for (const [k, label] of Object.entries(names)) {
       if (!same(norm(before[k]), norm(after[k]))) fields.push(label);
     }

@@ -2,6 +2,9 @@
 //   start()                 -> { user, canWrite, note }
 //   read(path)              -> { text, sha } or null if the file doesn't exist
 //   write(path, text, sha, message) -> { sha, issues? }   (sha null: create; a stale sha is refused)
+//   commit(changes, message) -> { issues? }  several files in one commit (a move, a deletion, an undo);
+//                              changes: [{ path, text (null: delete), sha (what the file must be now) }]
+//   original(path)          -> { text } or null: the file in the official version (before this session)
 //   changes()               -> [{ path, status }]           files changed in this editing session
 //   overlay()               -> { path: text | null }       current versions of the changed files
 // GitHub only: submit(title, body), review() -> pull request info.
@@ -46,6 +49,15 @@ export class LocalBackend {
 
   async write(path, text, sha, message) {
     return this.call("PUT", "file", { path, text, sha, message });
+  }
+
+  async commit(changes, message) {
+    return this.call("POST", "commit", { changes, message });
+  }
+
+  async original(path) {
+    const r = await this.call("GET", "original?path=" + encodeURIComponent(path));
+    return r.exists ? { text: r.text } : null;
   }
 
   async changes() {
@@ -177,12 +189,19 @@ export class GitHubBackend {
 
   /** Commits made through GraphQL are signed by GitHub, so branch rules that require signed commits accept them. */
   async write(path, text, sha, message) {
+    await this.commit([{ path, text, sha }], message);
+    return { sha: await blobSha(text) };
+  }
+
+  async commit(changes, message) {
     await this.ensureBranch();
     for (let attempt = 0; attempt < 3; attempt++) {
       const head = (await this.api("GET", `git/ref/heads/${encodeURIComponent(this.branch)}`)).object.sha;
-      const current = await this.readAt(path, head);
-      if ((current ? current.sha : null) !== (sha || null)) {
-        throw new ConflictError("Someone else changed this term in the meantime. It has been reloaded; please make your change again.");
+      for (const c of changes) {
+        const current = await this.readAt(c.path, head);
+        if ((current ? current.sha : null) !== (c.sha || null)) {
+          throw new ConflictError("Someone else changed this term in the meantime. It has been reloaded; please make your change again.");
+        }
       }
       const r = await fetch(this.graphqlUrl(), {
         method: "POST",
@@ -193,17 +212,25 @@ export class GitHubBackend {
             branch: { repositoryNameWithOwner: this.gh.repo, branchName: this.branch },
             expectedHeadOid: head,
             message: { headline: message },
-            fileChanges: { additions: [{ path: this.repoPath(path), contents: toBase64(text) }] },
+            fileChanges: {
+              additions: changes.filter((c) => c.text !== null).map((c) => ({ path: this.repoPath(c.path), contents: toBase64(c.text) })),
+              deletions: changes.filter((c) => c.text === null).map((c) => ({ path: this.repoPath(c.path) })),
+            },
           } },
         }),
       });
       const result = await (await check(r, "Saving")).json();
-      if (!result.errors) return { sha: await blobSha(text) };
+      if (!result.errors) return {};
       const msg = result.errors.map((e) => e.message).join(" ");
       if (!/expected|head/i.test(msg)) throw new Error(`Saving failed: ${msg}`);
-      // The branch moved (a save from another tab); check the file again and retry.
+      // The branch moved (a save from another tab); check the files again and retry.
     }
     throw new Error("Saving failed: the branch keeps changing. Please reload the editor.");
+  }
+
+  async original(path) {
+    const file = await this.readAt(path, this.base);
+    return file ? { text: file.text } : null;
   }
 
   async readAt(path, ref) {

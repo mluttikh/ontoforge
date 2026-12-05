@@ -7,6 +7,9 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Added
 
+- **The editor** moves terms to another module (a *Module* field on the form), deletes terms that were
+  never approved, and undoes saved changes (*Undo* in *Your changes*). A move, a deletion and an undo
+  are each one commit. See [Use the editor](guides/stewards/editor.md).
 - **OWL classes and properties** next to the terms: `termloom add-class` (`--term` makes a class that
   models a term) and `add-property`, one file each in `<module>/_ontology/`. `validate` checks them in
   plain language; the website has a page for each, with rules in words and links to the terms they

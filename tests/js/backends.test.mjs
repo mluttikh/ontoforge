@@ -17,6 +17,7 @@ function fakeGitHub({ login = "ann", push = true } = {}) {
       if (gh.refs[branch] !== input.expectedHeadOid) return json({ errors: [{ message: "Expected branch to point to x" }] });
       const files = { ...gh.commits[gh.refs[branch]] };
       for (const a of input.fileChanges.additions) files[a.path] = Buffer.from(a.contents, "base64").toString("utf8");
+      for (const d of input.fileChanges.deletions || []) delete files[d.path];
       const oid = "c" + ++gh.n;
       gh.commits[oid] = files;
       gh.refs[branch] = oid;
@@ -56,7 +57,8 @@ function fakeGitHub({ login = "ann", push = true } = {}) {
     m = rest.match(/^\/compare\/(.*)\.\.\.(.*)$/);
     if (m) {
       const a = gh.commits[gh.refs[decodeURIComponent(m[1])]], b = gh.commits[gh.refs[decodeURIComponent(m[2])]];
-      return json({ files: Object.keys(b).filter((f) => a[f] !== b[f]).map((f) => ({ filename: f, status: f in a ? "modified" : "added" })) });
+      return json({ files: [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().filter((f) => a[f] !== b[f])
+        .map((f) => ({ filename: f, status: !(f in b) ? "removed" : f in a ? "modified" : "added" })) });
     }
     return json({ message: `unexpected ${method} ${path}` }, 500);
   };
@@ -117,4 +119,22 @@ test("read-only people are told so; Enterprise Server uses its own GraphQL addre
   assert.match(info.note, /write access/);
   assert.equal(b.graphqlUrl(), "https://git.acme.com/api/graphql");
   assert.equal(new GitHubBackend(settings("https://api.acme.ghe.com"), "t").graphqlUrl(), "https://api.acme.ghe.com/graphql");
+});
+
+test("a move is one commit that deletes one file and adds another; original() reads the official version", async () => {
+  const gh = fakeGitHub();
+  const b = new GitHubBackend(settings(), "t");
+  await b.start();
+  const a = await b.read("vocab/a.ttl");
+  await b.commit([{ path: "vocab/a.ttl", text: null, sha: a.sha }, { path: "vocab/x/a.ttl", text: "A\n", sha: null }], "Move");
+  const files = gh.commits[gh.refs[b.branch]];
+  assert.deepEqual(Object.keys(files), ["vocab/x/a.ttl"]);
+  assert.equal(gh.lastMessage, "Move");
+  assert.deepEqual(await b.changes(), [{ path: "vocab/a.ttl", status: "removed" }, { path: "vocab/x/a.ttl", status: "added" }]);
+  assert.deepEqual(await b.original("vocab/a.ttl"), { text: "A\n" });
+  assert.equal(await b.original("vocab/x/a.ttl"), null);
+  // Nothing is committed when one of the files changed in the meantime.
+  await assert.rejects(b.commit([{ path: "vocab/x/a.ttl", text: null, sha: "stale" }, { path: "vocab/b.ttl", text: "B\n", sha: null }], "x"), ConflictError);
+  assert.equal(gh.refs[b.branch], Object.keys(gh.commits).at(-1));
+  assert.ok(!("vocab/b.ttl" in gh.commits[gh.refs[b.branch]]));
 });

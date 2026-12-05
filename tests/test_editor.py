@@ -177,3 +177,42 @@ def test_browser_formatter_matches_termloom_fmt_for_classes_and_properties(confi
     result = run_js(config, files)["files"]
     for path, text in files.items():
         assert result[path]["text"] == format_text(config, text) == text, path
+
+
+def test_local_editor_moves_deletes_and_puts_back_in_one_go(local_server, config):
+    """A move is one commit of two files; nothing changes if one of them is stale; undo puts back the
+    version of Git's last commit."""
+    from termloom.editing import blob_sha
+
+    root, ok = config.root, {"X-Termloom": "1"}
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "start"], cwd=root, check=True)
+    old = "vocab/fleet/van.ttl"
+    text = (root / old).read_text()
+    sha = blob_sha(text.encode())
+    moved = "vocab/fleet/sub/van.ttl"
+    stale = [{"path": old, "text": None, "sha": "0" * 40}, {"path": moved, "text": text, "sha": None}]
+    assert call(local_server + "/edit/api/commit", "POST", {"changes": stale}, ok)[0] == 409
+    assert (root / old).exists() and not (root / moved).exists()  # nothing changed
+
+    status, result = call(local_server + "/edit/api/commit", "POST",
+                          {"changes": [{"path": old, "text": None, "sha": sha}, {"path": moved, "text": text, "sha": None}]}, ok)
+    assert status == 200, result
+    assert not (root / old).exists() and (root / moved).read_text() == text
+    status, changes = call(local_server + "/edit/api/changes")
+    assert sorted((c["path"], c["status"]) for c in changes["files"]) == [(moved, "added"), (old, "removed")]
+
+    # Undo: the official version comes back, the new file goes, and its empty folder too.
+    assert call(local_server + "/edit/api/original?path=" + old)[1] == {"exists": True, "text": text}
+    assert call(local_server + "/edit/api/original?path=" + moved)[1] == {"exists": False}
+    undo = [{"path": old, "text": text, "sha": None}, {"path": moved, "text": None, "sha": sha}]
+    assert call(local_server + "/edit/api/commit", "POST", {"changes": undo}, ok)[0] == 200
+    assert (root / old).read_text() == text and not (root / "vocab/fleet/sub").exists()
+    assert call(local_server + "/edit/api/changes")[1]["files"] == []
+
+    # Module files and other folders stay out of reach.
+    for path in ("vocab/fleet/_scheme.ttl", "vocab/fleet/_ontology/Truck.ttl", "shapes/vocabulary.ttl"):
+        assert call(local_server + "/edit/api/commit", "POST", {"changes": [{"path": path, "text": None, "sha": None}]}, ok)[0] == 403
+    assert call(local_server + "/edit/api/commit", "POST", {"changes": []}, ok)[0] == 400
+    assert call(local_server + "/edit/api/commit", "POST", {"changes": undo})[0] == 403  # no X-Termloom header

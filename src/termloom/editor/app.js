@@ -13,6 +13,7 @@ let V; // vocabulary
 let B = null; // backend, null while not signed in
 let canWrite = false;
 let changed = new Map(); // path -> status, files changed in this session
+let snapshotFiles = new Map(); // path -> text, the files as the editor started from them
 let module = "";
 let editor = null; // the open form: { form, original, file, id, dirty }
 let suppressHash = false;
@@ -61,6 +62,7 @@ async function main() {
   S = await (await fetch("settings.json", { cache: "no-store" })).json();
   const snapshot = await (await fetch("snapshot.json", { cache: "no-store" })).json();
   V = new Vocabulary(S, snapshot.files);
+  snapshotFiles = new Map(Object.entries(snapshot.files));
   document.title = `Editor · ${S.title}`;
   $("#ed-title").textContent = `${S.title} · Editor`;
   if (S.mode === "local") $("#ed-title").removeAttribute("href");
@@ -383,6 +385,9 @@ function renderForm() {
         field("Example", "", text("examples", lang, { long: true, rows: 2 })),
         field("Scope", "When to use it, and when not.", text("scopeNotes", lang, { long: true, rows: 2 })))),
     h("section", { class: "ed-section" }, h("h2", {}, "Place in the hierarchy"),
+      S.modules.length > 1 ? field("Module", form.isNew ? "" : "Moving a term keeps its identifier; its narrower terms stay where they are.",
+        h("select", { disabled: ro, name: "module", onchange: (e) => { form.module = e.target.value; markDirty(); } },
+          S.modules.map((m) => h("option", { value: m.id, selected: m.id === form.module }, m.title))), "module") : null,
       field("Broader term", "The more general term this one is a kind or part of. Leave empty for a top term.", picker(form, "broader", { ro }), "broader"),
       field("Related terms", "Terms in other branches that are closely connected.", picker(form, "related", { ro }), "related")),
     others.length ? h("section", { class: "ed-section" }, h("h2", {}, "Other languages"),
@@ -401,7 +406,8 @@ function renderForm() {
       : h("div", { class: "ed-actions" }, saveBtn,
         h("button", { class: "ed-btn", type: "button", onclick: discard }, form.isNew ? "Cancel" : "Undo changes"),
         form.isNew ? null : h("button", { class: "ed-btn", type: "button", onclick: () => go(`new=${form.module}&under=${encodeURIComponent(editor.id)}`) }, "+ Narrower term"),
-        status)));
+        status,
+        form.isNew ? null : h("button", { class: "ed-btn link danger", type: "button", onclick: askDelete }, "Delete term…"))));
   const hint = $(".ed-form .ed-hint:not(label .ed-hint)");
   hint.textContent = statusHelp[form.status] || "";
   updateFormState();
@@ -451,31 +457,38 @@ async function save() {
   const iriValue = isNew ? S.baseIri + id : form.iri;
   const path = isNew ? V.pathFor(form.module, id) : editor.file.path;
   const target = { ...form, iri: iriValue };
-  const text = V.write(V.applyForm(editor.file.triples, target), editor.file.prefixes);
+  const changes = isNew
+    ? [{ path, text: V.write(V.applyForm([], target), {}), sha: null }]
+    : V.fileChanges(V.terms.get(form.iri), editor.file, target);
   const name = form.labels[S.defaultLanguage] || id;
-  if (text === editor.file.text) {
+  if (changes.length === 1 && changes[0].text === editor.file.text) {
     editor.dirty = false;
     updateFormState();
     toast("Nothing to save.");
     return;
   }
-  const what = Vocabulary.describe(editor.original, form);
-  const message = isNew ? `Add term "${name}"` : `Change ${what || "details"} of "${name}"`;
+  const moved = !isNew && form.module !== form.home;
+  const moduleTitle = (S.modules.find((m) => m.id === form.module) || {}).title || form.module;
+  const what = Vocabulary.describe({ ...editor.original, module: form.module }, form);
+  const message = isNew ? `Add term "${name}"`
+    : moved ? `Move "${name}" to ${moduleTitle}${what ? ` and change ${what}` : ""}`
+    : `Change ${what || "details"} of "${name}"`;
   editor.saving = true;
   editor.saveBtn.disabled = true;
   editor.statusEl.textContent = "Saving…";
   try {
     if (isNew && B.kind === "local" && await B.read(path)) throw new ConflictError(`A file ${path} already exists.`);
-    const result = await B.write(path, text, isNew ? null : editor.file.sha, message);
-    V.setFile(path, text);
+    const result = await B.commit(changes, message);
+    for (const c of changes) V.setFile(c.path, c.text, false);
+    V.reindex();
     editor.dirty = false;
     editor.saving = false;
     await refreshChanges();
-    toast(isNew ? `Added "${name}".` : `Saved "${name}".`);
+    toast(isNew ? `Added "${name}".` : moved ? `Moved "${name}" to ${moduleTitle}.` : `Saved "${name}".`);
     if (result.issues && result.issues.length) {
       notice([`Saved, but the checks found ${result.issues.length} problem(s): `, h("ul", {}, result.issues.map((i) => h("li", {}, i.message)))], result.issues.some((i) => i.severity === "error"));
     } else notice("");
-    if (isNew) go(`term=${encodeURIComponent(id)}`);
+    if (isNew || moved) go(`term=${encodeURIComponent(id)}`);
     else await openTerm(iriValue);
   } catch (e) {
     editor.saving = false;
@@ -489,6 +502,56 @@ async function save() {
     editor.saveBtn.disabled = false;
     notice(`Could not save: ${e.message}`, true);
   }
+}
+
+// -- deleting a term ---------------------------------------------------------------------------------
+
+
+async function askDelete() {
+  if (!editor || editor.form.isNew) return;
+  if (editor.dirty) return notice("Save or undo your changes to this term first.", true);
+  const t = V.terms.get(editor.form.iri);
+  const name = V.label(t.iri);
+  const dlg = $("#ed-dialog");
+  const close = (text) => h("button", { class: "ed-btn", type: "button", onclick: () => dlg.close() }, text);
+  let verdict, original;
+  try {
+    // The official version: what the editor started from, and the file as the backend has it officially.
+    original = await B.original(t.path);
+    verdict = V.deletable(t, [...snapshotFiles.values(), ...(original ? [original.text] : [])]);
+  } catch (e) {
+    return notice(`Could not check the term: ${e.message}`, true);
+  }
+  if (!verdict.ok) {
+    dlg.replaceChildren(h("h2", {}, `"${name}" can't be deleted`), h("p", {}, verdict.reason),
+      h("p", { class: "small muted" }, "Only terms that were never approved, and that no other term refers to, can be deleted."),
+      h("div", { class: "ed-actions" }, close("Close")));
+  } else {
+    const del = h("button", { class: "ed-btn primary danger", type: "button", onclick: async () => {
+      del.disabled = true;
+      try {
+        const changes = V.deletion(t, editor.file);
+        await B.commit(changes, `Delete term "${name}"`);
+        for (const c of changes) V.setFile(c.path, c.text, false);
+        V.reindex();
+        dlg.close();
+        editor = null;
+        await refreshChanges();
+        toast(`Deleted "${name}".`);
+        go(`module=${t.module}`);
+      } catch (e) {
+        dlg.close();
+        notice(e instanceof ConflictError ? e.message : `Could not delete: ${e.message}`, true);
+        if (e instanceof ConflictError) openTerm(t.iri);
+      }
+    } }, "Delete");
+    dlg.replaceChildren(h("h2", {}, `Delete "${name}"?`),
+      h("p", {}, !original ? "It is new in your changes, so this removes it completely."
+        : B.kind === "github" ? "The term is removed in your changes. Until they are accepted, Undo in Your changes brings it back."
+        : "The term's file is removed from your project folder. Until you commit, Undo in Your changes brings it back."),
+      h("div", { class: "ed-actions" }, del, close("Cancel")));
+  }
+  if (!dlg.open) dlg.showModal();
 }
 
 // -- form widgets --------------------------------------------------------------------------------------
@@ -697,14 +760,30 @@ async function showChanges() {
   const dlg = $("#ed-dialog");
   await refreshChanges();
   const byPath = new Map([...V.terms.values()].map((t) => [t.path, t]));
-  const items = [...changed.entries()].map(([path, st]) => {
+  const fileId = (p) => p.split("/").pop().replace(/\.ttl$/, "");
+  const isRemoved = (st) => st === "removed" || st === "deleted";
+  // A moved term: its old file is removed and a file with the same name was added in another module.
+  const movedFrom = new Map();
+  for (const [path, st] of changed) {
     const t = byPath.get(path);
-    const label = t ? V.label(t.iri) : path;
-    return h("li", {}, t ? h("a", { href: `#term=${encodeURIComponent(t.id)}`, onclick: () => dlg.close() }, label) : label,
-      h("span", { class: "muted small" }, ` · ${st === "added" || st === "untracked" ? "new" : st === "removed" || st === "deleted" ? "removed" : "changed"}`));
+    if (t && !isRemoved(st)) {
+      const old = [...changed].find(([p, s]) => isRemoved(s) && p !== path && fileId(p) === t.id);
+      if (old) movedFrom.set(path, old[0]);
+    }
+  }
+  const hidden = new Set(movedFrom.values());
+  const items = [...changed.entries()].filter(([path]) => !hidden.has(path)).map(([path, st]) => {
+    const t = byPath.get(path);
+    const label = t ? V.label(t.iri) : fileId(path);
+    const from = movedFrom.has(path) ? V.moduleOfPath(movedFrom.get(path)) : null;
+    const kind = from ? `moved from ${from.title}` : st === "added" || st === "untracked" ? "new" : isRemoved(st) ? "deleted" : "changed";
+    const undoBtn = canWrite ? h("button", { class: "ed-btn link", type: "button", title: "Put back the official version",
+      onclick: async () => { undoBtn.disabled = true; await undo(path); } }, "Undo") : null;
+    return h("li", {}, t ? h("a", { href: `#term=${encodeURIComponent(t.id)}`, onclick: () => dlg.close() }, label) : h("span", {}, label),
+      h("span", { class: "muted small" }, ` · ${kind}`), undoBtn);
   });
   const close = h("button", { class: "ed-btn", type: "button", onclick: () => dlg.close() }, "Close");
-  const parts = [h("h2", {}, "Your changes"), items.length ? h("ul", {}, items) : h("p", { class: "muted" }, "No changes yet.")];
+  const parts = [h("h2", {}, "Your changes"), items.length ? h("ul", { class: "ed-changes" }, items) : h("p", { class: "muted" }, "No changes yet.")];
   if (B.kind === "local") {
     parts.push(h("p", { class: "small muted" }, "These changes are in your project folder. Commit them with Git and open a pull request, as usual."));
     parts.push(h("div", { class: "ed-actions" }, close));
@@ -742,6 +821,40 @@ async function showChanges() {
   } else parts.push(h("div", { class: "ed-actions" }, close));
   dlg.replaceChildren(...parts);
   if (!dlg.open) dlg.showModal();
+}
+
+/** Put back the official version of a changed file, and of the other changed files with the same terms
+ * (a moved term is in two: its old file and its new one), in one commit. */
+async function undo(path) {
+  try {
+    const files = new Map();
+    const load = async (p) => {
+      if (!files.has(p)) {
+        const [original, live] = await Promise.all([B.original(p), B.read(p)]);
+        files.set(p, { official: original ? original.text : null, live });
+      }
+      return files.get(p);
+    };
+    const termsOf = (f) => [...V.termsIn(f.official), ...V.termsIn(f.live && f.live.text)];
+    const terms = new Set(termsOf(await load(path)));
+    const paths = [path];
+    for (const p of changed.keys()) {
+      if (p !== path && termsOf(await load(p)).some((x) => terms.has(x))) paths.push(p);
+    }
+    const changes = paths.map((p) => ({ path: p, text: files.get(p).official, sha: files.get(p).live ? files.get(p).live.sha : null }))
+      .filter((c) => c.text !== null || c.sha !== null);
+    const names = [...terms].map((x) => (V.terms.has(x) ? V.label(x) : x.slice(S.baseIri.length))).join(", ") || path;
+    if (changes.length) await B.commit(changes, `Undo changes to ${names}`);
+    for (const c of changes) V.setFile(c.path, c.text, false);
+    V.reindex();
+    await refreshChanges();
+    toast(`Undid the changes to ${names}.`);
+    showChanges();
+    if (!isDirty()) route();
+  } catch (e) {
+    notice(`Could not undo: ${e.message}`, true);
+    showChanges();
+  }
 }
 
 main().catch((e) => {

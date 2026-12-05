@@ -11,6 +11,11 @@ body.ed { min-height: 100vh; display: flex; flex-direction: column; }
 .ed-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .ed-btn.danger { color: var(--bad); }
 .ed-btn.link { border: 0; background: none; color: var(--accent); padding: 4px 6px; }
+.ed-btn.link.danger { color: var(--bad); }
+.ed-btn.primary.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+.ed-actions .ed-btn.link.danger { margin-left: auto; }
+.ed-changes li { display: flex; gap: 8px; align-items: baseline; }
+.ed-changes li .ed-btn { margin-left: auto; }
 .ed-count { display: inline-block; min-width: 1.5em; padding: 0 5px; border-radius: 99px; background: var(--accent); color: #fff; font-size: 0.78rem; text-align: center; }
 .ed-notice { padding: 10px 20px; background: #fff7e0; border-bottom: 1px solid #f0d58a; font-size: 0.93rem; }
 .ed-notice.error { background: #fde7e5; border-color: #f3b8b2; color: var(--bad); }
