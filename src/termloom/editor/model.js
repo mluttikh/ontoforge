@@ -28,6 +28,30 @@ const MANAGED = new Set([
   STATUS, DEPRECATED, REPLACED_BY, ...Object.keys(LINK_KINDS),
 ]);
 
+/** The triples of `subject` and of the blank nodes it leads to (its restrictions, lists, ...): what moves
+ * with it to another file, as termloom's Python code does (bundle._closure). */
+export function closureOf(triples, subject) {
+  const bySubject = new Map();
+  for (const t of triples) {
+    const k = t[0].t + ":" + t[0].v;
+    if (!bySubject.has(k)) bySubject.set(k, []);
+    bySubject.get(k).push(t);
+  }
+  const out = [];
+  const seen = new Set();
+  const todo = [subject.t + ":" + subject.v];
+  while (todo.length) {
+    const k = todo.pop();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    for (const t of bySubject.get(k) || []) {
+      out.push(t);
+      if (t[2].t === "bnode") todo.push("bnode:" + t[2].v);
+    }
+  }
+  return out;
+}
+
 export function slugify(text) {
   return text.normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^\x00-\x7f]/g, "")
     .replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "term";
@@ -240,8 +264,8 @@ export class Vocabulary {
     if (!form.home || form.home === form.module) {
       return [{ path: file.path, text: this.write(this.applyForm(file.triples, form), file.prefixes), sha: file.sha }];
     }
-    const mine = file.triples.filter(([s]) => s.v === t.iri);
-    const rest = file.triples.filter(([s]) => s.v !== t.iri);
+    const mine = closureOf(file.triples, iri(t.iri));
+    const rest = file.triples.filter((x) => !mine.includes(x));
     return [
       { path: file.path, text: rest.length ? this.write(rest, file.prefixes) : null, sha: file.sha },
       { path: this.pathFor(form.module, t.id), text: this.write(this.applyForm(mine, form), file.prefixes), sha: null },
@@ -271,7 +295,8 @@ export class Vocabulary {
 
   /** The file change that deletes term `t` from `file`: the file goes, unless other terms are in it. */
   deletion(t, file) {
-    const rest = file.triples.filter(([s]) => s.v !== t.iri);
+    const mine = closureOf(file.triples, iri(t.iri));
+    const rest = file.triples.filter((x) => !mine.includes(x));
     return [{ path: file.path, text: rest.length ? this.write(rest, file.prefixes) : null, sha: file.sha }];
   }
 

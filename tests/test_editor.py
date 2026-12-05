@@ -28,11 +28,9 @@ def test_browser_formatter_matches_termloom_fmt(which, project_dir):
     files = {str(p.relative_to(root)): p.read_text(encoding="utf-8") for p in iter_ttl_files(root)}
     result = run_js(config, files)["files"]
     for path, text in files.items():
-        has_blank_nodes = any(isinstance(x, BNode) for t in Graph().parse(data=text, format="turtle") for x in t)
-        if has_blank_nodes:  # the editor leaves these alone: SHACL shapes, OWL restrictions
-            assert "blank nodes" in result[path].get("error", ""), path
-        else:
-            assert result[path]["text"] == format_text(config, text), path
+        assert result[path].get("text") == format_text(config, text), (path, result[path].get("error"))
+    assert any(isinstance(x, BNode) for text in files.values() for t in Graph().parse(data=text, format="turtle")
+               for x in t)  # blank nodes are part of the comparison
 
 
 def test_browser_edits_are_canonical(config):
@@ -57,10 +55,33 @@ def test_browser_edits_are_canonical(config):
     assert '"""two\nlines"""@nl' in out and "<https://example.org/test/has space>" in out
 
 
-def test_files_with_blank_nodes_are_refused(config, project_dir):
-    shapes = next(p for p in iter_ttl_files(project_dir) if "shapes" in p.parts)
-    result = run_js(config, {"shapes": shapes.read_text()})["files"]["shapes"]
-    assert "blank nodes" in result["error"]
+AWKWARD_BLANK_NODES = """
+@prefix ex: <https://example.org/test/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:A rdfs:subClassOf [ owl:onProperty ex:p ; owl:someValuesFrom [ owl:unionOf ( ex:B ex:C [ owl:complementOf ex:D ] ) ] ],
+    [ owl:onProperty ex:p ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass ex:B ],
+    [ owl:onProperty ex:q ; owl:hasValue "x"@en ], [], [ owl:onProperty ex:p ; owl:someValuesFrom ex:B ] ;
+  ex:list ( "a" 1 2.5 true ( ex:x ) ) , () ;
+  ex:shared _:s1 .
+ex:B ex:shared _:s1 .
+_:s1 ex:name "shared" ; ex:loop _:s2 .
+_:s2 ex:loop _:s1 .
+[] a owl:AllDisjointClasses ; owl:members ( ex:B ex:C ) .
+[ a owl:AllDisjointClasses ; owl:members ( ex:A ex:D ) ] .
+_:lonely ex:p [ ex:q [ ex:r "deep" ] ] .
+_:half rdf:first ex:x .
+"""
+
+
+def test_awkward_blank_nodes_are_written_like_termloom_fmt(config):
+    text = AWKWARD_BLANK_NODES.replace("@prefix ex:", "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n@prefix ex:")
+    expected = format_text(config, text)
+    result = run_js(config, {"awkward": text, "canonical": expected})["files"]
+    assert result["awkward"].get("text") == expected, result["awkward"].get("error")
+    assert result["canonical"].get("text") == expected
 
 
 def test_opening_and_saving_a_term_changes_nothing():

@@ -2,8 +2,9 @@
 // serializer that produces exactly the same bytes as termloom's Python formatter (src/termloom/turtle.py),
 // so files saved from the browser pass the format check. The two are tested against each other.
 //
-// Terms: { t: "iri", v } or { t: "lit", v, lang?, dt? }. A graph is a list of [subject, predicate, object].
-// Blank nodes are not supported: files with blank nodes (such as SHACL shapes) are read-only in the editor.
+// Terms: { t: "iri", v }, { t: "lit", v, lang?, dt? } or { t: "bnode", v }. A graph is a list of
+// [subject, predicate, object]. Blank nodes get ids that are unique in this page, so triples of different
+// files never share one by accident.
 
 export const NS = {
   rdf: "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
@@ -16,10 +17,16 @@ export const NS = {
   sh: "http://www.w3.org/ns/shacl#",
 };
 const RDF_TYPE = NS.rdf + "type";
+const RDF_FIRST = NS.rdf + "first";
+const RDF_REST = NS.rdf + "rest";
+const RDF_NIL = NS.rdf + "nil";
 const XSD = (n) => NS.xsd + n;
 
 export const iri = (v) => ({ t: "iri", v });
 export const lit = (v, lang = "", dt = "") => ({ t: "lit", v, ...(lang ? { lang } : {}), ...(dt ? { dt } : {}) });
+let bnodeCount = 0;
+/** A new blank node. */
+export const bnode = () => ({ t: "bnode", v: "g" + ++bnodeCount });
 
 export class TurtleError extends Error {}
 
@@ -30,6 +37,7 @@ const ESCAPES = { t: "\t", b: "\b", n: "\n", r: "\r", f: "\f", '"': '"', "'": "'
 export function parse(text) {
   const prefixes = {};
   const triples = [];
+  const labelled = new Map(); // _:label -> blank node
   let i = 0;
   const n = text.length;
 
@@ -102,8 +110,37 @@ export function parse(text) {
     skip();
     const c = text[i];
     if (c === "<") return iri(iriRef());
-    if (c === "[" || c === "(" || text.startsWith("_:", i)) {
-      throw new TurtleError("This file contains blank nodes, which the editor can't change.");
+    if (c === "[") {
+      i++;
+      const b = bnode();
+      skip();
+      if (text[i] !== "]") predicateObjects(b);
+      expect("]");
+      return b;
+    }
+    if (c === "(") {
+      i++;
+      const items = [];
+      for (;;) {
+        skip();
+        if (text[i] === ")") { i++; break; }
+        if (i >= n) fail("Unclosed (");
+        items.push(term(true));
+      }
+      if (!items.length) return iri(RDF_NIL);
+      const nodes = items.map(() => bnode());
+      nodes.forEach((node, k) => {
+        triples.push([node, iri(RDF_FIRST), items[k]]);
+        triples.push([node, iri(RDF_REST), k + 1 < nodes.length ? nodes[k + 1] : iri(RDF_NIL)]);
+      });
+      return nodes[0];
+    }
+    if (text.startsWith("_:", i)) {
+      const m = /^_:([A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?)/.exec(text.slice(i));
+      if (!m) fail("Bad blank node label");
+      i += m[0].length;
+      if (!labelled.has(m[1])) labelled.set(m[1], bnode());
+      return labelled.get(m[1]);
     }
     if (allowLiteral && (c === '"' || c === "'")) {
       const v = string();
@@ -151,7 +188,15 @@ export function parse(text) {
       continue;
     }
     if (/^(@base|BASE|base)\b/.test(text.slice(i))) fail("@base is not supported");
+    const anonymous = text[i] === "[";
     const s = term(false);
+    skip();
+    if (!(anonymous && text[i] === ".")) predicateObjects(s); // "[ ... ] ." needs no more
+    expect(".");
+  }
+  return { prefixes, triples: dedupe(triples) };
+
+  function predicateObjects(s) {
     for (;;) {
       skip();
       let p;
@@ -165,18 +210,18 @@ export function parse(text) {
       skip();
       if (text[i] === ";") {
         while (text[i] === ";") { i++; skip(); }
-        if (text[i] === ".") break;
+        if (text[i] === "." || text[i] === "]") return;
         continue;
       }
-      break;
+      return;
     }
-    expect(".");
   }
-  return { prefixes, triples: dedupe(triples) };
 }
 
 function key(term) {
-  return term.t === "iri" ? "<" + term.v : `"${term.v}"@${term.lang || ""}^${term.dt || ""}`;
+  if (term.t === "iri") return "<" + term.v;
+  if (term.t === "bnode") return "_:" + term.v;
+  return `"${term.v}"@${term.lang || ""}^${term.dt || ""}`;
 }
 
 export function termKey(term) {
@@ -243,12 +288,15 @@ function quote(lex) {
   return lex.includes("\n") ? '"""' + escape(lex, true) + '"""' : '"' + escape(lex, false) + '"';
 }
 
-/** Canonical Turtle for `triples`, using `prefixes` ({name: namespace}) and the project's `languages`. */
+/** Canonical Turtle for `triples`, using `prefixes` ({name: namespace}) and the project's `languages`.
+ * A port of termloom's Python writer (src/termloom/turtle.py), blank nodes included: the same graph gives
+ * the same bytes. Keep the two in step; tests/test_editor.py compares them on every file of the demo. */
 export function serialize(triples, prefixes, languages = []) {
   triples = dedupe(triples);
   if (!triples.length) return "";
   const pfx = Object.entries(prefixes).sort((a, b) => (b[1].length - a[1].length) || compareStrings(a[0], b[0]));
-  const used = new Set();
+  let used = new Set();
+  let labels = new Map(); // blank node id -> _:bN, for blank nodes that can't be written inline
   const langRank = new Map(languages.map((l, k) => [l, k]));
 
   const name = (v, record = true) => {
@@ -273,39 +321,101 @@ export function serialize(triples, prefixes, languages = []) {
     if (dt === XSD("decimal") && DECIMAL.test(lex)) return lex;
     return quote(lex) + "^^" + name(dt);
   };
+
+  const bySubject = new Map(); // key -> { term, preds: Map(predicate -> objects) }
+  const refs = new Map(); // blank node id -> times it is an object
+  for (const [s, p, o] of triples) {
+    if (s.t === "lit" || p.t !== "iri") throw new TurtleError("Only IRIs and blank nodes can be subjects, and only IRIs predicates.");
+    const k = key(s);
+    if (!bySubject.has(k)) bySubject.set(k, { term: s, preds: new Map() });
+    const preds = bySubject.get(k).preds;
+    if (!preds.has(p.v)) preds.set(p.v, []);
+    preds.get(p.v).push(o);
+    if (o.t === "bnode") refs.set(o.v, (refs.get(o.v) || 0) + 1);
+  }
+  const predsOf = (t) => (bySubject.get(key(t)) || { preds: new Map() }).preds;
+  const inlinable = (b) => refs.get(b.v) === 1;
+  const label = (b) => {
+    if (!labels.has(b.v)) labels.set(b.v, `_:b${labels.size}`);
+    return labels.get(b.v);
+  };
+  const saved = (fn) => {
+    const u = new Set(used), l = new Map(labels);
+    const out = fn();
+    used = u;
+    labels = l;
+    return out;
+  };
+
+  // The items, if `b` heads a well-formed RDF list that can be written inline as ( ... ).
+  const asList = (b) => {
+    const items = [];
+    const seen = new Set();
+    let node = b;
+    while (!(node.t === "iri" && node.v === RDF_NIL)) {
+      if (node.t !== "bnode" || seen.has(node.v)) return null;
+      seen.add(node.v);
+      const preds = predsOf(node);
+      const pairs = [...preds.entries()].flatMap(([p, os]) => os.map(() => p)).sort(compareStrings);
+      if (pairs.length !== 2 || pairs[0] !== RDF_FIRST || pairs[1] !== RDF_REST) return null;
+      if (node.v !== b.v && refs.get(node.v) !== 1) return null;
+      items.push(preds.get(RDF_FIRST)[0]);
+      node = preds.get(RDF_REST)[0];
+    }
+    return items;
+  };
+  const obj = (o, indent, stack) => {
+    if (o.t !== "bnode") return render(o);
+    if (stack.has(o.v) || !inlinable(o)) return label(o);
+    const inner = new Set(stack).add(o.v);
+    const items = asList(o);
+    if (items) return collection(items, indent, inner);
+    const body = predicateLines(o, indent + 1, inner);
+    if (!body.length) return "[]";
+    return "[\n" + body.join(" ;\n") + "\n" + INDENT.repeat(indent) + "]";
+  };
+  const collection = (items, indent, stack) => {
+    if (!items.length) return "()";
+    if (!items.some((x) => x.t === "bnode")) return "( " + items.map((x) => obj(x, indent, stack)).join(" ") + " )";
+    const pad = INDENT.repeat(indent + 1);
+    return "(\n" + items.map((x) => pad + obj(x, indent + 1, stack)).join("\n") + "\n" + INDENT.repeat(indent) + ")";
+  };
   const objectKey = (o, rendered) => {
     if (o.t === "iri") return [0, 0, rendered];
+    if (o.t === "bnode") return [2, 0, rendered];
     const lang = o.lang || "";
     return [1, langRank.has(lang) ? langRank.get(lang) : langRank.size, lang + "\x00" + rendered];
   };
-
-  const bySubject = new Map();
-  for (const [s, p, o] of triples) {
-    if (s.t !== "iri" || p.t !== "iri") throw new TurtleError("Only IRIs can be subjects and predicates.");
-    if (!bySubject.has(s.v)) bySubject.set(s.v, new Map());
-    const preds = bySubject.get(s.v);
-    if (!preds.has(p.v)) preds.set(p.v, []);
-    preds.get(p.v).push(o);
-  }
-  const subjectKey = (s) => {
-    const types = (bySubject.get(s).get(RDF_TYPE) || []).filter((o) => o.t === "iri").map((o) => o.v);
-    const rank = Math.min(9, ...types.map((t) => (HEADER_TYPES.has(t) ? HEADER_TYPES.get(t) : 9)));
-    return [rank, 0, s];
-  };
-  const blocks = [];
-  for (const s of [...bySubject.keys()].sort((a, b) => compareKeys(subjectKey(a), subjectKey(b)))) {
-    const preds = bySubject.get(s);
-    const pkey = (p) => [PRED_RANK.has(p) ? PRED_RANK.get(p) : PRED_RANK.size, name(p, false)];
+  // Sort on a stable rendering (indent 0, labels and prefixes as they are), then render in place.
+  const probe = (o, stack) => (o.t === "bnode" ? saved(() => obj(o, 0, stack)) : obj(o, 0, stack));
+  const pkey = (p) => [PRED_RANK.has(p) ? PRED_RANK.get(p) : PRED_RANK.size, name(p, false)];
+  const predicateLines = (s, indent, stack) => {
+    const pad = INDENT.repeat(indent);
+    const preds = predsOf(s);
     const lines = [];
     for (const p of [...preds.keys()].sort((a, b) => compareKeys(pkey(a), pkey(b)))) {
       const verb = p === RDF_TYPE ? "a" : name(p);
-      const objs = preds.get(p).map((o) => ({ o, r: render(o) }));
-      objs.sort((a, b) => compareKeys(objectKey(a.o, a.r), objectKey(b.o, b.r)));
-      const [first, ...rest] = objs.map((x) => x.r);
-      lines.push(INDENT + verb + " " + [first, ...rest.map((r) => INDENT + INDENT + r)].join(",\n"));
+      const keyed = preds.get(p).map((o) => ({ o, k: objectKey(o, probe(o, stack)) }));
+      keyed.sort((a, b) => compareKeys(a.k, b.k));
+      const first = obj(keyed[0].o, indent, stack);
+      const rest = keyed.slice(1).map((x) => pad + INDENT + obj(x.o, indent + 1, stack));
+      lines.push(pad + verb + " " + [first, ...rest].join(",\n"));
     }
-    blocks.push(name(s) + "\n" + lines.join(" ;\n") + " .\n");
-  }
+    return lines;
+  };
+  const subjectKey = (s) => {
+    const types = (predsOf(s).get(RDF_TYPE) || []).filter((o) => o.t === "iri").map((o) => o.v);
+    const rank = Math.min(9, ...types.map((t) => (HEADER_TYPES.has(t) ? HEADER_TYPES.get(t) : 9)));
+    if (s.t === "bnode") return [rank, 1, saved(() => predicateLines(s, 1, new Set([s.v])).join("\n"))];
+    return [rank, 0, s.v];
+  };
+
+  const top = [...bySubject.values()].map((x) => x.term).filter((s) => !(s.t === "bnode" && inlinable(s)));
+  const keyed = top.map((s) => ({ s, k: subjectKey(s) })).sort((a, b) => compareKeys(a.k, b.k));
+  const blocks = keyed.map(({ s }) => {
+    const head = s.t === "iri" ? name(s.v) : label(s);
+    return head + "\n" + predicateLines(s, 1, new Set([s.v])).join(" ;\n") + " .\n";
+  });
   const header = Object.entries(prefixes)
     .sort((a, b) => compareStrings(a[0], b[0]) || compareStrings(a[1], b[1]))
     .filter(([p]) => used.has(p))

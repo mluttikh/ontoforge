@@ -58,5 +58,5 @@ and push as usual.
 ## What the editor can't do
 
 Change module settings, or edit classes and properties of the [ontology](../engineers/ontology.md).
-Terms in files the editor can't show as a form, such as files with blank nodes, are read-only; so are
-SHACL rules.
+SHACL rules are read-only. Statements the form doesn't show, such as notes or blank nodes written by
+hand, are kept as they are when you save.
