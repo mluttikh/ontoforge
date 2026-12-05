@@ -1,0 +1,111 @@
+# termloom on company GitHub
+
+termloom works on every kind of GitHub a company may use, as long as **GitHub Pages** is available:
+
+| | Host to use in `ontology.yaml` |
+| --- | --- |
+| GitHub.com, including GitHub Enterprise Cloud (also with Enterprise Managed Users) | `github.com` |
+| GitHub Enterprise Cloud with data residency | `<company>.ghe.com` |
+| GitHub Enterprise Server (your own server) | the server's address, e.g. `github.example.com` |
+
+## Setting up
+
+```bash
+termloom init my-vocabulary --title "..." --base-iri https://data.example.com/def/ --prefix ex \
+    --repo data-office/vocabulary --host github.example.com
+# create the repository on that server and push the folder, then:
+gh auth login --hostname github.example.com   # once, if you haven't already
+termloom setup-github                         # labels, GitHub Pages, and the site's real address
+git commit -am "Set the site address" && git push
+```
+
+`setup-github` writes the site's address into `site.url`. On github.com a public site is at
+`https://<owner>.github.io/<repo>/`, but a **privately published** site gets a random address, and
+Enterprise Server uses `pages.<server>/...` or `<server>/pages/...`, so termloom asks GitHub instead
+of guessing.
+
+## Who can see the website
+
+| | Public site | Private site |
+| --- | --- | --- |
+| Enterprise Cloud | if the organisation allows it | everyone with read access to the repository; with an *internal* repository that is everyone in the enterprise |
+| Enterprise Managed Users, data residency | not possible | always private, enterprise members only |
+| Enterprise Server | only if the admin makes Pages public for the whole server | everyone who can sign in |
+
+With a private site, people need a GitHub account (in a company, usually a licence) to read the
+vocabulary. Those people can also use the feedback buttons directly; the feedback bot is mainly
+useful for public sites.
+
+## Branch rules (rulesets)
+
+Companies often apply rules to *all* branches. Inside GitHub Actions, termloom publishes the website
+through the GitHub API: commits are **signed by GitHub** and the `gh-pages` branch only moves
+forward. So these common rules are fine:
+
+- block force pushes
+- require signed commits
+- require linear history
+
+These rules on `gh-pages` make automated publishing impossible:
+
+- require a pull request before merging
+- restrict updates / restrict who can push
+
+Then either ask for `gh-pages` to be excluded from that ruleset, or set
+`site.publishing: actions` in `ontology.yaml` and run `termloom setup-github` again. GitHub's own
+Pages deployment then publishes the official site; pull requests get no preview website (the change
+summary comment still works).
+
+## GitHub Actions
+
+**Actions policy.** The workflows only use GitHub's own actions: `actions/checkout`,
+`actions/setup-python`, and for `site.publishing: actions` also `actions/upload-pages-artifact` and
+`actions/deploy-pages`. They are allowed under the strictest common policy ("allow actions created by
+GitHub"). Enterprise Server includes them; if they are missing or outdated, the admin can update them
+with `actions-sync` or GitHub Connect.
+
+**No GitHub CLI needed.** Workflows talk to the API through termloom itself, using the workflow's
+own `GITHUB_API_URL` and `GITHUB_TOKEN`, so they work unchanged on every host. The permissions each
+workflow needs are declared in the workflow, so a read-only default for `GITHUB_TOKEN` is fine.
+
+**Company settings** are repository or organisation *variables* (Settings → Secrets and variables →
+Actions → Variables); no workflow file needs editing:
+
+| Variable | Use | Example |
+| --- | --- | --- |
+| `TERMLOOM_SPEC` | what to install; pin a version | `termloom==0.2.0` |
+| `PIP_INDEX_URL` | internal package index (Artifactory, Nexus, ...) | `https://artifactory.example.com/api/pypi/pypi/simple` |
+| `TERMLOOM_RUNS_ON` | runner, as JSON | `["self-hosted", "linux"]` |
+| `TERMLOOM_SETUP_PYTHON` | `false` on runners that already have Python 3.11+ | `false` |
+
+**Self-hosted runners** need bash, git and Python 3.11+ with `venv`. Runners without internet
+access can't use `actions/setup-python` unless the admin has filled the runner's tool cache; set
+`TERMLOOM_SETUP_PYTHON` to `false` and install Python on the runner instead. Behind a proxy, the usual
+`HTTPS_PROXY` and `NO_PROXY` variables work; for a company certificate authority set `SSL_CERT_FILE`
+and `PIP_CERT` on the runner.
+
+**IP allow lists.** If the enterprise restricts access by IP address, GitHub's standard hosted
+runners can't reach the repository. Use self-hosted runners or larger runners with static IP
+addresses, and set `TERMLOOM_RUNS_ON`.
+
+**Pull requests from forks** get the checks but no preview, because their workflows may not write
+to the repository. Within a company, contributors normally work on branches, where previews work.
+
+## The feedback bot
+
+Set `GITHUB_API_URL` in `feedback-bot/wrangler.toml` (`termloom init --host` does this) and
+`ALLOWED_ORIGINS` to the origin of `site.url`. Many companies restrict personal access tokens
+(fine-grained tokens need approval by default; some block them) and IP allow lists also apply to the
+bot. Check with the GitHub administrators before deploying it; support for logging in as a GitHub App
+is planned.
+
+## Checklist for the GitHub administrators
+
+- GitHub Pages is enabled for the organisation, with the visibility you need.
+- Rulesets that cover all branches don't require pull requests for `gh-pages` (or use
+  `site.publishing: actions`).
+- GitHub's own actions are allowed (and, on Enterprise Server, available).
+- Runners: GitHub-hosted, or self-hosted with bash, git and Python 3.11+; with an IP allow list,
+  runners whose addresses are on the list.
+- If installing from the internet is blocked: termloom in the internal package index, and
+  `PIP_INDEX_URL` and `TERMLOOM_SPEC` set as organisation variables.

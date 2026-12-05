@@ -27,7 +27,11 @@ termloom serve                  # build the website and open it locally
 2. Run `termloom setup-github` (needs the GitHub CLI `gh`, logged in). It creates the labels the
    feedback forms use and serves GitHub Pages from the `gh-pages` branch, where the workflows put
    the website and a preview of every pull request.
-3. Set `site.url` in `ontology.yaml` to the published address, e.g. `https://<owner>.github.io/<repo>/`.
+3. Commit the change to `ontology.yaml`: `setup-github` stores the website's address in `site.url`.
+
+On company GitHub (Enterprise Cloud, `ghe.com` or your own server) see
+<https://github.com/mluttikh/termloom/blob/main/docs/company-github.md>: which branch rules work,
+runner and package settings, and a checklist for the GitHub administrators.
 
 Every change goes through a pull request. The checks format, validate and summarise the change in
 plain language, and a preview website shows the proposal to reviewers; merging publishes the website. See `AGENTS.md` for the conventions.
