@@ -1,0 +1,129 @@
+# Build an ontology on top of the vocabulary
+
+When a module's terms are agreed, you can describe the things they stand for: which kinds of things
+exist, what they have, and how they relate. That is an ontology of OWL classes and properties.
+termloom keeps it next to the terms, in the same repository, checks it in plain language and shows it
+on the website. Read [Terms and classes](../../concepts/terms-and-classes.md) first for how the two fit
+together.
+
+This guide continues the roastery project from the [tutorial](../../getting-started/tutorial/1-create.md).
+
+## Add classes for your terms
+
+A class usually models a term. `--term` gives the class the term's names (in every language) and
+definition, and a link to the term:
+
+<!-- test -->
+```bash
+termloom add-class --module beans --term coffee-bean --status approved
+termloom add-class --module beans --term green-bean --subclass-of "Coffee bean"
+termloom add-class --module beans --term roasted-bean --subclass-of "Coffee bean"
+```
+
+Each class gets its own file, `vocab/beans/_ontology/CoffeeBean.ttl` and so on, and an identifier in
+the ontology's namespace: `https://data.example.com/def/ontology/CoffeeBean`. Class ids are made from
+the name in the usual OWL style (`CoffeeBean`); give `--id` to choose another.
+
+A class doesn't need a term. `--subclass-of` takes a class of this ontology (by name or id) or of
+another one (`schema:Place`, or a full IRI):
+
+<!-- test -->
+```bash
+termloom add-class --module beans --label "Growing region" \
+    --definition "An area where coffee is grown, such as a country or a valley." --subclass-of schema:Place
+```
+
+## Add properties
+
+A property links things (an *object property*: a bean is grown in a region) or holds a value (a
+*datatype property*: a roasted bean has a roast date). termloom picks the kind from the range:
+
+<!-- test -->
+```bash
+termloom add-property --module beans --label "grown in" --domain "Coffee bean" --range "Growing region" \
+    --definition "The region where the beans were grown."
+termloom add-property --module beans --label "roast date" --domain "Roasted bean" --range date \
+    --definition "The day the beans were roasted."
+termloom validate
+```
+
+Ranges in words are `text`, `number`, `whole number`, `yes/no`, `date`, `date and time`, `time`,
+`duration`, `link` and `language text`; anything else is a class, or an `xsd:` datatype. Mistakes are
+refused before anything is written, such as a datatype property whose range is a class:
+
+<!-- test: fails -->
+```bash
+termloom add-property --module beans --label "origin" --kind datatype --range "Growing region"
+```
+
+See [`add-class`](../../reference/commands.md#add-class) and
+[`add-property`](../../reference/commands.md#add-property) for every option.
+
+## Add rules
+
+Rules (OWL restrictions) say what every member of a class has, for example that every roasted bean has
+exactly one roast date. termloom doesn't have commands for them: write them in the class's file, or in
+Protégé (below). In `vocab/beans/_ontology/RoastedBean.ttl`:
+
+```turtle
+rsto:RoastedBean
+    a owl:Class ;
+    rdfs:subClassOf rsto:CoffeeBean,
+        [ a owl:Restriction ;
+          owl:onProperty rsto:roastDate ;
+          owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
+    ...
+```
+
+Run `termloom fmt` afterwards. The website and the pull-request summary put rules in words: *roast
+date: exactly 1*. Axioms about several classes at once, such as `owl:AllDisjointClasses`, go in the
+module's `_ontology.ttl`.
+
+## Check it
+
+`termloom validate` checks the ontology along with the terms: every class and property needs a name,
+a module (`rdfs:isDefinedBy`) and preferably a definition; references to classes, properties and terms
+must exist; ranges must fit the kind of property; subclass links can't form a loop. See
+[Validation rules](../../reference/validation-rules.md) for the full list.
+
+## On the website
+
+`termloom build` makes a page for every class and property. A class page shows what it is a kind
+of, its kinds, its rules in words, its properties (including those it inherits) and the term it
+models; the term's page links back. Module pages list the classes as a tree, and the Turtle download
+includes the ontology with its `owl:Ontology` header.
+
+Visitors can comment on classes and suggest changes, like on terms. The feedback goes to the module's
+steward. If you use the [feedback bot](../admins/feedback-bot.md) and changed `ontology.iri`, set
+`ONTOLOGY_IRI` in its `wrangler.toml` too.
+
+## In Protégé
+
+[`merge` and `split`](protege.md) include the ontology: `merge` adds the `owl:Ontology` header (made
+from `ontology` in `ontology.yaml`, with your `imports`), and `split` puts new classes and properties
+in `_ontology/` and leaves the header out again.
+
+## Settings
+
+```yaml
+ontology:
+  iri: https://data.example.com/def/ontology/   # default: base_iri + "ontology/"
+  prefix: rsto                                  # default: prefix + "o"
+  title: Roastery ontology                      # default: the title + " ontology"
+  imports: [https://schema.org/]                # owl:imports in the header
+```
+
+Choose `iri` once, before you publish: like term identifiers, class identifiers are permanent.
+See [Settings](../../reference/settings.md).
+
+## Who looks after what
+
+The ontology lives in the `_ontology/` folders, so a `CODEOWNERS` file can ask ontology engineers to
+review changes there while stewards keep reviewing the terms:
+
+```text
+/vocab/*/_ontology/   @acme/ontology-engineers
+/vocab/*/_ontology.ttl @acme/ontology-engineers
+```
+
+The editor on the website edits terms only.

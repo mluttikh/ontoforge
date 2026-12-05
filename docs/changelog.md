@@ -7,6 +7,14 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Added
 
+- **OWL classes and properties** next to the terms: `termloom add-class` (`--term` makes a class that
+  models a term) and `add-property`, one file each in `<module>/_ontology/`. `validate` checks them in
+  plain language; the website has a page for each, with rules in words and links to the terms they
+  model; the pull-request summary, `tidy`, `merge` and `split` handle them; feedback on them reaches
+  the steward. New setting `ontology` (namespace, prefix, title, imports). See
+  [Build an ontology](guides/engineers/ontology.md) and [Terms and classes](concepts/terms-and-classes.md).
+  The feedback bot accepts classes and properties: redeploy it, and set `ONTOLOGY_IRI` if you changed
+  `ontology.iri`.
 - **`termloom tidy`** puts hand-written files in the standard [file structure](concepts/file-structure.md):
   every term in its own file, every module's scheme in `_scheme.ttl`. Optional; `--check` for CI.
 - **Documentation website** (this site), with a tutorial that is tested on every change and reference
@@ -31,6 +39,6 @@ termloom is in early development. It has no releases yet: install it from the `m
   `termloom layout` leaves such files where they are instead of treating them as one term.
 - New term identifiers can't start with `_` or contain `/`: names starting with `_` in a module folder
   are reserved for module-level files and folders (`_scheme.ttl`; for OWL later `_ontology.ttl` and
-  `_ontology/`). See [Towards a full ontology](concepts/file-structure.md#towards-a-full-ontology).
+  `_ontology/`). See [Classes and properties](concepts/file-structure.md#classes-and-properties).
 - `termloom diff` outside a Git repository explains what to do instead of showing a traceback.
 - Every command option has a help text.

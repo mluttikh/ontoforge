@@ -101,10 +101,13 @@ def _normalise(config: Config, g: Graph, result: SplitResult) -> Graph:
     for scheme, c in list(g.subject_objects(SKOS.hasTopConcept)):
         g.remove((scheme, SKOS.hasTopConcept, c))
         g.add((c, SKOS.topConceptOf, scheme))
-    n = len(list(g.triples((None, RDF.type, OWL.NamedIndividual))))
-    if n:
-        g.remove((None, RDF.type, OWL.NamedIndividual))
-        result.ignored.append(f"{n} 'owl:NamedIndividual' types")
+    # Protégé declares SKOS concepts and schemes as individuals; termloom's files don't say so.
+    skos_things = {s for t in (SKOS.Concept, SKOS.ConceptScheme) for s in g.subjects(RDF.type, t)}
+    individuals = [s for s in g.subjects(RDF.type, OWL.NamedIndividual) if s in skos_things]
+    for s in individuals:
+        g.remove((s, RDF.type, OWL.NamedIndividual))
+    if individuals:
+        result.ignored.append(f"{len(individuals)} 'owl:NamedIndividual' types")
     for s in sorted(set(g.subjects(RDF.type, OWL.Ontology)), key=str):
         result.ignored.append(f"the ontology header {s}")
         g.remove((s, None, None))

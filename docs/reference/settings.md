@@ -115,7 +115,7 @@ modules:
   - id: shipping
     title: Shipping
     path: vocab/shipping
-    stage: thesaurus
+    stage: ontology
     steward: "@mluttikh"
   - id: warehousing
     title: Warehousing

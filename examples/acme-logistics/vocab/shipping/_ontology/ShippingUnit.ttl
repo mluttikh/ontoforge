@@ -1,0 +1,18 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix acmeo: <https://example.org/acme/def/ontology/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acmeo:ShippingUnit
+    a owl:Class ;
+    rdfs:label "Shipping unit"@en,
+        "Verzendeenheid"@nl ;
+    skos:definition "A physical unit in which goods are handled and transported as one piece."@en,
+        "Een fysieke eenheid waarin goederen als één geheel worden behandeld en vervoerd."@nl ;
+    adms:status admsstatus:Completed ;
+    dcterms:subject acme:shipping-unit ;
+    rdfs:isDefinedBy acme:shipping .

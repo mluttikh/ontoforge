@@ -1,0 +1,19 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix acmeo: <https://example.org/acme/def/ontology/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acmeo:Carrier
+    a owl:Class ;
+    rdfs:label "Carrier"@en,
+        "Vervoerder"@nl ;
+    skos:definition "A company that physically transports shipments on our behalf."@en,
+        "Een bedrijf dat namens ons zendingen fysiek vervoert."@nl ;
+    rdfs:subClassOf acmeo:Party ;
+    adms:status admsstatus:Completed ;
+    dcterms:subject acme:carrier ;
+    rdfs:isDefinedBy acme:shipping .

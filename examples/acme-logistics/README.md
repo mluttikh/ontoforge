@@ -4,6 +4,7 @@ Shared terms for shipping and warehousing at Acme Logistics, a fictional company
 
 This repository is the single source of truth for the vocabulary. It is stored as Turtle (RDF)
 files, one term per file, and published as a website where anyone can browse it and give feedback.
+The Shipping module also has an ontology: OWL classes and properties in `vocab/shipping/_ontology/`.
 
 ## For domain experts
 
@@ -21,6 +22,7 @@ pip install "termloom @ git+https://github.com/mluttikh/termloom"
 termloom add-module <id> --title "Title" --steward @github-user
 termloom add --module <id> --label "Term" --definition "..."
 termloom import-csv glossary.csv --module <id>
+termloom add-class --module <id> --term <term id>   # a class that models a term
 termloom fmt && termloom validate
 termloom serve                  # build the website and open it locally
 termloom edit                   # open the editor; changes are saved to the files here

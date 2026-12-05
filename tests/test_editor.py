@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from rdflib import BNode, Graph
 
 from termloom.config import load_config
 from termloom.fmt import format_text
@@ -26,14 +27,12 @@ def test_browser_formatter_matches_termloom_fmt(which, project_dir):
     config = load_config(root)
     files = {str(p.relative_to(root)): p.read_text(encoding="utf-8") for p in iter_ttl_files(root)}
     result = run_js(config, files)["files"]
-    editable = 0
     for path, text in files.items():
-        if "error" in result[path]:
-            assert "blank nodes" in result[path]["error"], (path, result[path]["error"])
-            continue
-        editable += 1
-        assert result[path]["text"] == format_text(config, text), path
-    assert editable >= len(files) - 2
+        has_blank_nodes = any(isinstance(x, BNode) for t in Graph().parse(data=text, format="turtle") for x in t)
+        if has_blank_nodes:  # the editor leaves these alone: SHACL shapes, OWL restrictions
+            assert "blank nodes" in result[path].get("error", ""), path
+        else:
+            assert result[path]["text"] == format_text(config, text), path
 
 
 def test_browser_edits_are_canonical(config):

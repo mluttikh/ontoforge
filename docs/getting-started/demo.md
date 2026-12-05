@@ -2,6 +2,8 @@
 
 The demo is the vocabulary of **Acme Logistics**, a fictional company: 39 terms about shipping,
 warehousing and the fleet, in English and Dutch, with stewards, a review campaign and real feedback.
+The Shipping module has also grown into an ontology: classes such as
+[Shipment](https://mluttikh.github.io/acme-logistics-demo/o/Shipment.html), with properties and rules.
 
 - **Website:** <https://mluttikh.github.io/acme-logistics-demo/>. Browse the tree, open a term and
   try the buttons. The editor is at [`/edit/`](https://mluttikh.github.io/acme-logistics-demo/edit/).
@@ -27,6 +29,8 @@ uv run termloom edit         # the editor, saving into the files
 Things to try:
 
 - Open `vocab/warehousing/picking.ttl`: this is a whole term.
+- Open `vocab/shipping/_ontology/Shipment.ttl`: a class, with rules, that models the term
+  `vocab/shipping/shipment.ttl`.
 - Remove the definition from a term and run `termloom validate`.
 - Run `termloom edit picking`, change the definition, and see the file change with `git diff`.
 

@@ -1,0 +1,36 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix acmeo: <https://example.org/acme/def/ontology/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+acmeo:Shipment
+    a owl:Class ;
+    rdfs:label "Shipment"@en,
+        "Zending"@nl ;
+    skos:definition "A collection of goods transported together from one shipper to one consignee under a single transport contract."@en,
+        "Een verzameling goederen die samen worden vervoerd van één verzender naar één ontvanger onder één vervoerscontract."@nl ;
+    rdfs:subClassOf [
+        a owl:Restriction ;
+        owl:onClass acmeo:Consignee ;
+        owl:onProperty acmeo:hasConsignee ;
+        owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger
+    ],
+        [
+            a owl:Restriction ;
+            owl:onClass acmeo:Shipper ;
+            owl:onProperty acmeo:hasShipper ;
+            owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger
+        ],
+        [
+            a owl:Restriction ;
+            owl:onProperty acmeo:containsUnit ;
+            owl:someValuesFrom acmeo:ShippingUnit
+        ] ;
+    adms:status admsstatus:Completed ;
+    dcterms:subject acme:shipment ;
+    rdfs:isDefinedBy acme:shipping .

@@ -51,7 +51,8 @@ def _tested_blocks(page: Path):
 def test_tutorial_commands_work(tmp_path):
     import os
 
-    pages = sorted((ROOT / "docs/getting-started/tutorial").glob("[12]-*.md"))
+    pages = [*sorted((ROOT / "docs/getting-started/tutorial").glob("[12]-*.md")),
+             ROOT / "docs/guides/engineers/ontology.md"]  # continues the tutorial's project
     script = ["set -e"]
     for page in pages:
         blocks = _tested_blocks(page)

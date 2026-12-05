@@ -4,7 +4,7 @@ Tools like [Protégé](https://protege.stanford.edu/), TopBraid and VocBench edi
 folder of term files. `merge` makes that file, and `split` puts your changes back.
 
 ```bash
-termloom merge -o ~/beans.ttl --module beans        # all terms of the module in one file
+termloom merge -o ~/beans.ttl --module beans        # the module's terms, classes and properties in one file
 # ... open ~/beans.ttl in the tool, edit, save as Turtle or RDF/XML ...
 termloom split ~/beans.ttl --module beans --dry-run  # what would change
 termloom split ~/beans.ttl --module beans            # write the changed terms
@@ -16,15 +16,18 @@ Leave out `--module` to merge every module. Commit the result and open a pull re
 ## What `split` does
 
 - It rewrites only the terms that changed; files of unchanged terms are left alone, byte for byte.
-- A new term gets its own file, in the module of its `skos:inScheme`.
+- A new term gets its own file, in the module of its `skos:inScheme`. A new class or property goes
+  to `_ontology/<Id>.ttl` of the module of its `rdfs:isDefinedBy`, and a new axiom about several
+  classes to the module's `_ontology.ttl`. See [Build an ontology](ontology.md).
 - `skos:narrower` links become `skos:broader` on the narrower term, because termloom
   [stores only broader links](../../concepts/one-term-per-file.md#only-broader-links-are-stored).
-- What the tool adds by itself is left out: an ontology header, `owl:NamedIndividual`, declarations of
-  SKOS's own properties.
+- What the tool adds by itself is left out: the ontology header (`merge` adds one made from
+  `ontology.yaml`, so the tool shows the right IRI and imports), `owl:NamedIndividual` on terms,
+  declarations of SKOS's own properties.
 - Terms you removed in the tool keep their file, unless you pass `--allow-delete`. Approved terms are
   better deprecated than deleted: see [Statuses](../../concepts/statuses.md).
-- If anything can't be placed (a term without a module, a term outside the base IRI), it changes
-  nothing and says why.
+- If anything can't be placed (a term or class without a module, a term outside the base IRI), it
+  changes nothing and says why.
 
 `split` reads Turtle (`.ttl`), RDF/XML (`.owl`, `.rdf`), N-Triples (`.nt`) and JSON-LD (`.jsonld`).
 

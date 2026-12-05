@@ -9,8 +9,11 @@ Configuration is in `ontology.yaml`; the published website is generated from the
 - `vocab/<module>/<id>.ttl`: **one term per file**. The file name is the term's id. A module with
   `layout: by-letter` in `ontology.yaml` keeps its terms in `vocab/<module>/<first letter>/<id>.ttl`;
   `termloom add` puts new terms in the right place, and `termloom validate` warns about misplaced files.
-  Names starting with `_` directly in a module folder are module-level (`_scheme.ttl`; for OWL later
-  `_ontology.ttl` and `_ontology/<Class>.ttl`), so ids never start with `_` and never contain `/`.
+  Names starting with `_` directly in a module folder are module-level (`_scheme.ttl`, `_ontology.ttl`,
+  `_ontology/`), so ids never start with `_` and never contain `/`.
+- `vocab/<module>/_ontology/<Id>.ttl`: **one OWL class or property per file**, with its restrictions;
+  `vocab/<module>/_ontology.ttl`: axioms about several classes (`owl:AllDisjointClasses`). See
+  "Classes and properties" below.
   Hand-written files with several terms also work; `termloom tidy` gives every term its own file
   when the team wants that.
 - `shapes/`: SHACL rules every term must satisfy.
@@ -39,11 +42,26 @@ Configuration is in `ontology.yaml`; the published website is generated from the
    termloom validate     # must report no errors
    ```
 
+## Classes and properties
+
+- A class is not a term: the term `acme:pallet` (`skos:Concept`) and the class `acmeo:Pallet`
+  (`owl:Class`) are separate resources. Never make a term also a class. A class that models a term
+  points to it with `dcterms:subject`.
+- Classes and properties live in the ontology namespace (`ontology.iri` in `ontology.yaml`, by default
+  `base_iri` + `ontology/`). Class ids are UpperCamelCase (`ShippingUnit`), property ids lowerCamelCase
+  (`hasShipper`). The file name is the id.
+- Each needs an `rdfs:label` per language, a `skos:definition`, `rdfs:isDefinedBy` with its module's
+  IRI, and an `adms:status`. Use `rdfs:subClassOf` for the class hierarchy, not `skos:broader`.
+- Don't add an `owl:Ontology` header: termloom makes it from `ontology` in `ontology.yaml`.
+- Add them with `termloom add-class` and `termloom add-property`; write restrictions by hand.
+
 ## Useful commands
 
 ```
 termloom add --module <module> --label "Name" --definition "..." --broader <id> --synonym "..."
 termloom import-csv glossary.csv --module <module>
+termloom add-class --module <module> --term <term id> --subclass-of "Broader class"
+termloom add-property --module <module> --label "has owner" --domain <Class> --range <Class or datatype>
 termloom diff --base origin/main     # plain-language summary of your change
 termloom merge -o ../all.ttl         # one file for Protégé etc.; afterwards: termloom split ../all.ttl
 termloom tidy --dry-run              # what it takes to give every term its own file

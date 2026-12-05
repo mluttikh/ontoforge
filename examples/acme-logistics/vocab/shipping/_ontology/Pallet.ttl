@@ -1,0 +1,19 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix acmeo: <https://example.org/acme/def/ontology/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acmeo:Pallet
+    a owl:Class ;
+    rdfs:label "Pallet"@en,
+        "Pallet"@nl ;
+    skos:definition "A flat transport structure that supports goods so that they can be lifted by a forklift or pallet jack."@en,
+        "Een platte draagconstructie waarop goederen staan zodat ze met een heftruck of palletwagen kunnen worden opgetild."@nl ;
+    rdfs:subClassOf acmeo:ShippingUnit ;
+    adms:status admsstatus:Completed ;
+    dcterms:subject acme:pallet ;
+    rdfs:isDefinedBy acme:shipping .

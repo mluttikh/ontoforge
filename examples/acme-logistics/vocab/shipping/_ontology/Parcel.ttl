@@ -1,0 +1,19 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix acmeo: <https://example.org/acme/def/ontology/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acmeo:Parcel
+    a owl:Class ;
+    rdfs:label "Parcel"@en,
+        "Pakket"@nl ;
+    skos:definition "A shipping unit small enough for one person to lift, usually sent through a parcel carrier."@en,
+        "Een verzendeenheid die klein genoeg is om door één persoon te worden getild."@nl ;
+    rdfs:subClassOf acmeo:ShippingUnit ;
+    adms:status admsstatus:Completed ;
+    dcterms:subject acme:parcel ;
+    rdfs:isDefinedBy acme:shipping .

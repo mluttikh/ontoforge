@@ -49,7 +49,8 @@ Open a term, send feedback, and watch the issue text appear in the first termina
 2. **Check `wrangler.toml`**: `GITHUB_REPO`, `GITHUB_API_URL`, `BASE_IRI` and `ALLOWED_ORIGINS`
    (the website's address without a path, e.g. `https://owner.github.io`; for a privately
    published site, the origin of `site.url` in `ontology.yaml`). For a GitHub App, also set
-   `GITHUB_APP_ID`.
+   `GITHUB_APP_ID`. If `ontology.iri` in `ontology.yaml` isn't the default, set `ONTOLOGY_IRI` to it,
+   so feedback on classes and properties is accepted too.
 3. **Deploy** (needs a free Cloudflare account and Node.js):
    ```bash
    npx wrangler login

@@ -1,0 +1,19 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix acmeo: <https://example.org/acme/def/ontology/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acmeo:Shipper
+    a owl:Class ;
+    rdfs:label "Shipper"@en,
+        "Verzender"@nl ;
+    skos:definition "The party that sends a shipment."@en,
+        "De partij die een zending verstuurt."@nl ;
+    rdfs:subClassOf acmeo:Party ;
+    adms:status admsstatus:Completed ;
+    dcterms:subject acme:shipper ;
+    rdfs:isDefinedBy acme:shipping .

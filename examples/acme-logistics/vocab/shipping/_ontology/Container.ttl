@@ -1,0 +1,19 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix acmeo: <https://example.org/acme/def/ontology/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acmeo:Container
+    a owl:Class ;
+    rdfs:label "Container"@en,
+        "Container"@nl ;
+    skos:definition "A standardised, reusable steel box used to move goods between ships, trains and trucks without unpacking them."@en,
+        "Een gestandaardiseerde, herbruikbare stalen doos waarmee goederen zonder uitpakken tussen schip, trein en vrachtwagen worden overgezet."@nl ;
+    rdfs:subClassOf acmeo:ShippingUnit ;
+    adms:status admsstatus:Completed ;
+    dcterms:subject acme:container ;
+    rdfs:isDefinedBy acme:shipping .

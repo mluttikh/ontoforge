@@ -44,10 +44,14 @@ broader links added to the narrower terms (see below).
 - **Only files whose statements change are written.** It doesn't reformat other files; that is
   `termloom fmt`.
 
-What it leaves where it is, and lists under *Left where they are*: anything that isn't a term or a
-module (such as OWL classes; see [Towards a full ontology](../../concepts/file-structure.md#towards-a-full-ontology)),
-terms without a module or in two modules, and terms whose identifier isn't under the project's
-`base_iri`.
+Classes and properties go to `<module>/_ontology/<Id>.ttl` by their `rdfs:isDefinedBy`, with their
+rules, and axioms about several classes to the module's `_ontology.ttl` (see
+[Classes and properties](../../concepts/file-structure.md#classes-and-properties)).
+
+What it leaves where it is, and lists under *Left where they are*: anything that isn't a term, class,
+property or module; terms without a module or in two modules; classes and properties without a module
+or outside the ontology's namespace; terms whose identifier isn't under the project's `base_iri`; and
+an `owl:Ontology` header, which termloom makes from `ontology.yaml` instead.
 
 It changes nothing at all, and says why, when a file can't be read, when a blank node is shared by
 terms that belong in different files, or when two terms would get files whose names differ only in

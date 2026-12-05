@@ -1,0 +1,17 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix acmeo: <https://example.org/acme/def/ontology/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+acmeo:shippedOn
+    a owl:DatatypeProperty ;
+    rdfs:label "shipped on"@en ;
+    skos:definition "The date the shipment left the shipper."@en ;
+    adms:status admsstatus:UnderDevelopment ;
+    rdfs:domain acmeo:Shipment ;
+    rdfs:isDefinedBy acme:shipping ;
+    rdfs:range xsd:date .

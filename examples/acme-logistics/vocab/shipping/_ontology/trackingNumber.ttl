@@ -1,0 +1,17 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix acmeo: <https://example.org/acme/def/ontology/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+acmeo:trackingNumber
+    a owl:DatatypeProperty ;
+    rdfs:label "tracking number"@en ;
+    skos:definition "The number customers use to follow the shipment."@en ;
+    adms:status admsstatus:Completed ;
+    rdfs:domain acmeo:Shipment ;
+    rdfs:isDefinedBy acme:shipping ;
+    rdfs:range xsd:string .

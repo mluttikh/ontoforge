@@ -1,0 +1,18 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix acmeo: <https://example.org/acme/def/ontology/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acmeo:TransportMode
+    a owl:Class ;
+    rdfs:label "Transport mode"@en,
+        "Vervoerswijze"@nl ;
+    skos:definition "The means by which a shipment is moved from one place to another."@en,
+        "De manier waarop een zending van de ene naar de andere plaats wordt verplaatst."@nl ;
+    adms:status admsstatus:UnderDevelopment ;
+    dcterms:subject acme:transport-mode ;
+    rdfs:isDefinedBy acme:shipping .

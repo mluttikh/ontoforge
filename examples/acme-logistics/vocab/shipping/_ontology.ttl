@@ -1,0 +1,6 @@
+@prefix acmeo: <https://example.org/acme/def/ontology/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+_:b0
+    a owl:AllDisjointClasses ;
+    owl:members ( acmeo:Pallet acmeo:Container acmeo:Parcel ) .

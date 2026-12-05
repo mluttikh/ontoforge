@@ -199,3 +199,4 @@ ul.changes p { margin: 6px 0 0; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; }
+.tree + h3 { margin-top: 1.4rem; }
