@@ -241,3 +241,24 @@ def test_in_git_the_whole_change_is_staged(config):
     apply(config, plan(config))
     status = git(root, "status", "--porcelain").splitlines()
     assert f"M  {FLEET}/truck.ttl" in status and f"A  {FLEET}/van.ttl" in status
+
+
+def test_module_level_files_and_folders_are_reserved(config):
+    """_scheme.ttl now; _ontology.ttl and _ontology/ for OWL later. tidy and layout leave them alone."""
+    root = config.root
+    (root / FLEET / "_ontology").mkdir()
+    (root / FLEET / "_ontology" / "Vehicle.ttl").write_text(
+        f"@prefix owl: <{OWL}> .\n<{T}ontology/Vehicle> a owl:Class .\n")
+    (root / FLEET / "_ontology.ttl").write_text(f"@prefix owl: <{OWL}> .\n<{T}ontology> a owl:Ontology .\n")
+    p = plan(config)
+    assert p.empty and not p.left
+    assert not relayout(config, "fleet", "by-letter", dry_run=True)[-1].source.name.startswith("_")
+    with pytest.raises(AuthoringError, match="may only contain letters"):
+        add_concept(config, ConceptSpec(label="Pallet", id="ontology/Pallet", module="fleet", definition="x"))
+
+
+def test_a_term_in_a_module_level_folder_is_moved_out(config):
+    root = config.root
+    (root / FLEET / "_ontology").mkdir()
+    (root / FLEET / "truck.ttl").rename(root / FLEET / "_ontology" / "truck.ttl")
+    assert [m.target.name for m in plan(config).moves] == ["truck.ttl"]

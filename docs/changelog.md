@@ -29,6 +29,8 @@ termloom is in early development. It has no releases yet: install it from the `m
 - Files with several terms: `add`, `import-csv`, the editor and proposed new terms find terms in any
   file, so they no longer add a term twice, and never overwrite a file that holds other terms.
   `termloom layout` leaves such files where they are instead of treating them as one term.
-- Term identifiers can't start with `_`: such names are reserved for module-level files.
+- New term identifiers can't start with `_` or contain `/`: names starting with `_` in a module folder
+  are reserved for module-level files and folders (`_scheme.ttl`; for OWL later `_ontology.ttl` and
+  `_ontology/`). See [Towards a full ontology](concepts/file-structure.md#towards-a-full-ontology).
 - `termloom diff` outside a Git repository explains what to do instead of showing a traceback.
 - Every command option has a help text.

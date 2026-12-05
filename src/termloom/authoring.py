@@ -17,7 +17,7 @@ from pathlib import Path
 from rdflib import Graph, Literal, URIRef
 from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS, XSD
 
-from .config import RESERVED_PREFIX, Config, ConfigError, Module, reserved_id
+from .config import ID_PATTERN, RESERVED_PREFIX, Config, ConfigError, Module, reserved_id
 from .namespaces import ADMS, STATUSES
 from .project import iter_ttl_files, label_of
 from .turtle import parse_turtle, serialize
@@ -185,6 +185,9 @@ def _target_problem(config: Config, resolver: _Resolver, cid: str, path: Path, o
     if reserved_id(cid):
         return (f"The identifier '{cid}' starts with '{RESERVED_PREFIX}', which is reserved for module files "
                 "such as _scheme.ttl. Choose another identifier.")
+    if not ID_PATTERN.fullmatch(cid):
+        return (f"The identifier '{cid}' may only contain letters, digits, dashes, dots and underscores, "
+                "and must start with a letter or digit.")
     rel = lambda p: p.relative_to(config.root).as_posix()  # noqa: E731
     found = resolver.where.get(cid)
     if found is not None and found.resolve() != path.resolve():

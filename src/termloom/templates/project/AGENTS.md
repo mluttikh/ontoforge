@@ -9,9 +9,10 @@ Configuration is in `ontology.yaml`; the published website is generated from the
 - `vocab/<module>/<id>.ttl`: **one term per file**. The file name is the term's id. A module with
   `layout: by-letter` in `ontology.yaml` keeps its terms in `vocab/<module>/<first letter>/<id>.ttl`;
   `termloom add` puts new terms in the right place, and `termloom validate` warns about misplaced files.
-  Files starting with `_` directly in a module folder are module-level files (`_scheme.ttl`; later
-  `_ontology.ttl`), so ids never start with `_`. Hand-written files with several terms also work;
-  `termloom tidy` gives every term its own file when the team wants that.
+  Names starting with `_` directly in a module folder are module-level (`_scheme.ttl`; for OWL later
+  `_ontology.ttl` and `_ontology/<Class>.ttl`), so ids never start with `_` and never contain `/`.
+  Hand-written files with several terms also work; `termloom tidy` gives every term its own file
+  when the team wants that.
 - `shapes/`: SHACL rules every term must satisfy.
 - `reviews/<name>.yaml`: review campaigns (title, deadline, reviewers, which terms).
 - Branches `edit/<user>-<time>` come from the browser editor (one commit per saved term).

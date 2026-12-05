@@ -5,13 +5,16 @@ The standard structure is one rule: every named resource has exactly one home fi
 - a module's scheme:  <module>/_scheme.ttl
 - a term:             <module>/<id>.ttl, or <module>/<letter>/<id>.ttl with layout: by-letter
                       (its module comes from skos:inScheme), with the blank nodes it leads to
-- reserved:           file names starting with "_" directly in a module folder are module-level
-                      files (_scheme.ttl now; _ontology.ttl for OWL axioms that aren't about one
-                      resource, later). Term ids can't start with "_".
+- reserved:           names starting with "_" directly in a module folder (files and folders, except
+                      the by-letter folder "_") are module-level: _scheme.ttl now; for OWL later
+                      _ontology.ttl (header, imports, axioms about no single resource) and
+                      _ontology/<Id>.ttl (one class or property each, IRIs <base_iri>ontology/<Id>).
+                      Term ids can't start with "_" or contain "/".
 
-The rule is about resources, not SKOS: when termloom supports OWL, classes, properties and
-individuals get a home file the same way (<module>/<id>.ttl), so nothing placed now moves again.
-Until then `tidy` leaves everything that isn't a term or a scheme where it is, and says so.
+The rule is about resources, not SKOS: when termloom supports OWL, classes and properties get their
+home in _ontology/, apart from the terms, so a concept `pallet` and a class `Pallet` can both exist
+and no term moves. Until then `tidy` leaves everything that isn't a term or a scheme where it is,
+and lists it, except what is already in a module-level file or folder.
 
 Free structure keeps working: files with several terms are valid, and nothing runs `tidy` by itself.
 It only rewrites files whose statements change, moves a file with `git mv` when all of it goes to
@@ -29,7 +32,7 @@ from rdflib.compare import isomorphic
 from rdflib.namespace import RDF, SKOS
 
 from .authoring import SCHEME_FILE
-from .config import RESERVED_PREFIX, Config, reserved_id
+from .config import RESERVED_PREFIX, Config, reserved_id, reserved_name
 from .fmt import prefixes_for
 from .project import LoadedProject, is_shape_file, load_project
 from .turtle import serialize
@@ -138,6 +141,10 @@ def plan(config: Config, modules: list[str] | None = None, project: LoadedProjec
             homes[s] = (h, why)
         return homes[s]
 
+    def module_level(path: Path) -> bool:  # _ontology.ttl, _ontology/...: not tidy's business yet
+        module = config.module_for_path(path)
+        return module is not None and reserved_name(path.resolve().relative_to((root / module.path).resolve()).parts[0])
+
     sources = {p: g for p, g in project.files.items() if not is_shape_file(config, p)}
     target: dict[Path, Graph] = {}  # absolute path -> its new content
     contributors: dict[Path, set[Path]] = {}  # target -> the files its statements come from
@@ -158,7 +165,7 @@ def plan(config: Config, modules: list[str] | None = None, project: LoadedProjec
             else:
                 dest, why = home_of(s)
                 entry = f"{project.describe(s)}: {why}"
-                if dest is None and entry not in result.left.get(path, []):
+                if dest is None and not module_level(path) and entry not in result.left.get(path, []):
                     result.left.setdefault(path, []).append(entry)
             dest = root / dest if dest is not None else path
             target.setdefault(dest, Graph()).add(t)

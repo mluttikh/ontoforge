@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -65,13 +66,24 @@ class ConfigError(Exception):
 
 LAYOUTS = ("flat", "by-letter")
 
-# File names starting with this, directly in a module folder, are module-level files (_scheme.ttl,
-# later _ontology.ttl), never term files; so term ids may not start with it. See tidy.py.
+# Names starting with this, directly in a module folder, are module-level files and folders:
+# _scheme.ttl now; for OWL later _ontology.ttl and _ontology/<Id>.ttl. They never hold terms, so
+# term ids may not start with it. See tidy.py and docs/concepts/file-structure.md.
 RESERVED_PREFIX = "_"
+
+# New term ids: letters, digits, dashes, dots and underscores, starting with a letter or digit. No "/",
+# so <base_iri>ontology/... (the planned namespace of OWL classes and properties) can't clash with a term.
+ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
 def reserved_id(cid: str) -> bool:
     return cid.startswith(RESERVED_PREFIX)
+
+
+def reserved_name(name: str) -> bool:
+    """A file or folder name, directly in a module folder, that is reserved for module-level content.
+    The folder "_" itself isn't: `layout: by-letter` keeps ids starting with other characters there."""
+    return name.startswith(RESERVED_PREFIX) and name != RESERVED_PREFIX
 
 
 @dataclass

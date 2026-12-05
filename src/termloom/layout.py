@@ -26,12 +26,13 @@ class Move:
 
 
 def _module_files(config: Config, module: Module, graphs: dict | None = None):
-    """(path, ids of the terms in it) for every Turtle file of a module except module-level files (_*.ttl)."""
-    from .config import RESERVED_PREFIX
+    """(path, ids of the terms in it) for every Turtle file of a module except module-level files and
+    folders (_scheme.ttl, later _ontology.ttl and _ontology/)."""
+    from .config import reserved_name
 
     folder = config.root / module.path
     for path in sorted(folder.rglob("*.ttl")) if folder.is_dir() else []:
-        if path.name.startswith(RESERVED_PREFIX) and path.parent == folder:
+        if reserved_name(path.relative_to(folder).parts[0]):
             continue
         try:
             g = graphs[path] if graphs and path in graphs else parse_turtle(path.read_text(encoding="utf-8"), str(path))
