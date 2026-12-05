@@ -6,7 +6,9 @@ Configuration is in `ontology.yaml`; the published website is generated from the
 ## Layout
 
 - `vocab/<module>/_scheme.ttl`: the module (a `skos:ConceptScheme`).
-- `vocab/<module>/<id>.ttl`: **one term per file**. The file name is the term's id.
+- `vocab/<module>/<id>.ttl`: **one term per file**. The file name is the term's id. A module with
+  `layout: by-letter` in `ontology.yaml` keeps its terms in `vocab/<module>/<first letter>/<id>.ttl`;
+  `termloom add` puts new terms in the right place, and `termloom validate` warns about misplaced files.
 - `shapes/`: SHACL rules every term must satisfy.
 - `reviews/<name>.yaml`: review campaigns (title, deadline, reviewers, which terms).
 - Branches `edit/<user>-<time>` come from the browser editor (one commit per saved term).
@@ -38,6 +40,7 @@ Configuration is in `ontology.yaml`; the published website is generated from the
 termloom add --module <module> --label "Name" --definition "..." --broader <id> --synonym "..."
 termloom import-csv glossary.csv --module <module>
 termloom diff --base origin/main     # plain-language summary of your change
+termloom merge -o ../all.ttl         # one file for Protégé etc.; afterwards: termloom split ../all.ttl
 termloom build && open dist/site/index.html
 ```
 

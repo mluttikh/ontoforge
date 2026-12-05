@@ -24,7 +24,11 @@ termloom import-csv glossary.csv --module <id>
 termloom fmt && termloom validate
 termloom serve                  # build the website and open it locally
 termloom edit                   # open the editor; changes are saved to the files here
+termloom merge -o ../all.ttl    # one file for Protégé etc.; then: termloom split ../all.ttl
 ```
+
+A module that grows towards 800 terms should keep them in sub-folders by first letter, because GitHub
+shows at most 1,000 files per folder: `termloom layout <module> by-letter` (validate warns in time).
 
 **The editor.** `termloom edit` opens an editor in your browser: the terms of each module as a tree,
 a form per term (name, synonyms, definition, place in the hierarchy, translations, status, links) and

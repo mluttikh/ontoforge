@@ -18,3 +18,13 @@ test("a new identifier that differs from an existing one only in case is refused
   assert.match(ids("pallet")[0], /There is already a term with the identifier "pallet"/);
   assert.deepEqual(ids("big-pallet"), []);
 });
+
+test("new terms go where the module's layout puts them (same rule as Python)", () => {
+  const s = { ...settings, modules: [{ id: "fleet", path: "vocab/fleet", layout: "by-letter" }, { id: "flat", path: "vocab/flat" }] };
+  const V = new Vocabulary(s, { "vocab/fleet/p/pallet.ttl": term("pallet", "Pallet") });
+  assert.equal(V.terms.get(BASE + "pallet").module, "fleet");
+  assert.equal(V.pathFor("fleet", "Pallet"), "vocab/fleet/p/Pallet.ttl");
+  assert.equal(V.pathFor("fleet", "9-tonner"), "vocab/fleet/9/9-tonner.ttl");
+  assert.equal(V.pathFor("fleet", "_draft"), "vocab/fleet/_/_draft.ttl");
+  assert.equal(V.pathFor("flat", "crate"), "vocab/flat/crate.ttl");
+});

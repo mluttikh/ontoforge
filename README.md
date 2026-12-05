@@ -46,6 +46,8 @@ GitHub Pages); the workflows do the rest. Live demo: https://mluttikh.github.io/
 | `validate` | SHACL rules plus SKOS quality checks (duplicate names, loops, unknown links, orphans), reported in plain language; `--format github/markdown/json` |
 | `diff --base origin/main` | Summarise a change by term name, for pull-request comments |
 | `edit [TERM]` | Open the editor in your browser (tree, term form, table); saves to the project's files |
+| `merge` / `split FILE` | One file with all terms, for Protégé, TopBraid or VocBench, and back into the term files (see below) |
+| `layout MODULE by-letter\|flat` | Arrange a module's term files in sub-folders by first letter (for modules near GitHub's 1,000 files per folder), or back |
 | `build` / `serve` | Generate the static website (works from `file://` too) |
 | `build --preview-base origin/main` | Build a preview of proposed changes: a banner, a "what changed" page, badges and before/after on changed terms |
 | `pages publish/remove/url` | Put the website, or a pull request's preview under `preview/pr-N/`, on the `gh-pages` branch |
@@ -70,6 +72,9 @@ the administrators. See
 
 - `vocab/<module>/<id>.ttl`: one term per file; ids never change. Ids that differ only in upper/lower case
   are refused (`validate`, `add`, `import-csv` and the editor): on Windows and macOS they would be the same file.
+- A large module can use `layout: by-letter` (`vocab/<module>/<letter>/<id>.ttl`): GitHub shows at most 1,000
+  files per folder, so `validate` warns from 800 files and `termloom layout <module> by-letter` moves them
+  (with `git mv`, so history is kept). Ids and IRIs don't change.
 - Only `skos:broader` is stored; narrower links and top terms are derived when publishing, so a change touches one file.
 - Status per term with `adms:status`: draft, approved, deprecated, withdrawn.
 - `shapes/`: SHACL rules; their `sh:message` texts are what contributors see.
@@ -124,6 +129,25 @@ A form-based editor for people who don't want to see RDF, following the plan in 
 Not yet: editing module settings, moving terms between modules, deleting terms (deprecate them
 instead), and contributions from people without write access (forks).
 
+## Working in Protégé or another ontology tool
+
+Tools like Protégé, TopBraid and VocBench edit one file, not a folder of term files. For them:
+
+```bash
+termloom merge -o ~/fleet.ttl --module fleet   # all terms of the module in one file, as stored
+# ... edit in the tool; save as Turtle or RDF/XML ...
+termloom split ~/fleet.ttl --module fleet --dry-run   # what would change
+termloom split ~/fleet.ttl --module fleet             # rewrites only the terms that changed
+```
+
+`split` adds a file for each new term (in the module of its `skos:inScheme`), turns `skos:narrower`
+into `skos:broader` on the narrower term, and leaves out what the tool adds on its own (an ontology
+header, `owl:NamedIndividual`, declarations of SKOS's terms). If anything can't be placed it changes
+nothing and says why. Terms removed in the tool keep their file unless you pass `--allow-delete`
+(approved terms should be deprecated rather than deleted). Commit the result and open a pull request
+as usual. The merged file must not be saved inside the project (except in `dist/`), or it would be
+read as part of the vocabulary.
+
 ## Review campaigns
 
 A steward asks experts to check a set of terms by a deadline. Add `reviews/<name>.yaml`:
@@ -160,4 +184,5 @@ uv sync && uv run pytest
 
 ## Roadmap
 
-Next steps from the report: contributions through forks for people without write access, module settings and drag-and-drop in the editor, then AI suggestions (definitions, parents for unplaced terms) and the later maturity stages (metadata fields, ontology classes).
+Next steps from the report: OWL classes and properties as one file per module next to the term
+files (the hybrid layout), contributions through forks for people without write access, module settings and drag-and-drop in the editor, then AI suggestions (definitions, parents for unplaced terms) and the later maturity stages (metadata fields, ontology classes).

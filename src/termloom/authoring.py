@@ -170,7 +170,7 @@ CASE_HINT = ("Identifiers that differ only in upper/lower case are not allowed: 
 
 
 def concept_path(config: Config, module: Module, cid: str) -> Path:
-    return config.root / module.path / f"{cid}.ttl"
+    return config.root / module.term_file(cid)
 
 
 def add_concept(config: Config, spec: ConceptSpec, overwrite: bool = False) -> Path:

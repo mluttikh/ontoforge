@@ -24,6 +24,9 @@ class ConfigError(Exception):
     """Raised when ontology.yaml is missing or invalid."""
 
 
+LAYOUTS = ("flat", "by-letter")
+
+
 @dataclass
 class Module:
     id: str
@@ -32,6 +35,16 @@ class Module:
     steward: str = ""
     stage: str = "vocabulary"
     description: str = ""
+    layout: str = "flat"  # "flat": <path>/<id>.ttl; "by-letter": <path>/<first letter>/<id>.ttl
+
+    def term_file(self, cid: str) -> str:
+        """Where a term's file belongs, relative to the project root."""
+        base = self.path.strip("/")
+        if self.layout == "by-letter":
+            first = cid[:1].lower()
+            folder = first if first.isascii() and first.isalnum() else "_"
+            return f"{base}/{folder}/{cid}.ttl"
+        return f"{base}/{cid}.ttl"
 
     @property
     def stage_label(self) -> str:
@@ -183,6 +196,9 @@ def load_config(root: Path | None = None) -> Config:
         stage = m.get("stage", "vocabulary")
         if stage not in STAGES:
             raise ConfigError(f"module '{m['id']}': unknown stage '{stage}' (use one of {', '.join(STAGES)})")
+        layout = str(m.get("layout", "flat"))
+        if layout not in LAYOUTS:
+            raise ConfigError(f"module '{m['id']}': unknown layout '{layout}' (use one of {', '.join(LAYOUTS)})")
         modules.append(
             Module(
                 id=str(m["id"]),
@@ -191,6 +207,7 @@ def load_config(root: Path | None = None) -> Config:
                 steward=str(m.get("steward", "")),
                 stage=stage,
                 description=str(m.get("description", "")),
+                layout=layout,
             )
         )
 

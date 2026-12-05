@@ -55,6 +55,7 @@ def validate(project: LoadedProject) -> list[Issue]:
     _skos_checks(project, add)
     _structure_checks(project, add)
     _case_checks(project, issues, rel)
+    _layout_checks(project, issues, rel)
     from .reviews import load_campaigns
 
     for problem in load_campaigns(project)[1]:
@@ -100,6 +101,35 @@ def _case_checks(project: LoadedProject, issues: list, rel) -> None:
             names = " and ".join(sorted(rel(p) for p in group))
             issues.append(Issue(ERROR, "case-clash", f"The files {names} differ only in upper/lower case. "
                                 f"{CASE_EXPLANATION}", "", rel(sorted(group)[0])))
+
+
+def _layout_checks(project: LoadedProject, issues: list, rel) -> None:
+    from .config import LAYOUTS
+    from .layout import GITHUB_FOLDER_LIMIT, crowded_folders, planned_moves
+
+    cfg = project.config
+    for folder, n in crowded_folders(cfg):
+        module = next((m for m in cfg.modules if (cfg.root / m.path) in (folder, *folder.parents)), None)
+        hint = (f"Run 'termloom layout {module.id} by-letter' to put the terms in sub-folders by first letter."
+                if module and module.layout == "flat" else "Split the module into smaller modules.")
+        issues.append(Issue(ERROR if n > GITHUB_FOLDER_LIMIT else WARNING, "crowded-folder",
+                            f"This folder holds {n} files; GitHub shows at most {GITHUB_FOLDER_LIMIT} files per folder, "
+                            f"and the website's editor can't list more. {hint}", "", rel(folder)))
+    for module in cfg.modules:
+        moves = planned_moves(cfg, module, project.files)
+        if not moves:
+            continue
+        other = next((x for x in LAYOUTS if x != module.layout), "")
+        fix = (f"Run 'termloom layout {module.id} {module.layout}' to move the files, or "
+               f"'termloom layout {module.id} {other}' if the module should use that layout instead.")
+        if len(moves) == 1:
+            issues.append(Issue(WARNING, "file-location", f"This term belongs in {rel(moves[0].target)} (the module's "
+                                f"layout is '{module.layout}'). {fix}", "", rel(moves[0].source)))
+        else:
+            examples = ", ".join(rel(m.source) for m in moves[:3])
+            issues.append(Issue(WARNING, "file-location", f"{len(moves)} files of module '{module.id}' are not where "
+                                f"its layout '{module.layout}' puts them (for example {examples}). {fix}",
+                                "", rel(cfg.root / module.path)))
 
 
 # -- SHACL ------------------------------------------------------------------

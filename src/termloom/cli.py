@@ -339,6 +339,62 @@ def cmd_pages(args) -> int:
     return 0
 
 
+def cmd_merge(args) -> int:
+    from .bundle import check_output, merge
+
+    cfg = _config(args)
+    out = Path(args.output) if args.output else cfg.root / "dist" / "edit" / f"{cfg.prefix}.ttl"
+    check_output(cfg, out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(merge(cfg, args.module), encoding="utf-8")
+    print(f"Wrote {out}")
+    print("Open it in your ontology tool, save it as Turtle, then run: termloom split " + str(out)
+          + (" --module " + " --module ".join(args.module) if args.module else ""))
+    return 0
+
+
+def cmd_split(args) -> int:
+    from .bundle import read_edited, split
+
+    cfg = _config(args)
+    r = split(cfg, read_edited(Path(args.file)), args.module, args.allow_delete, args.dry_run)
+    rel = lambda p: p.relative_to(cfg.root).as_posix()
+    if r.problems:
+        print("Nothing was changed, because:")
+        for p in r.problems:
+            print(f"  - {p}")
+        return 1
+    dry = args.dry_run
+    for p in r.changed:
+        print(f"{'Would change' if dry else 'Changed'}: {rel(p)}")
+    for p in r.added:
+        print(f"{'Would add' if dry else 'Added'}: {rel(p)}")
+    for p in r.removed:
+        if args.allow_delete:
+            print(f"{'Would delete' if dry else 'Deleted'}: {rel(p)}")
+        else:
+            print(f"Kept (its terms are no longer in the file; use --allow-delete to delete it): {rel(p)}")
+    for what in r.ignored:
+        print(f"Ignored {what} (added by the editing tool; not part of the vocabulary files)")
+    if not (r.changed or r.added or (r.removed and args.allow_delete)):
+        print("No changes.")
+    elif not args.dry_run:
+        print("Next: termloom validate, then commit the changes and open a pull request.")
+    return 0
+
+
+def cmd_layout(args) -> int:
+    from .layout import relayout
+
+    cfg = _config(args)
+    moves = relayout(cfg, args.module, args.layout, args.dry_run)
+    for m in moves:
+        print(f"{'Would move' if args.dry_run else 'Moved'} {m.source.relative_to(cfg.root)} -> {m.target.relative_to(cfg.root)}")
+    if not args.dry_run:
+        print(f"Module '{args.module}' now uses the layout '{args.layout}' ({len(moves)} file(s) moved; ids are unchanged).")
+    return 0
+
+
 def cmd_doctor(args) -> int:
     from .doctor import FAIL, Doctor, login, render
 
@@ -441,6 +497,24 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--body-file", required=True)
     s.set_defaults(func=cmd_comment)
 
+    s = sub.add_parser("merge", help="write all terms into one Turtle file, for tools like Protégé")
+    s.add_argument("-o", "--output", help="where to write it (default: dist/edit/<prefix>.ttl)")
+    s.add_argument("--module", action="append", help="only this module (repeat for more)")
+    s.set_defaults(func=cmd_merge)
+
+    s = sub.add_parser("split", help="put an edited merged file back into the term files")
+    s.add_argument("file", help="Turtle (.ttl), RDF/XML (.owl, .rdf), N-Triples (.nt) or JSON-LD (.jsonld)")
+    s.add_argument("--module", action="append", help="the module(s) the file was merged from")
+    s.add_argument("--allow-delete", action="store_true", help="delete files whose terms were removed")
+    s.add_argument("--dry-run", action="store_true", help="only show what would change")
+    s.set_defaults(func=cmd_split)
+
+    s = sub.add_parser("layout", help="change how a module's term files are arranged in folders")
+    s.add_argument("module")
+    s.add_argument("layout", choices=["flat", "by-letter"], help="flat: <module>/<id>.ttl; by-letter: <module>/<letter>/<id>.ttl")
+    s.add_argument("--dry-run", action="store_true")
+    s.set_defaults(func=cmd_layout)
+
     s = sub.add_parser("doctor", help="check the repository's GitHub settings and explain what to change")
     s.set_defaults(func=cmd_doctor)
 
@@ -477,8 +551,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except Exception as exc:
         from .authoring import AuthoringError
+        from .bundle import BundleError
 
-        if isinstance(exc, AuthoringError):
+        if isinstance(exc, (AuthoringError, BundleError)):
             print(f"Error: {exc}", file=sys.stderr)
             return 2
         raise
