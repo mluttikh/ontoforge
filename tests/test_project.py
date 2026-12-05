@@ -70,7 +70,7 @@ def test_site_build_with_feedback_links(config, tmp_path):
     page = (out / "c" / "truck.html").read_text()
     assert "Suggest a change" in page
     assert "github.com/acme/test-vocab/issues/new?template=suggest-change.yml" in page
-    assert "concept=https%3A%2F%2Fexample.org%2Ftest%2Ftruck" in page
+    assert "concept=Truck+%28https%3A%2F%2Fexample.org%2Ftest%2Ftruck%29" in page
     assert "Vehicle" in page and "Vrachtwagen" in page
     assert (out / "m" / "fleet.html").exists()
     published = (out / "downloads" / "t.ttl").read_text()
@@ -85,6 +85,14 @@ def test_triage_finds_term_and_steward(config):
     assert "Truck" in result.message
     assert "found=true" in result.github_output()
     assert not triage(load_project(config), "nothing here").found
+
+
+def test_triage_falls_back_to_issue_title(config):
+    project = load_project(config)
+    empty = "### Term\n\n_No response_\n\n### Your comment\n\nUnclear."
+    assert triage(project, empty, title="[comment] truck").concept == "https://example.org/test/truck"
+    assert triage(project, empty, title="[new term] under Truck").found
+    assert not triage(project, empty, title="[comment] Spaceship").found
 
 
 def test_diff_against_git_revision(config):

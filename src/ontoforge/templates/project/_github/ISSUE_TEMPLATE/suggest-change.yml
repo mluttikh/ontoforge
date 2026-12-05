@@ -3,6 +3,19 @@ description: Propose a better name, definition, synonym or place in the hierarch
 title: "[change] "
 labels: [feedback, change]
 body:
+  - type: markdown
+    attributes:
+      value: Thanks for helping! Write in your own words; no ontology knowledge needed.
+  - type: input
+    id: concept
+    attributes:
+      label: Term
+      description: Filled in automatically when you come from the website.
+  - type: textarea
+    id: current
+    attributes:
+      label: Current definition
+      description: Filled in automatically.
   - type: dropdown
     id: field
     attributes:
@@ -30,20 +43,12 @@ body:
       label: Why?
       description: Context, examples or sources that support the change.
   - type: input
-    id: concept
-    attributes:
-      label: Term
-      description: Filled in automatically when you come from the website.
-  - type: textarea
-    id: current
-    attributes:
-      label: Current definition
-      description: Filled in automatically.
-  - type: input
     id: page
     attributes:
       label: Page
+      description: Filled in automatically.
   - type: input
     id: version
     attributes:
       label: Version
+      description: Filled in automatically.

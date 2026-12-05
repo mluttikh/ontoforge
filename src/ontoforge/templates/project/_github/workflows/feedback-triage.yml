@@ -27,9 +27,10 @@ jobs:
         id: term
         env:
           BODY: ${{ github.event.issue.body }}
+          TITLE: ${{ github.event.issue.title }}
         run: |
           printf '%s' "$BODY" > issue-body.md
-          ontoforge triage issue-body.md --github-output >> "$GITHUB_OUTPUT"
+          ontoforge triage issue-body.md --title "$TITLE" --github-output >> "$GITHUB_OUTPUT"
 
       - name: Label, assign and acknowledge
         if: steps.term.outputs.found == 'true'

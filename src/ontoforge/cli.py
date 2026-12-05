@@ -157,7 +157,7 @@ def cmd_triage(args) -> int:
 
     cfg = _config(args)
     body = Path(args.file).read_text(encoding="utf-8")
-    result = triage(load_project(cfg), body)
+    result = triage(load_project(cfg), body, title=args.title or "")
     if args.github_output:
         sys.stdout.write(result.github_output())
     else:
@@ -254,6 +254,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("triage", help="find the term and steward for a feedback issue body")
     s.add_argument("file")
+    s.add_argument("--title", help="issue title; used when the body names no term")
     s.add_argument("--github-output", action="store_true")
     s.set_defaults(func=cmd_triage)
     return p

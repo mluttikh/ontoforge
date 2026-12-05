@@ -39,14 +39,29 @@ class TriageResult:
         return "\n".join(lines) + "\n"
 
 
-def triage(project: LoadedProject, body: str) -> TriageResult:
+TITLE_PREFIX = re.compile(r"^\s*\[[^\]]*\]\s*(?:under\s+)?", re.IGNORECASE)
+
+
+def _from_title(project: LoadedProject, concepts: set, title: str) -> list[URIRef]:
+    """Terms whose name (in any language) equals the issue title without its "[change]" prefix."""
+    name = TITLE_PREFIX.sub("", title).strip().casefold()
+    if not name:
+        return []
+    from rdflib.namespace import SKOS
+
+    return sorted(s for s, o in project.data.subject_objects(SKOS.prefLabel)
+                  if s in concepts and str(o).strip().casefold() == name)
+
+
+def triage(project: LoadedProject, body: str, title: str = "") -> TriageResult:
     cfg = project.config
     concepts = set(project.concepts())
-    candidates = re.findall(re.escape(cfg.base_iri) + r"[A-Za-z0-9_\-.]+", body)
-    for iri in candidates:
-        node = URIRef(iri.rstrip("."))
-        if node not in concepts:
-            continue
+    candidates = [URIRef(i.rstrip(".")) for i in re.findall(re.escape(cfg.base_iri) + r"[A-Za-z0-9_\-.]+", body)]
+    found = [n for n in candidates if n in concepts]
+    if not found and title:
+        matches = _from_title(project, concepts, title)
+        found = matches if len(matches) == 1 else []
+    for node in found:
         module = None
         file = project.file_of(node)
         if file is not None:

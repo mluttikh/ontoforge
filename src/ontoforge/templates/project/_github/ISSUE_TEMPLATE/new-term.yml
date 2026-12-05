@@ -3,10 +3,18 @@ description: A term that is missing. Please search the website first; it may exi
 title: "[new term] "
 labels: [feedback, new-term]
 body:
+  - type: markdown
+    attributes:
+      value: Thanks for helping! Write in your own words; no ontology knowledge needed.
+  - type: input
+    id: parent
+    attributes:
+      label: Broader term
+      description: The more general term this belongs under. Filled in automatically when you come from the website.
   - type: input
     id: label
     attributes:
-      label: Name of the term
+      label: Name of the new term
     validations:
       required: true
   - type: textarea
@@ -26,15 +34,12 @@ body:
     attributes:
       label: Example or source
   - type: input
-    id: parent
-    attributes:
-      label: Broader term
-      description: The more general term this belongs under. Filled in automatically from the website.
-  - type: input
     id: page
     attributes:
       label: Page
+      description: Filled in automatically.
   - type: input
     id: version
     attributes:
       label: Version
+      description: Filled in automatically.

@@ -227,7 +227,8 @@ class SiteBuilder:
             return {}
         base = f"https://github.com/{gh.repo}/issues/new?"
         page = (self.cfg.site_url.rstrip("/") + "/" + v.url) if self.cfg.site_url else v.url
-        common = {"concept": v.iri, "page": page, "version": self.version or "unknown"}
+        term = f"{v.label} ({v.iri})"
+        common = {"concept": term, "page": page, "version": self.version or "unknown"}
 
         def url(template: str, title: str, **fields) -> str:
             return base + urlencode({"template": template, "title": title, **common, **fields})
@@ -235,7 +236,7 @@ class SiteBuilder:
         return {
             "comment": url("term-comment.yml", f"[comment] {v.label}", current=v.definition),
             "change": url("suggest-change.yml", f"[change] {v.label}", current=v.definition),
-            "new": url("new-term.yml", f"[new term] under {v.label}", parent=v.iri),
+            "new": url("new-term.yml", f"[new term] under {v.label}", parent=term),
         }
 
     def repo_links(self, v: ConceptView) -> dict[str, str]:
