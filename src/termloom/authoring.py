@@ -157,6 +157,18 @@ def build_concept(config: Config, spec: ConceptSpec, resolver: _Resolver) -> tup
     return c, g
 
 
+def _case_clash(cid: str, existing) -> str:
+    """An existing id that differs from `cid` only in upper/lower case, or ""."""
+    for other in existing:
+        if other != cid and other.casefold() == cid.casefold():
+            return other
+    return ""
+
+
+CASE_HINT = ("Identifiers that differ only in upper/lower case are not allowed: on Windows and macOS their "
+             "files would be the same file.")
+
+
 def concept_path(config: Config, module: Module, cid: str) -> Path:
     return config.root / module.path / f"{cid}.ttl"
 
@@ -166,6 +178,9 @@ def add_concept(config: Config, spec: ConceptSpec, overwrite: bool = False) -> P
     ensure_module(config, module)
     resolver = _Resolver(config)
     cid = spec.id or slugify(spec.label)
+    clash = _case_clash(cid, resolver.by_id)
+    if clash:
+        raise AuthoringError(f"There is already a term '{clash}'. {CASE_HINT}")
     path = concept_path(config, module, cid)
     if path.exists() and not overwrite:
         raise AuthoringError(f"A term with id '{cid}' already exists: {path.relative_to(config.root)}")
@@ -224,6 +239,16 @@ def read_csv_specs(config: Config, csv_path: Path, default_module: str | None) -
 def import_csv(config: Config, csv_path: Path, default_module: str | None = None, overwrite: bool = False) -> list[Path]:
     specs = read_csv_specs(config, csv_path, default_module)
     resolver = _Resolver(config)
+    # Check every id before writing anything.
+    clashes, seen = [], dict(resolver.by_id)
+    for spec in specs:
+        spec.id = spec.id or slugify(spec.label)
+        other = _case_clash(spec.id, seen)
+        if other:
+            clashes.append(f"'{spec.id}' and '{other}'")
+        seen[spec.id] = None
+    if clashes:
+        raise AuthoringError(f"These identifiers differ only in upper/lower case: {'; '.join(clashes)}. {CASE_HINT}")
     # Register all new terms first, so rows can refer to rows further down.
     for spec in specs:
         spec.id = spec.id or slugify(spec.label)

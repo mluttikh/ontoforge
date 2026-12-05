@@ -15,6 +15,8 @@ Configuration is in `ontology.yaml`; the published website is generated from the
 ## Rules
 
 1. **Never change an existing id or file name.** Ids are permanent; rename by changing `skos:prefLabel`.
+   New ids are lowercase words joined by dashes (`bonded-warehouse`), and never differ from an
+   existing id only in upper/lower case: on Windows and macOS those are the same file.
 2. Store only `skos:broader` (never `skos:narrower`) and `skos:topConceptOf` for terms without a broader
    term. Narrower links and `skos:hasTopConcept` are derived on publish, so a change touches one file.
 3. Every term needs: one `skos:prefLabel` per language, a `skos:definition`, `skos:inScheme`, and an

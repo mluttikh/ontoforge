@@ -54,6 +54,7 @@ def validate(project: LoadedProject) -> list[Issue]:
     _shacl(project, add)
     _skos_checks(project, add)
     _structure_checks(project, add)
+    _case_checks(project, issues, rel)
     from .reviews import load_campaigns
 
     for problem in load_campaigns(project)[1]:
@@ -62,6 +63,43 @@ def validate(project: LoadedProject) -> list[Issue]:
     order = {ERROR: 0, WARNING: 1, INFO: 2}
     issues.sort(key=lambda i: (order[i.severity], i.file, i.message))
     return issues
+
+
+# -- upper and lower case ----------------------------------------------------
+CASE_EXPLANATION = ("On Windows and macOS these are the same file name, so one would overwrite the other "
+                    "when the repository is checked out. Rename one of them.")
+ID_CASE_EXPLANATION = ("That confuses people and tools, and on Windows and macOS their files and web pages "
+                       "(c/<identifier>.html) count as the same file, so one would overwrite the other. Rename one of them.")
+
+
+def _case_checks(project: LoadedProject, issues: list, rel) -> None:
+    """Identifiers and file names that differ only in upper/lower case.
+
+    IRIs are case-sensitive, but the default file systems of Windows and macOS are not: a checkout
+    with both Pallet.ttl and pallet.ttl silently loses one of them."""
+    base = project.config.base_iri
+    reported: set = set()
+    by_id: dict[str, list] = defaultdict(list)
+    for c in project.concepts():
+        s = str(c)
+        if s.startswith(base):
+            by_id[s[len(base):].casefold()].append(c)
+    for group in by_id.values():
+        if len(group) > 1:
+            group = sorted(group, key=str)
+            names = " and ".join(f"{project.curie(c)} ({project.label(c)})" for c in group)
+            files = [p for c in group for p in project.subject_files.get(c, [])]
+            reported.update(files)
+            issues.append(Issue(ERROR, "case-clash", f"The identifiers {names} differ only in upper/lower case. "
+                                f"{ID_CASE_EXPLANATION}", str(group[0]), rel(files[0] if files else None)))
+    by_path: dict[str, list] = defaultdict(list)
+    for path in [*project.files, *(e.path for e in project.errors)]:
+        by_path[rel(path).casefold()].append(path)
+    for group in by_path.values():
+        if len(group) > 1 and not set(group) <= reported:
+            names = " and ".join(sorted(rel(p) for p in group))
+            issues.append(Issue(ERROR, "case-clash", f"The files {names} differ only in upper/lower case. "
+                                f"{CASE_EXPLANATION}", "", rel(sorted(group)[0])))
 
 
 # -- SHACL ------------------------------------------------------------------

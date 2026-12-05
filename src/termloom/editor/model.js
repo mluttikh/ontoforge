@@ -223,7 +223,11 @@ export class Vocabulary {
     if (!name) err("label", "Give the term a name.");
     if (form.isNew) {
       if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(id || "")) err("id", "The identifier may only contain letters, digits, dashes, dots and underscores.");
-      else if (this.terms.has(this.s.baseIri + id)) err("id", `There is already a term with the identifier "${id}".`);
+      else {
+        const clash = [...this.terms.values()].find((t) => t.id.toLowerCase() === id.toLowerCase());
+        if (clash && clash.id === id) err("id", `There is already a term with the identifier "${id}".`);
+        else if (clash) err("id", `There is already a term "${clash.id}" (${this.label(clash.iri)}). Identifiers that differ only in upper/lower case are not allowed: on Windows and macOS their files would be the same file.`);
+      }
     }
     for (const [l, label] of Object.entries(form.labels)) {
       const clash = [...this.terms.values()].find((t) => t.iri !== form.iri && t.module === form.module &&

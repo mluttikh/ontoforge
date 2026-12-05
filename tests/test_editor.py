@@ -155,3 +155,11 @@ def test_editor_javascript_tests():
     r = subprocess.run(["node", "--test", *sorted(str(p) for p in (ROOT / "tests" / "js").glob("*.test.mjs"))],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+
+
+def test_local_editor_refuses_a_new_file_differing_only_in_case(local_server, config):
+    path = "vocab/fleet/Truck.ttl"
+    text = (config.root / "vocab/fleet/truck.ttl").read_text().replace("t:truck", "t:Truck")
+    status, result = call(local_server + "/edit/api/file", "PUT", {"path": path, "text": text, "sha": None}, {"X-Termloom": "1"})
+    assert status == 409 and "differs only in upper/lower case" in result["message"]
+    assert [p.name for p in (config.root / "vocab/fleet").iterdir() if p.name.lower() == "truck.ttl"] == ["truck.ttl"]

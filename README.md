@@ -68,7 +68,8 @@ the administrators. See
 
 ## Repository conventions
 
-- `vocab/<module>/<id>.ttl`: one term per file; ids never change.
+- `vocab/<module>/<id>.ttl`: one term per file; ids never change. Ids that differ only in upper/lower case
+  are refused (`validate`, `add`, `import-csv` and the editor): on Windows and macOS they would be the same file.
 - Only `skos:broader` is stored; narrower links and top terms are derived when publishing, so a change touches one file.
 - Status per term with `adms:status`: draft, approved, deprecated, withdrawn.
 - `shapes/`: SHACL rules; their `sh:message` texts are what contributors see.

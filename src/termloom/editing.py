@@ -107,6 +107,11 @@ class LocalEditor:
         from .validate import validate
 
         path = self.resolve(rel)
+        if sha is None and path.parent.is_dir():
+            clash = next((p.name for p in path.parent.iterdir() if p.name != path.name and p.name.casefold() == path.name.casefold()), "")
+            if clash:
+                raise EditError(409, f"There is already a file {clash} whose name differs only in "
+                                     "upper/lower case. Choose another identifier.")
         current = path.read_bytes() if path.exists() else None
         if (current is None) != (sha is None) or (current is not None and blob_sha(current) != sha):
             raise EditError(409, "This term was changed outside the editor in the meantime. It has been reloaded; "
