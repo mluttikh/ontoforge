@@ -1,6 +1,7 @@
 // Run the feedback bot locally under Node, for trying the website form without deploying:
 //   node dev.mjs                      # dry run: shows the issue it would create
 //   GITHUB_TOKEN=... node dev.mjs     # really creates issues in GITHUB_REPO
+//   GITHUB_APP_ID=... GITHUB_APP_PRIVATE_KEY_FILE=app.pem node dev.mjs   # the same, as a GitHub App
 // Settings come from wrangler.toml [vars], overridable with environment variables.
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
@@ -10,8 +11,10 @@ const vars = {};
 const toml = readFileSync(new URL("./wrangler.toml", import.meta.url), "utf8");
 const section = toml.split(/^\[vars\]\s*$/m)[1]?.split(/^\[/m)[0] || "";
 for (const m of section.matchAll(/^([A-Z_]+)\s*=\s*"([^"]*)"/gm)) vars[m[1]] = m[2];
-const env = { ...vars, ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k in vars || ["GITHUB_TOKEN", "TURNSTILE_SECRET", "DRY_RUN"].includes(k))) };
-if (!env.GITHUB_TOKEN && env.DRY_RUN === undefined) env.DRY_RUN = "true";
+const SECRETS = ["GITHUB_TOKEN", "GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY", "GITHUB_APP_INSTALLATION_ID", "TURNSTILE_SECRET", "DRY_RUN"];
+const env = { ...vars, ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k in vars || SECRETS.includes(k))) };
+if (process.env.GITHUB_APP_PRIVATE_KEY_FILE) env.GITHUB_APP_PRIVATE_KEY = readFileSync(process.env.GITHUB_APP_PRIVATE_KEY_FILE, "utf8");
+if (!env.GITHUB_TOKEN && !env.GITHUB_APP_ID && env.DRY_RUN === undefined) env.DRY_RUN = "true";
 // Local websites (termloom serve, or a file opened from disk) may always send feedback here.
 env.ALLOWED_ORIGINS = [env.ALLOWED_ORIGINS, "http://localhost:8000", "http://127.0.0.1:8000", "null"].filter(Boolean).join(",");
 

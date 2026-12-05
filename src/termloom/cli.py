@@ -274,6 +274,15 @@ def cmd_pages(args) -> int:
     return 0
 
 
+def cmd_doctor(args) -> int:
+    from .doctor import FAIL, Doctor, login, render
+
+    cfg = _config(args)
+    checks = Doctor(cfg, login(cfg)).run()
+    print(render(cfg, checks))
+    return 1 if any(c.status == FAIL for c in checks) else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="termloom", description="Build, check, publish and review Git-based ontologies.")
     p.add_argument("--version", action="version", version=f"termloom {__version__}")
@@ -360,6 +369,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--marker", required=True, help="name of the comment, e.g. checks or preview")
     s.add_argument("--body-file", required=True)
     s.set_defaults(func=cmd_comment)
+
+    s = sub.add_parser("doctor", help="check the repository's GitHub settings and explain what to change")
+    s.set_defaults(func=cmd_doctor)
 
     s = sub.add_parser("setup-github", help="create feedback labels and enable GitHub Pages (uses gh)")
     s.add_argument("--no-pages", action="store_true")

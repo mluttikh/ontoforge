@@ -17,7 +17,14 @@ termloom init my-vocabulary --title "..." --base-iri https://data.example.com/de
 gh auth login --hostname github.example.com   # once, if you haven't already
 termloom setup-github                         # labels, GitHub Pages, and the site's real address
 git commit -am "Set the site address" && git push
+termloom doctor                               # checks everything below and says what to change
 ```
+
+`termloom doctor` reads the repository's settings and reports, in plain words, what works, what
+doesn't, and which fixes need the GitHub administrators: GitHub Pages, every branch rule that applies
+to `gh-pages` (including organisation rulesets), the Actions policy, variables and runners, recent
+workflow runs, the website and the feedback bot. Without admin rights on the repository some settings
+can't be read; those checks are marked as skipped.
 
 `setup-github` writes the site's address into `site.url`. On github.com a public site is at
 `https://<owner>.github.io/<repo>/`, but a **privately published** site gets a random address, and
@@ -94,12 +101,20 @@ to the repository. Within a company, contributors normally work on branches, whe
 ## The feedback bot
 
 Set `GITHUB_API_URL` in `feedback-bot/wrangler.toml` (`termloom init --host` does this) and
-`ALLOWED_ORIGINS` to the origin of `site.url`. Many companies restrict personal access tokens
-(fine-grained tokens need approval by default; some block them) and IP allow lists also apply to the
-bot. Check with the GitHub administrators before deploying it; support for logging in as a GitHub App
-is planned.
+`ALLOWED_ORIGINS` to the origin of `site.url`.
+
+Let the bot log in as a **GitHub App** rather than with a personal access token: companies often
+restrict personal tokens (fine-grained tokens need approval by default; some organisations block
+them), and a token belongs to one person. The app gets only *Issues: read and write* on the one
+repository, the bot asks for short-lived tokens limited to that, and issues appear as created by the
+app. With an IP allow list, enable *IP allow list configuration for installed GitHub Apps* and add the
+bot's outgoing addresses to the app. Step-by-step instructions are in `feedback-bot/README.md`. The bot
+runs on Cloudflare Workers, but is a standard web request handler that also runs on platforms your
+company allows (a container with Node.js, Deno, Bun).
 
 ## Checklist for the GitHub administrators
+
+`termloom doctor` checks most of these.
 
 - GitHub Pages is enabled for the organisation, with the visibility you need.
 - Rulesets that cover all branches don't require pull requests for `gh-pages` (or use
@@ -109,3 +124,4 @@ is planned.
   runners whose addresses are on the list.
 - If installing from the internet is blocked: termloom in the internal package index, and
   `PIP_INDEX_URL` and `TERMLOOM_SPEC` set as organisation variables.
+- For the feedback bot: a GitHub App with *Issues: read and write*, installed on the repository.

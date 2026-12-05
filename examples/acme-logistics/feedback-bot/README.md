@@ -23,20 +23,45 @@ Open a term, send feedback, and watch the issue text appear in the first termina
 
 ## Deploy
 
-1. **Create a GitHub token** that can only create issues in this repository: GitHub → Settings →
-   Developer settings → Fine-grained tokens → Generate new token. Repository access: *Only select
-   repositories* → this one. Permissions: *Issues: Read and write*. Nothing else.
+1. **Give the bot a GitHub identity.** Two options:
+
+   - **A GitHub App (recommended, and what companies usually require).** The bot then works with
+     short-lived tokens limited to creating issues in this one repository, issues appear as created
+     by the app rather than by a person, and nothing breaks when someone leaves.
+     On GitHub: your organisation → Settings → Developer settings → GitHub Apps → New GitHub App
+     (on your own server or ghe.com, the same menu there).
+     - Name: e.g. "Vocabulary feedback". Homepage URL: the website's address.
+     - Webhook: switch *Active* off.
+     - Repository permissions: **Issues: Read and write** (Metadata: read-only is added
+       automatically). Nothing else.
+     - Where can it be installed: *Only on this account*.
+     - Create it, note its **App ID**, and *Generate a private key* (a `.pem` file).
+     - *Install App* → only select repositories → this repository. Organisation owners may need to
+       approve the installation.
+     - If your organisation uses an IP allow list, enable *IP allow list configuration for installed
+       GitHub Apps* and add the bot's outgoing addresses to the app's IP allow list, or the calls
+       will be refused.
+
+   - **A fine-grained personal access token** (quicker for trying it out): Settings → Developer
+     settings → Fine-grained tokens → Generate new token; only this repository; *Issues: Read and
+     write*. Organisations may need to approve it, or may not allow such tokens at all.
+
 2. **Check `wrangler.toml`**: `GITHUB_REPO`, `GITHUB_API_URL`, `BASE_IRI` and `ALLOWED_ORIGINS`
    (the website's address without a path, e.g. `https://owner.github.io`; for a privately
-   published site, the origin of `site.url` in `ontology.yaml`).
+   published site, the origin of `site.url` in `ontology.yaml`). For a GitHub App, also set
+   `GITHUB_APP_ID`.
 3. **Deploy** (needs a free Cloudflare account and Node.js):
    ```bash
    npx wrangler login
-   npx wrangler secret put GITHUB_TOKEN      # paste the token
+   npx wrangler secret put GITHUB_APP_PRIVATE_KEY < app.private-key.pem   # or: secret put GITHUB_TOKEN
    npx wrangler deploy                       # prints the bot's address, e.g. https://....workers.dev
    ```
 4. **Turn it on**: put that address in `ontology.yaml` under `feedback.endpoint`, commit and push.
    The website is rebuilt with the form.
+
+The bot is a standard web request handler (`handle(request, env)` in `worker.js`), so it can also
+run on other platforms your company allows, such as a container with `node dev.mjs`, Deno or Bun;
+pass the same settings as environment variables.
 
 ## Spam protection
 
@@ -50,8 +75,8 @@ Open a term, send feedback, and watch the issue text appear in the first termina
   run `npx wrangler secret put TURNSTILE_SECRET` with its secret key, and put its site key in
   `ontology.yaml` under `feedback.turnstile_site_key`.
 
-The token can only create and edit issues in one repository, so a leak can at worst create spam
-issues; revoke it on GitHub and set a new one.
+The bot can only create and edit issues in one repository, so a leaked key or token can at worst
+create spam issues; revoke it on GitHub (generate a new app key, or a new token) and set the new one.
 
 ## Privacy
 

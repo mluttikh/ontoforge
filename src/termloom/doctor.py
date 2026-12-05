@@ -1,0 +1,406 @@
+"""``termloom doctor``: check a repository's GitHub settings against what termloom needs, and explain
+in plain words what to change or whom to ask. Works on github.com, ghe.com and Enterprise Server.
+
+Checks that need rights the caller doesn't have are reported as skipped, with what to ask for.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from .config import Config
+from .github_api import GitHubAPI, GitHubError
+from .pages import public_url
+
+OK, INFO, WARN, FAIL, SKIP = "ok", "info", "warn", "fail", "skip"
+SYMBOLS = {OK: "✓", INFO: "i", WARN: "!", FAIL: "✗", SKIP: "–"}
+FEEDBACK_LABELS = ["feedback", "comment", "change", "new-term"]
+WORKFLOWS = {
+    "ontology-checks.yml": "Ontology checks",
+    "publish-site.yml": "Publish website",
+    "pr-preview.yml": "Preview",
+    "feedback-triage.yml": "Feedback triage",
+}
+# Branch rules and what they mean for publishing to gh-pages with signed, forward-only API commits.
+RULES_FINE = {
+    "non_fast_forward": "blocks force pushes",
+    "required_signatures": "requires signed commits",
+    "required_linear_history": "requires linear history",
+    "deletion": "blocks deleting the branch",
+}
+RULES_BLOCKING = {
+    "pull_request": "requires a pull request for every change",
+    "update": "restricts who may update the branch",
+    "required_status_checks": "requires status checks to pass first",
+    "required_deployments": "requires a deployment to succeed first",
+    "merge_queue": "requires a merge queue",
+    "workflows": "requires other workflows to pass first",
+}
+RULES_MAYBE = {
+    "commit_message_pattern": "restricts commit messages",
+    "commit_author_email_pattern": "restricts commit author e-mail addresses",
+    "committer_email_pattern": "restricts committer e-mail addresses",
+    "file_path_restriction": "restricts which files may be changed",
+    "file_extension_restriction": "restricts file types",
+    "max_file_size": "limits file sizes",
+    "max_file_path_length": "limits file path lengths",
+}
+
+# http(method, url, headers) -> (status, headers, body); replaceable in tests
+Http = Callable[[str, str, dict], tuple[int, dict, bytes]]
+
+
+def _http(method: str, url: str, headers: dict) -> tuple[int, dict, bytes]:
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    opener = urllib.request.build_opener(NoRedirect)
+    req = urllib.request.Request(url, method=method, headers={"User-Agent": "termloom-doctor", **headers})
+    try:
+        with opener.open(req, timeout=20) as r:
+            return r.status, dict(r.headers), r.read(2000)
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers or {}), e.read(2000) if e.fp else b""
+
+
+@dataclass
+class Check:
+    area: str
+    status: str
+    message: str
+    fix: str = ""
+    admin: bool = False  # the fix needs the GitHub administrators
+
+
+class Doctor:
+    def __init__(self, config: Config, api: GitHubAPI | None, http: Http = _http):
+        self.cfg, self.api, self.http = config, api, http
+        self.checks: list[Check] = []
+        self.variables: dict[str, str] = {}
+        self.is_admin = False
+
+    def add(self, area, status, message, fix="", admin=False):
+        self.checks.append(Check(area, status, message, fix, admin))
+
+    def get(self, path: str):
+        """GET from the API; returns (status, payload). 404/403 are answers, not errors."""
+        try:
+            return 200, self.api.request("GET", path)
+        except GitHubError as e:
+            return e.status, str(e)
+
+    # -- the checks -------------------------------------------------------------------------
+    def run(self) -> list[Check]:
+        self.check_settings()
+        if self.api is None or not self.cfg.github.enabled:
+            return self.checks
+        if not self.check_repository():
+            return self.checks
+        self.check_labels()
+        self.check_pages()
+        if self.cfg.site_publishing == "branch":
+            self.check_branch_rules()
+        self.check_actions()
+        self.check_runs()
+        self.check_website()
+        self.check_bot()
+        return self.checks
+
+    def check_settings(self):
+        cfg, area = self.cfg, "Settings"
+        if not cfg.github.enabled:
+            self.add(area, FAIL, "github.repo is not set in ontology.yaml.", "Set it to owner/name of the repository.")
+            return
+        self.add(area, OK, f"Repository {cfg.github.repo} on {cfg.github.hostname}; publishing: {cfg.site_publishing}.")
+        if not public_url(cfg):
+            self.add(area, WARN, "site.url is empty, so links to the website can't be made.",
+                     "Run 'termloom setup-github'; it stores the site's address in ontology.yaml.")
+        top = _repo_top(cfg.root)
+        missing = [w for w in WORKFLOWS if not (top / ".github" / "workflows" / w).exists()]
+        if missing:
+            self.add(area, WARN, f"Workflow files missing: {', '.join(missing)}.",
+                     "Copy them from a new project ('termloom init') into .github/workflows/.")
+        if self.api is None:
+            self.add("GitHub", SKIP, "Not checked: no GitHub login found.",
+                     f"Log in with 'gh auth login --hostname {cfg.github.hostname}', or set GITHUB_TOKEN.")
+
+    def check_repository(self) -> bool:
+        area = "Repository"
+        status, repo = self.get("")
+        if status != 200:
+            if "IP allow list" in str(repo):
+                self.add(area, FAIL, "GitHub refused the request because of the organisation's IP allow list.",
+                         "Run this from a network on the allow list (e.g. the company network or VPN).", admin=True)
+            else:
+                self.add(area, FAIL, f"Can't open {self.cfg.github.repo} on {self.cfg.github.hostname} ({repo}).",
+                         "Check github.repo and github.host, and that your login can read the repository. "
+                         "With single sign-on, authorise your token for the organisation.")
+            return False
+        perms = repo.get("permissions") or {}
+        self.is_admin = bool(perms.get("admin"))
+        self.add(area, OK, f"Found {repo.get('full_name')} ({repo.get('visibility', 'private' if repo.get('private') else 'public')}).")
+        if not repo.get("has_issues", True):
+            self.add(area, FAIL, "Issues are switched off, so feedback can't be collected.",
+                     "Repository Settings → General → Features → Issues.")
+        if repo.get("default_branch") and repo["default_branch"] != self.cfg.github.branch:
+            self.add(area, WARN, f"The default branch is '{repo['default_branch']}', but ontology.yaml says "
+                     f"'{self.cfg.github.branch}'.", "Set github.branch, and the branch in the workflows, to match.")
+        if not self.is_admin:
+            self.add(area, INFO, "You don't have admin rights on this repository, so some settings can't be read; "
+                     "those checks are marked as skipped.")
+        return True
+
+    def check_labels(self):
+        area = "Labels"
+        try:
+            names = {label["name"] for label in self.api.paginate("labels")}
+        except GitHubError as e:
+            self.add(area, SKIP, f"Could not read labels ({e}).")
+            return
+        missing = [n for n in FEEDBACK_LABELS if n not in names]
+        if missing:
+            self.add(area, FAIL, f"Missing labels: {', '.join(missing)}. GitHub silently drops labels that don't "
+                     "exist, and triage only handles issues labelled 'feedback'.", "Run 'termloom setup-github'.")
+        else:
+            self.add(area, OK, "The feedback labels exist.")
+
+    def check_pages(self):
+        area, cfg = "GitHub Pages", self.cfg
+        status, pages = self.get("pages")
+        if status == 404:
+            self.add(area, FAIL, "GitHub Pages is not set up for this repository.",
+                     "Run 'termloom setup-github'. If that fails, Pages may not be allowed for the organisation.",
+                     admin=False)
+            return
+        if status != 200:
+            self.add(area, SKIP, f"Could not read the Pages settings ({pages}).")
+            return
+        want = ("legacy", "gh-pages") if cfg.site_publishing == "branch" else ("workflow", None)
+        source = (pages.get("source") or {}).get("branch")
+        if pages.get("build_type") != want[0] or (want[1] and source != want[1]):
+            how = "the gh-pages branch" if want[1] else "GitHub Actions"
+            self.add(area, FAIL, f"Pages is not published from {how}, as site.publishing: {cfg.site_publishing} needs.",
+                     "Run 'termloom setup-github'.")
+        else:
+            self.add(area, OK, f"Published from {'the gh-pages branch' if want[1] else 'GitHub Actions'}.")
+        url = (pages.get("html_url") or "").rstrip("/") + "/"
+        if url != "/" and url != public_url(cfg):
+            self.add(area, WARN, f"The site is at {url}, but site.url says '{cfg.site_url or '(empty)'}'.",
+                     "Run 'termloom setup-github', or correct site.url.")
+        if pages.get("public") is False:
+            self.add(area, INFO, "The site is published privately: only people who can read the repository can open "
+                     "it (with an internal repository: everyone in the enterprise).")
+        if cfg.site_publishing == "branch":
+            if self.get("branches/gh-pages")[0] == 404:
+                self.add(area, INFO, "The gh-pages branch doesn't exist yet; the first publish creates it.")
+
+    def check_branch_rules(self):
+        area = "Branch rules"
+        status, rules = self.get("rules/branches/gh-pages")
+        if status != 200:
+            self.add(area, SKIP, f"Could not read the rules for gh-pages ({rules}).")
+            rules = []
+        names: dict = {}
+
+        def where(rule) -> str:
+            rid = rule.get("ruleset_id")
+            if rid not in names:
+                s, rs = self.get(f"rulesets/{rid}")
+                names[rid] = rs.get("name") if s == 200 and isinstance(rs, dict) else None
+            kind = "organisation" if rule.get("ruleset_source_type") == "Organization" else "repository"
+            name = names[rid]
+            return f"{kind} ruleset '{name}'" if name else f"{kind} ruleset {rid}"
+
+        exists = self.get("branches/gh-pages")[0] == 200
+        blocking, unknown = False, status != 200
+        for rule in rules:
+            kind = rule.get("type")
+            if kind in RULES_FINE:
+                self.add(area, OK, f"{where(rule)} {RULES_FINE[kind]}: fine, termloom's commits are signed and "
+                         "only move the branch forward.")
+            elif kind == "creation":
+                if exists:
+                    self.add(area, OK, f"{where(rule)} blocks creating branches; gh-pages exists already.")
+                else:
+                    blocking = True
+                    self.add(area, FAIL, f"{where(rule)} blocks creating branches, and gh-pages doesn't exist yet.",
+                             "Ask for gh-pages to be created, or excluded from this ruleset.", admin=True)
+            elif kind in RULES_BLOCKING:
+                blocking = True
+                self.add(area, FAIL, f"{where(rule)} {RULES_BLOCKING[kind]} on gh-pages, so the website can't be "
+                         "published there (unless GitHub Actions may bypass it).",
+                         "Ask for gh-pages to be excluded from this ruleset, or set site.publishing: actions "
+                         "(no previews) and run 'termloom setup-github'.", admin=True)
+            elif kind in RULES_MAYBE:
+                self.add(area, WARN, f"{where(rule)} {RULES_MAYBE[kind]} on gh-pages; this may refuse the website's "
+                         "commits (made by GitHub Actions, with messages like 'Publish website').",
+                         "If publishing fails, ask for gh-pages to be excluded from this ruleset.", admin=True)
+            elif kind:
+                self.add(area, INFO, f"{where(rule)} has rule '{kind}' on gh-pages.")
+        if exists:
+            status, protection = self.get("branches/gh-pages/protection")
+            if status == 200 and (protection.get("required_pull_request_reviews") or protection.get("restrictions")
+                                  or protection.get("required_status_checks")):
+                blocking = True
+                self.add(area, FAIL, "Classic branch protection on gh-pages requires reviews, checks or restricts "
+                         "pushes, so the website can't be published there.",
+                         "Remove that protection from gh-pages (Settings → Branches).", admin=not self.is_admin)
+            elif status == 403:
+                unknown = True
+                self.add(area, SKIP, "Could not read classic branch protection (needs admin rights).")
+        if not blocking and not unknown:
+            self.add(area, OK, "Nothing stops the workflows from publishing to gh-pages.")
+
+    def check_actions(self):
+        area = "GitHub Actions"
+        status, perms = self.get("actions/permissions")
+        if status == 200:
+            if not perms.get("enabled", True):
+                self.add(area, FAIL, "GitHub Actions is switched off for this repository.",
+                         "Repository Settings → Actions → General.", admin=not self.is_admin)
+            allowed = perms.get("allowed_actions")
+            if allowed == "local_only":
+                self.add(area, FAIL, "Only actions from inside the organisation may run, but the workflows use GitHub's "
+                         "own actions (actions/checkout, actions/setup-python).",
+                         "Ask to also allow actions created by GitHub.", admin=True)
+            elif allowed == "selected":
+                s, sel = self.get("actions/permissions/selected-actions")
+                patterns = (sel.get("patterns_allowed") or []) if s == 200 else []
+                if s == 200 and not sel.get("github_owned_allowed") and not any(p.startswith("actions/") for p in patterns):
+                    self.add(area, FAIL, "The organisation's list of allowed actions doesn't include GitHub's own actions.",
+                             "Ask to allow actions created by GitHub (or actions/checkout, actions/setup-python, "
+                             "actions/upload-pages-artifact and actions/deploy-pages).", admin=True)
+                else:
+                    self.add(area, OK, "GitHub's own actions are allowed.")
+            else:
+                self.add(area, OK, "Actions is on and GitHub's own actions are allowed.")
+        else:
+            self.add(area, SKIP, "Could not read the Actions policy (needs admin rights). The workflows need GitHub's "
+                     "own actions to be allowed.")
+
+        for path in ("actions/variables", "actions/organization-variables"):
+            s, data = self.get(f"{path}?per_page=30")
+            if s == 200:
+                for v in data.get("variables", []):
+                    self.variables.setdefault(v["name"], v.get("value", ""))
+        mine = {k: v for k, v in self.variables.items() if k.startswith("TERMLOOM_") or k == "PIP_INDEX_URL"}
+        if mine:
+            self.add(area, INFO, "Variables: " + ", ".join(f"{k}={v}" for k, v in sorted(mine.items())) + ".")
+        runs_on = mine.get("TERMLOOM_RUNS_ON")
+        if runs_on:
+            try:
+                labels = json.loads(runs_on)
+            except ValueError:
+                self.add(area, FAIL, f"TERMLOOM_RUNS_ON is not valid JSON: {runs_on}",
+                         'Write it with quotes, e.g. "ubuntu-latest" or ["self-hosted", "linux"].')
+                labels = None
+            if labels and "self-hosted" in (labels if isinstance(labels, list) else [labels]):
+                s, runners = self.get("actions/runners")
+                if s == 200 and not any(r.get("status") == "online" for r in runners.get("runners", [])):
+                    self.add(area, WARN, "No online self-hosted runner is registered for this repository (organisation "
+                             "runners can't be checked from here).", "Check with whoever manages the runners.")
+        if self.cfg.github.hostname != "github.com" and "TERMLOOM_SPEC" not in mine:
+            self.add(area, INFO, "The workflows install termloom from github.com. If your runners can't reach the "
+                     "internet, set TERMLOOM_SPEC (and PIP_INDEX_URL) to install it from your internal package index.")
+
+    def check_runs(self):
+        area = "Recent runs"
+        s, data = self.get("actions/runs?per_page=50")
+        if s != 200:
+            return
+        latest: dict = {}
+        for run in data.get("workflow_runs", []):
+            name = run.get("name")
+            if name in WORKFLOWS.values() and name not in latest and run.get("status") == "completed":
+                latest[name] = run
+        for name, run in sorted(latest.items()):
+            if run.get("conclusion") in ("success", "skipped", "neutral"):
+                self.add(area, OK, f"'{name}' last ran fine.")
+            else:
+                self.add(area, FAIL, f"'{name}' last ended with '{run.get('conclusion')}'.",
+                         f"See {run.get('html_url')} for the error.")
+
+    def check_website(self):
+        url = public_url(self.cfg)
+        if not url:
+            return
+        try:
+            status, headers, _ = self.http("GET", url + "index.html", {})
+        except Exception as e:  # network errors, DNS, certificates
+            self.add("Website", WARN, f"Could not reach {url} ({e}).")
+            return
+        if status == 200:
+            self.add("Website", OK, f"{url} is online.")
+        elif status in (301, 302, 303, 307, 308):
+            self.add("Website", INFO, f"{url} asks visitors to sign in (privately published).")
+        else:
+            self.add("Website", WARN, f"{url} answered {status}.",
+                     "If the site was only just set up, wait for the 'Publish website' workflow.")
+
+    def check_bot(self):
+        endpoint, area = self.cfg.feedback.endpoint, "Feedback bot"
+        if not self.cfg.feedback.enabled:
+            return
+        url = public_url(self.cfg)
+        origin = "/".join(url.split("/")[:3]) if url else ""
+        try:
+            status, headers, _ = self.http("OPTIONS", endpoint, {"Origin": origin, "Access-Control-Request-Method": "POST"})
+        except Exception as e:
+            self.add(area, FAIL, f"Could not reach the feedback bot at {endpoint} ({e}).")
+            return
+        allowed = {k.lower(): v for k, v in headers.items()}.get("access-control-allow-origin")
+        if status in (200, 204) and allowed in (origin, "*"):
+            self.add(area, OK, f"The bot accepts feedback from {origin}.")
+        else:
+            self.add(area, FAIL, f"The bot doesn't accept feedback from {origin or 'the website'} (answered {status}).",
+                     f"Add {origin} to ALLOWED_ORIGINS in feedback-bot/wrangler.toml and deploy the bot again.")
+
+
+def _repo_top(root: Path) -> Path:
+    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, text=True)
+    return Path(r.stdout.strip()) if r.returncode == 0 else root
+
+
+def login(config: Config) -> GitHubAPI | None:
+    """GitHub login from GITHUB_TOKEN/GH_TOKEN, or from the GitHub CLI for the configured host."""
+    import os
+
+    if not (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")):
+        try:
+            r = subprocess.run(["gh", "auth", "token", "--hostname", config.github.hostname],
+                               capture_output=True, text=True)
+        except FileNotFoundError:
+            return None
+        if r.returncode != 0 or not r.stdout.strip():
+            return None
+        token = r.stdout.strip()
+    else:
+        token = os.environ.get("GITHUB_TOKEN") or os.environ["GH_TOKEN"]
+    # The configured repository and server, also when run inside a workflow of another repository.
+    return GitHubAPI(config.github.api_url, token, config.github.repo)
+
+
+def render(config: Config, checks: list[Check]) -> str:
+    out = [f"termloom doctor: {config.github.repo or '(no repository)'} on {config.github.hostname}", ""]
+    area = None
+    for c in checks:
+        if c.area != area:
+            area = c.area
+            out.append(area)
+        out.append(f"  {SYMBOLS[c.status]} {c.message}")
+        if c.fix:
+            out.append(f"      {'Ask your GitHub administrators: ' if c.admin else 'Fix: '}{c.fix}")
+    fails = sum(c.status == FAIL for c in checks)
+    warns = sum(c.status == WARN for c in checks)
+    out += ["", "All good." if not fails and not warns else f"{fails} problem(s), {warns} warning(s)."]
+    admin = [c for c in checks if c.admin and c.status in (FAIL, WARN)]
+    if admin:
+        out.append(f"{len(admin)} of them need your GitHub administrators; see docs/company-github.md for a checklist.")
+    return "\n".join(out)

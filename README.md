@@ -48,6 +48,7 @@ GitHub Pages); the workflows do the rest. Live demo: https://mluttikh.github.io/
 | `build` / `serve` | Generate the static website (works from `file://` too) |
 | `build --preview-base origin/main` | Build a preview of proposed changes: a banner, a "what changed" page, badges and before/after on changed terms |
 | `pages publish/remove/url` | Put the website, or a pull request's preview under `preview/pr-N/`, on the `gh-pages` branch |
+| `doctor` | Check the repository's GitHub settings (Pages, branch rules, Actions policy, labels, runners, bot) and explain what to change or whom to ask |
 | `setup-github` | Create the feedback labels, set up GitHub Pages and store the site's address (uses `gh`) |
 | `triage ISSUE.md [--apply N]` | Find the term and steward behind a feedback issue; `--apply` labels, assigns and replies |
 | `comment N --marker NAME` | Create or update a bot comment on an issue or pull request (used by the workflows) |
@@ -58,7 +59,9 @@ termloom works on GitHub.com, GitHub Enterprise Cloud (also with managed users a
 `ghe.com`) and GitHub Enterprise Server, wherever GitHub Pages is available: set `github.host`, or
 use `termloom init --host`. Workflows need no GitHub CLI and use only GitHub's own actions; the
 website is published with commits signed by GitHub and without force pushes, so common branch
-rulesets are fine; runners, package index and version are repository variables. See
+rulesets are fine; runners, package index and version are repository variables; the feedback bot
+can log in as a GitHub App. `termloom doctor` checks a repository's settings and says what to ask
+the administrators. See
 [docs/company-github.md](docs/company-github.md), including a checklist for GitHub administrators.
 
 ## Repository conventions

@@ -8,9 +8,16 @@
 //                      or https://<your-server>/api/v3 for GitHub Enterprise Server
 //   BASE_IRI           only terms under this IRI are accepted
 //   ALLOWED_ORIGINS    comma-separated origins of the website, e.g. https://owner.github.io
+//   Log in as a GitHub App (recommended; see README.md):
+//   GITHUB_APP_ID               the app's ID
+//   GITHUB_APP_PRIVATE_KEY      secret: the app's private key (PEM)
+//   GITHUB_APP_INSTALLATION_ID  optional; found automatically from GITHUB_REPO
+//   or with a personal token:
 //   GITHUB_TOKEN       secret: fine-grained token with "Issues: read and write" on GITHUB_REPO
 //   TURNSTILE_SECRET   optional secret: enables Cloudflare Turnstile verification
 //   DRY_RUN            "true": return the issue that would be created instead of creating it
+
+import { githubToken } from "./github-app.js";
 
 const LIMITS = { short: 200, long: 4000, body: 20000 };
 const MIN_SECONDS = 3; // humans need longer than this to fill in the form
@@ -158,10 +165,17 @@ export async function handle(request, env, fetchImpl = fetch) {
   if (String(env.DRY_RUN) === "true") return json(200, { ok: true, url: null, dryRun: true, issue }, headers);
 
   const api = String(env.GITHUB_API_URL || "https://api.github.com").replace(/\/+$/, "");
+  let token;
+  try {
+    token = await githubToken(env, api, fetchImpl);
+  } catch (e) {
+    console.log(String(e && e.message || e));
+    return json(502, { ok: false, error: "Your feedback could not be saved right now. Please try again later." }, headers);
+  }
   const r = await fetchImpl(`${api}/repos/${env.GITHUB_REPO}/issues`, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+      Authorization: `Bearer ${token}`,
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
       "User-Agent": "termloom-feedback-bot",

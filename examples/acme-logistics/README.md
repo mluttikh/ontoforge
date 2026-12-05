@@ -28,6 +28,8 @@ termloom serve                  # build the website and open it locally
    feedback forms use and serves GitHub Pages from the `gh-pages` branch, where the workflows put
    the website and a preview of every pull request.
 3. Commit the change to `ontology.yaml`: `setup-github` stores the website's address in `site.url`.
+4. Run `termloom doctor` to check that everything is in place; it explains what to change, and what
+   to ask your GitHub administrators.
 
 On company GitHub (Enterprise Cloud, `ghe.com` or your own server) see
 <https://github.com/mluttikh/termloom/blob/main/docs/company-github.md>: which branch rules work,

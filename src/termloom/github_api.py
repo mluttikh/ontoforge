@@ -56,8 +56,12 @@ class GitHubAPI:
 
     def request(self, method: str, path: str, data=None, ok=(200, 201, 204)):
         """path is relative to the repository ("issues/1") or absolute ("/user")."""
-        url = path if path.startswith("http") else (
-            f"{self.api_url}{path}" if path.startswith("/") else f"{self.api_url}/repos/{self.repo}/{path}")
+        if path.startswith("http"):
+            url = path
+        elif path.startswith("/"):
+            url = f"{self.api_url}{path}"
+        else:  # relative to the repository; "" is the repository itself
+            url = f"{self.api_url}/repos/{self.repo}" + (f"/{path}" if path else "")
         headers = {
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {self.token}",

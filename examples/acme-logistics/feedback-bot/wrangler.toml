@@ -10,6 +10,11 @@ BASE_IRI = "https://example.org/acme/def/"
 # Origins (scheme + host, no path) of the website that may send feedback, comma-separated.
 ALLOWED_ORIGINS = "https://mluttikh.github.io"
 
+# Log in as a GitHub App (recommended, see README.md): put the app's ID here ...
+# GITHUB_APP_ID = "123456"
+# ... and its private key as a secret. Or use a personal token instead (GITHUB_TOKEN).
+
 # Secrets (never put these in this file):
-#   npx wrangler secret put GITHUB_TOKEN        fine-grained token, "Issues: read and write" on GITHUB_REPO only
+#   npx wrangler secret put GITHUB_APP_PRIVATE_KEY < app.private-key.pem
+#   npx wrangler secret put GITHUB_TOKEN        or: fine-grained token, "Issues: read and write" on GITHUB_REPO only
 #   npx wrangler secret put TURNSTILE_SECRET    optional, enables the Turnstile spam check
