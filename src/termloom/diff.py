@@ -64,54 +64,93 @@ def compute_changes(base: LoadedProject, head: LoadedProject) -> list[SubjectCha
     return changes
 
 
-def render_markdown(base: LoadedProject, head: LoadedProject, changes: list[SubjectChange]) -> str:
-    def show(project, o) -> str:
-        if isinstance(o, Literal):
-            return f"\"{o}\"" + (f" ({o.language})" if o.language else "")
-        if o in STATUS_NAMES:
-            return STATUS_NAMES[o]
-        if (o, None, None) in project.data:
-            return f"*{project.label(o)}*"
-        return f"`{project.curie(o)}`"
+@dataclass
+class FieldChange:
+    name: str  # "definition", "synonym", ...
+    old: list[str]
+    new: list[str]
 
-    def field_name(project, p) -> str:
-        return FIELD_NAMES.get(p) or ("status" if str(p).endswith("#status") else project.curie(p))
 
-    def kind_of(project, s) -> str:
-        types = set(project.data.objects(s, RDF.type))
-        if SKOS.ConceptScheme in types:
-            return "module"
-        if SKOS.Concept in types:
-            return "term"
-        return "resource"
+@dataclass
+class ChangeItem:
+    """One added, changed or removed resource, described in words for people."""
 
-    sections = {"added": [], "changed": [], "removed": []}
+    kind: str  # added | changed | removed
+    entity: str  # term | module | resource
+    subject: URIRef
+    label: str
+    curie: str
+    parents: list[str] = field(default_factory=list)  # broader terms of an added term
+    definition: str = ""  # of an added term, in the default language
+    fields: list[FieldChange] = field(default_factory=list)  # of a changed resource
+
+
+def _show(project: LoadedProject, o) -> str:
+    if isinstance(o, Literal):
+        return f"\"{o}\"" + (f" ({o.language})" if o.language else "")
+    if o in STATUS_NAMES:
+        return STATUS_NAMES[o]
+    if (o, None, None) in project.data:
+        return project.label(o)
+    return project.curie(o)
+
+
+def _field_name(project: LoadedProject, p) -> str:
+    return FIELD_NAMES.get(p) or ("status" if str(p).endswith("#status") else project.curie(p))
+
+
+def _entity(project: LoadedProject, s) -> str:
+    types = set(project.data.objects(s, RDF.type))
+    if SKOS.ConceptScheme in types:
+        return "module"
+    if SKOS.Concept in types:
+        return "term"
+    return "resource"
+
+
+def describe_changes(base: LoadedProject, head: LoadedProject, changes: list[SubjectChange]) -> list[ChangeItem]:
+    items = []
     for ch in changes:
         project = base if ch.kind == "removed" else head
-        name = f"**{project.label(ch.subject)}** (`{project.curie(ch.subject)}`)"
-        kind = kind_of(project, ch.subject)
+        item = ChangeItem(ch.kind, _entity(project, ch.subject), ch.subject,
+                          project.label(ch.subject), project.curie(ch.subject))
         if ch.kind == "added":
-            parents = [show(head, o) for o in ch.added.get(SKOS.broader, set())]
-            where = f" under {', '.join(sorted(parents))}" if parents else ""
+            item.parents = sorted(_show(head, o) for o in ch.added.get(SKOS.broader, set()))
             defs = [o for o in ch.added.get(SKOS.definition, set()) if o.language in (None, head.config.default_language)]
-            text = f"- New {kind} {name}{where}"
-            if defs:
-                text += f"\n  > {defs[0]}"
+            item.definition = str(defs[0]) if defs else ""
+        elif ch.kind == "changed":
+            for p in sorted(set(ch.added) | set(ch.removed), key=lambda p: _field_name(head, p)):
+                item.fields.append(FieldChange(
+                    _field_name(head, p),
+                    sorted(_show(base, o) for o in ch.removed.get(p, set())),
+                    sorted(_show(head, o) for o in ch.added.get(p, set())),
+                ))
+        items.append(item)
+    return items
+
+
+def render_markdown(base: LoadedProject, head: LoadedProject, changes: list[SubjectChange]) -> str:
+    sections = {"added": [], "changed": [], "removed": []}
+    for item in describe_changes(base, head, changes):
+        name = f"**{item.label}** (`{item.curie}`)"
+        if item.kind == "added":
+            where = f" under {', '.join(f'*{p}*' for p in item.parents)}" if item.parents else ""
+            text = f"- New {item.entity} {name}{where}"
+            if item.definition:
+                text += f"\n  > {item.definition}"
             sections["added"].append(text)
-        elif ch.kind == "removed":
-            sections["removed"].append(f"- Removed {kind} {name}")
+        elif item.kind == "removed":
+            sections["removed"].append(f"- Removed {item.entity} {name}")
         else:
             lines = [f"- {name}"]
-            for p in sorted(set(ch.added) | set(ch.removed), key=lambda p: field_name(head, p)):
-                fname = field_name(head, p)
-                old = sorted(show(base, o) for o in ch.removed.get(p, set()))
-                new = sorted(show(head, o) for o in ch.added.get(p, set()))
-                if old and new:
-                    lines.append(f"  - {fname}: {', '.join(old)} → {', '.join(new)}")
-                elif new:
-                    lines.append(f"  - added {fname}: {', '.join(new)}")
+            for f in item.fields:
+                old, new = ", ".join(f.old), ", ".join(f.new)
+                if f.old and f.new:
+                    lines.append(f"  - {f.name}: {old} → {new}")
+                elif f.new:
+                    lines.append(f"  - added {f.name}: {new}")
                 else:
-                    lines.append(f"  - removed {fname}: {', '.join(old)}")
+                    lines.append(f"  - removed {f.name}: {old}")
             sections["changed"].append("\n".join(lines))
 
     if not any(sections.values()):

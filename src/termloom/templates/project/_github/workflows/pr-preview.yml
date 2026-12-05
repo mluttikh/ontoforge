@@ -1,0 +1,64 @@
+name: Preview
+
+# Publishes a preview website for each pull request, so reviewers can see proposed changes as
+# web pages, and removes it when the pull request is closed. Pull requests from forks get no
+# preview: their workflows may not write to this repository.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  TERMLOOM_SPEC: "__TERMLOOM_SPEC__"
+  PR: ${{ github.event.pull_request.number }}
+  REPO: ${{ github.repository }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  preview:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "$TERMLOOM_SPEC"
+
+      - name: Build and publish the preview
+        if: github.event.action != 'closed'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          termloom build --out "$RUNNER_TEMP/preview" --preview-base "origin/$BASE_REF" --preview-number "$PR"
+          termloom pages publish "$RUNNER_TEMP/preview" --preview "$PR"
+          url="$(termloom pages url --preview "$PR")"
+          printf '%s\n' "<!-- termloom:preview -->" "### Preview" "" \
+            "See this proposal as web pages: **[what changes](${url}changes.html)** · [whole site](${url}index.html)" "" \
+            "_Updated for ${HEAD_SHA::7}. GitHub Pages can take a minute to show the new version._" > comment.md
+
+      - name: Remove the preview
+        if: github.event.action == 'closed'
+        run: |
+          termloom pages remove --preview "$PR"
+          printf '%s\n' "<!-- termloom:preview -->" "### Preview" "" "The preview was removed because this pull request was closed." > comment.md
+
+      - name: Post or update the comment
+        run: |
+          id="$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
+                --jq '.[] | select(.body | startswith("<!-- termloom:preview -->")) | .id' | head -n 1)"
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@comment.md > /dev/null
+          else
+            gh pr comment "$PR" --repo "$REPO" --body-file comment.md
+          fi

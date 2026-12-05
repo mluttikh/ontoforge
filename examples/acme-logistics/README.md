@@ -25,8 +25,9 @@ termloom serve                  # build the website and open it locally
 
 1. Create the repository on GitHub and push this folder to it.
 2. Run `termloom setup-github` (needs the GitHub CLI `gh`, logged in). It creates the labels the
-   feedback forms use and enables GitHub Pages with "GitHub Actions" as the source.
+   feedback forms use and serves GitHub Pages from the `gh-pages` branch, where the workflows put
+   the website and a preview of every pull request.
 3. Set `site.url` in `ontology.yaml` to the published address, e.g. `https://<owner>.github.io/<repo>/`.
 
 Every change goes through a pull request. The checks format, validate and summarise the change in
-plain language; merging publishes the website. See `AGENTS.md` for the conventions.
+plain language, and a preview website shows the proposal to reviewers; merging publishes the website. See `AGENTS.md` for the conventions.

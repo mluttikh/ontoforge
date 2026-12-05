@@ -149,3 +149,23 @@ button.btn { width: 100%; font: inherit; font-weight: 500; cursor: pointer; }
 .fb-status.error { background: #fde7e5; color: var(--bad); }
 .fb-alt { margin: 12px 0 0; }
 .cf-turnstile { margin: 0 0 12px; }
+
+/* previews of proposed changes */
+.preview-bar { background: #fff3d6; color: #5c3c00; border-bottom: 1px solid #f0d58c; padding: 10px 0; font-size: 0.93rem; }
+.preview-bar a { color: #5c3c00; text-decoration: underline; }
+.badge.proposal { background: #fff3d6; color: var(--warn); }
+.what-changed { background: #fffaf0; border: 1px solid #f0d58c; border-radius: var(--radius); padding: 12px 16px; margin: 0 0 16px; max-width: 720px; }
+.what-changed h3 { color: var(--warn); }
+.what-changed ul, .ch-fields { margin: 0; padding-left: 18px; }
+del { color: var(--bad); background: #fde7e5; text-decoration: line-through; padding: 0 2px; }
+ins { color: var(--good); background: #e3f4ea; text-decoration: none; padding: 0 2px; }
+ul.changes { list-style: none; padding: 0; display: grid; gap: 10px; }
+ul.changes .ch-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+ul.changes p { margin: 6px 0 0; }
+@media (prefers-color-scheme: dark) {
+  .preview-bar { background: #3a2f12; color: #f3dca0; border-color: #5c4a1c; }
+  .preview-bar a { color: #f3dca0; }
+  .what-changed { background: #2a2515; border-color: #5c4a1c; }
+  del { background: #4a2020; color: #ffb4ab; }
+  ins { background: #1d3a2a; color: #9fe0b8; }
+}

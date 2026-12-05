@@ -1,24 +1,21 @@
 name: Publish website
 
+# Builds the website from main and puts it on the gh-pages branch, which GitHub Pages serves.
+# Previews of pull requests live in the same branch under preview/ and are kept.
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
+  contents: write
 
 env:
+  # How to install the toolkit, e.g. "termloom @ git+https://github.com/<owner>/termloom"
   TERMLOOM_SPEC: "termloom @ git+https://github.com/mluttikh/termloom"
 
 jobs:
-  build:
+  publish:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,17 +23,6 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install "$TERMLOOM_SPEC"
-      - run: termloom build --out _site
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - run: termloom build --out "$RUNNER_TEMP/site"
+      - run: termloom pages publish "$RUNNER_TEMP/site"
+      - run: echo "Published to $(termloom pages url)" >> "$GITHUB_STEP_SUMMARY"

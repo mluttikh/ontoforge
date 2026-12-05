@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}What changed · {{ cfg.title }}{% endblock %}
+{% block content %}
+<nav class="crumbs"><a href="{{ root }}index.html">Home</a> › What changed</nav>
+<h1>What changes in this proposal</h1>
+<p class="lead">These are the differences from the official vocabulary. Open a term to see it in context{% if preview.discussion_url %}, and <a href="{{ preview.discussion_url }}">share what you think</a> before the proposal is accepted{% endif %}.</p>
+
+{% set groups = [("added", "New"), ("changed", "Changed"), ("removed", "Removed")] %}
+{% for kind, title in groups %}
+{% set group = items | selectattr("kind", "equalto", kind) | list %}
+{% if group %}
+<h2>{{ title }} ({{ group | length }})</h2>
+<ul class="changes">
+{% for i in group %}
+  <li class="panel">
+    <div class="ch-head">
+      {% if kind != "removed" and urls.get(i.subject) %}<a href="{{ root }}{{ urls[i.subject] }}"><strong>{{ i.label }}</strong></a>
+      {% elif kind == "removed" and preview.official_url and i.entity == "term" %}<a href="{{ preview.official_url }}c/{{ (i.subject | string)[cfg.base_iri | length:] }}.html"><strong>{{ i.label }}</strong></a>
+      {% else %}<strong>{{ i.label }}</strong>{% endif %}
+      <span class="muted small">{{ i.entity }}{% if i.parents %} under {{ i.parents | join(", ") }}{% endif %}</span>
+    </div>
+    {% if i.definition %}<p>{{ i.definition }}</p>{% endif %}
+    {% if i.fields %}
+    <ul class="ch-fields">
+    {% for f in i.fields %}
+      <li><strong>{{ f.name | capitalize }}</strong>:
+        {{ f | change_html }}</li>
+    {% endfor %}
+    </ul>
+    {% endif %}
+  </li>
+{% endfor %}
+</ul>
+{% endif %}
+{% endfor %}
+{% if not items %}<p>This proposal changes only the formatting, not the content.</p>{% endif %}
+{% endblock %}

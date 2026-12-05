@@ -124,7 +124,26 @@ def _build(args):
         return None
     if args.site_url:
         cfg.site_url = args.site_url
-    n = SiteBuilder(project, out).build()
+    preview = None
+    if getattr(args, "preview_base", None):
+        from .diff import compute_changes, describe_changes
+        from .project import load_project_at_revision
+        from .site import Preview
+
+        try:
+            base = load_project_at_revision(cfg, args.preview_base)
+        except Exception as exc:  # unknown revision, not a Git repository, ...
+            print(f"Error: cannot read revision '{args.preview_base}': {exc}", file=sys.stderr)
+            return None
+        from .pages import preview_path, public_url
+
+        number = str(args.preview_number or "")
+        official = public_url(cfg)
+        discussion = f"{cfg.github.url}/pull/{number}" if number and cfg.github.enabled else ""
+        preview = Preview(number, describe_changes(base, project, compute_changes(base, project)), official, discussion)
+        if official and number:
+            cfg.site_url = f"{official}{preview_path(number)}/"
+    n = SiteBuilder(project, out, preview=preview).build()
     print(f"Built {n} term pages in {out}")
     return out
 
@@ -177,6 +196,37 @@ def cmd_setup_github(args) -> int:
     except RuntimeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
+    return 0
+
+
+def cmd_pages(args) -> int:
+    from .pages import PagesError, preview_path, public_url, update_pages
+
+    cfg = _config(args)
+    path = preview_path(args.preview) if args.preview else ""
+    if args.action == "url":
+        base = public_url(cfg)
+        if not base:
+            print("Error: set site.url or github.repo in ontology.yaml.", file=sys.stderr)
+            return 2
+        print(f"{base}{path}/" if path else base)
+        return 0
+    try:
+        if args.action == "publish":
+            if not args.site or not Path(args.site).is_dir():
+                print("Error: give the folder with the built website, e.g. 'termloom pages publish _site'.", file=sys.stderr)
+                return 2
+            message = f"Preview of pull request #{args.preview}" if args.preview else "Publish website"
+            changed = update_pages(cfg.root, Path(args.site).resolve(), path, message)
+        else:
+            if not args.preview:
+                print("Error: 'pages remove' needs --preview N.", file=sys.stderr)
+                return 2
+            changed = update_pages(cfg.root, None, path, f"Remove preview of pull request #{args.preview}")
+    except PagesError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    print(("Updated" if changed else "No changes to") + f" the gh-pages branch{f' ({path})' if path else ''}.")
     return 0
 
 
@@ -243,10 +293,19 @@ def build_parser() -> argparse.ArgumentParser:
         s = sub.add_parser(name, help=helptext)
         s.add_argument("--out", help="output folder (default: dist/site)")
         s.add_argument("--site-url", help="public URL of the site (used in feedback links)")
+        s.add_argument("--preview-base", metavar="REF",
+                       help="build a preview of the changes since this Git revision, e.g. origin/main")
+        s.add_argument("--preview-number", metavar="N", help="pull-request number of the preview")
         if name == "serve":
             s.add_argument("--port", type=int, default=8000)
             s.add_argument("--no-browser", action="store_true")
         s.set_defaults(func=func)
+
+    s = sub.add_parser("pages", help="publish the website or a pull-request preview to the gh-pages branch")
+    s.add_argument("action", choices=["publish", "remove", "url"])
+    s.add_argument("site", nargs="?", help="folder with the built website (for publish)")
+    s.add_argument("--preview", metavar="N", help="pull-request number: work on preview/pr-N instead of the official site")
+    s.set_defaults(func=cmd_pages)
 
     s = sub.add_parser("setup-github", help="create feedback labels and enable GitHub Pages (uses gh)")
     s.add_argument("--no-pages", action="store_true")

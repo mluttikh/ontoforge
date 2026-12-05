@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 
@@ -15,8 +16,32 @@ LABELS = {
 }
 
 
-def _gh(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["gh", *args], capture_output=True, text=True)
+def _gh(*args: str, data: dict | None = None) -> subprocess.CompletedProcess:
+    if data is not None:
+        args = (*args, "--input", "-")
+    return subprocess.run(["gh", *args], capture_output=True, text=True,
+                          input=json.dumps(data) if data is not None else None)
+
+
+PAGES_SOURCE = {"build_type": "legacy", "source": {"branch": "gh-pages", "path": "/"}}
+
+
+def _setup_pages(repo: str) -> str:
+    """Serve GitHub Pages from the gh-pages branch (the official site plus pull-request previews)."""
+    if _gh("api", f"repos/{repo}/branches/gh-pages").returncode != 0:
+        tree = _gh("api", "-X", "POST", f"repos/{repo}/git/trees", "--jq", ".sha",
+                   data={"tree": [{"path": ".nojekyll", "mode": "100644", "type": "blob", "content": ""}]})
+        commit = _gh("api", "-X", "POST", f"repos/{repo}/git/commits", "--jq", ".sha",
+                     data={"message": "Start the gh-pages branch", "tree": tree.stdout.strip(), "parents": []})
+        ref = _gh("api", "-X", "POST", f"repos/{repo}/git/refs",
+                  data={"ref": "refs/heads/gh-pages", "sha": commit.stdout.strip()})
+        if ref.returncode != 0:
+            return f"could not create the gh-pages branch ({(ref.stderr or tree.stderr or commit.stderr).strip()})"
+    exists = _gh("api", f"repos/{repo}/pages").returncode == 0
+    r = _gh("api", "-X", "PUT" if exists else "POST", f"repos/{repo}/pages", data=PAGES_SOURCE)
+    if r.returncode != 0:
+        return f"could not configure ({(r.stderr or r.stdout).strip()})"
+    return "serving the gh-pages branch (the official site, plus previews under /preview/)"
 
 
 def setup_github(config: Config, pages: bool = True) -> list[str]:
@@ -34,11 +59,5 @@ def setup_github(config: Config, pages: bool = True) -> list[str]:
         r = _gh("label", "create", name, "--repo", repo, "--color", color, "--description", description, "--force")
         log.append(f"label {name}: {'ok' if r.returncode == 0 else r.stderr.strip()}")
     if pages:
-        r = _gh("api", "-X", "POST", f"repos/{repo}/pages", "-f", "build_type=workflow")
-        if r.returncode == 0:
-            log.append("GitHub Pages: enabled (source: GitHub Actions)")
-        elif "already" in (r.stdout + r.stderr).lower() or "409" in r.stderr:
-            log.append("GitHub Pages: already enabled")
-        else:
-            log.append(f"GitHub Pages: could not enable ({r.stderr.strip() or r.stdout.strip()})")
+        log.append(f"GitHub Pages: {_setup_pages(repo)}")
     return log

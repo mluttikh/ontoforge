@@ -10,7 +10,18 @@
 
 <div class="concept">
   <article>
-    <h1>{{ c.label }} {{ status_badge(c.status) }}</h1>
+    <h1>{{ c.label }} {{ status_badge(c.status) }}{% if change %} <span class="badge proposal">{{ "New" if change.kind == "added" else "Changed" }} in this proposal</span>{% endif %}</h1>
+    {% if change and change.fields %}
+    <div class="what-changed">
+      <h3>What this proposal changes</h3>
+      <ul>
+      {% for f in change.fields %}
+        <li><strong>{{ f.name | capitalize }}</strong>:
+          {{ f | change_html }}</li>
+      {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
     {% if c.deprecated %}
     <p class="notice">This term is deprecated{% if c.replaced_by %}. Use <a href="{{ c.replaced_by.url }}">{{ c.replaced_by.label }}</a> instead{% endif %}.</p>
     {% endif %}
@@ -60,7 +71,12 @@
 
   <aside class="feedback" aria-labelledby="fb-title">
     <h2 id="fb-title">Is this right?</h2>
-    {% if cfg.feedback.enabled %}
+    {% if preview %}
+    <p>This page shows a <strong>proposed</strong> version. Tell the authors what you think of the proposal before it is accepted.</p>
+    {% if preview.discussion_url %}<a class="btn primary" href="{{ preview.discussion_url }}" target="_blank" rel="noopener">Discuss this proposal</a>{% endif %}
+    <a class="btn" href="{{ root }}changes.html">See everything that changes</a>
+    {% if preview.official_url and not (change and change.kind == "added") %}<a class="btn" href="{{ preview.official_url }}{{ c.url }}">Official version of this page</a>{% endif %}
+    {% elif cfg.feedback.enabled %}
     <p>Your input goes straight to the people who maintain this term{% if c.module and c.module.steward %} ({{ c.module.steward }}){% endif %}.</p>
     <button type="button" class="btn primary" data-fb-open="comment">Comment or ask a question</button>
     <button type="button" class="btn" data-fb-open="change">Suggest a change</button>
@@ -76,6 +92,6 @@
     <p class="muted">Feedback is not set up yet. Add <code>github.repo</code> to <code>ontology.yaml</code> to enable the feedback buttons.</p>
     {% endif %}
   </aside>
-  {% if cfg.feedback.enabled %}{% include "feedback-form.html" %}{% endif %}
+  {% if cfg.feedback.enabled and not preview %}{% include "feedback-form.html" %}{% endif %}
 </div>
 {% endblock %}

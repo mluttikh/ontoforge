@@ -46,7 +46,9 @@ GitHub Pages); the workflows do the rest. Live demo: https://mluttikh.github.io/
 | `validate` | SHACL rules plus SKOS quality checks (duplicate names, loops, unknown links, orphans), reported in plain language; `--format github/markdown/json` |
 | `diff --base origin/main` | Summarise a change by term name, for pull-request comments |
 | `build` / `serve` | Generate the static website (works from `file://` too) |
-| `setup-github` | Create the feedback labels and enable GitHub Pages for the repository (uses `gh`) |
+| `build --preview-base origin/main` | Build a preview of proposed changes: a banner, a "what changed" page, badges and before/after on changed terms |
+| `pages publish/remove/url` | Put the website, or a pull request's preview under `preview/pr-N/`, on the `gh-pages` branch |
+| `setup-github` | Create the feedback labels and serve GitHub Pages from the `gh-pages` branch (uses `gh`) |
 | `triage ISSUE.md` | Find the term and steward behind a feedback issue (used by the triage workflow) |
 
 ## Repository conventions
@@ -65,6 +67,13 @@ site version filled in. The `feedback-triage` workflow labels the issue with its
 steward and thanks the contributor. A pull request then gets a plain-language change summary
 from the `ontology-checks` workflow; merging republishes the site.
 
+**Previews of proposed changes.** Every pull request gets its own preview website at
+`<site>/preview/pr-<number>/`, linked from a comment on the pull request. It opens on a "what
+changes" page (new, changed and removed terms, with only the changed words marked), shows badges and
+before/after on the changed terms, and its feedback buttons lead to the pull request's discussion.
+The preview is removed when the pull request is closed. Pull requests from forks get no preview,
+because their workflows may not write to the repository.
+
 **Without a GitHub account.** Every new project also gets `feedback-bot/`, a small Cloudflare
 Worker (free plan). Deploy it and set `feedback.endpoint` in `ontology.yaml`: the buttons then
 open a short form on the page itself, and the bot files the issue in the same layout as the GitHub
@@ -81,5 +90,4 @@ uv sync && uv run pytest
 
 ## Roadmap
 
-Next steps from the report: review campaigns and pull-request previews, then the browser-based
-editor (concept pages, grid, tree) writing to the same files.
+Next steps from the report: review campaigns, then the browser-based editor (concept pages, grid, tree) writing to the same files.

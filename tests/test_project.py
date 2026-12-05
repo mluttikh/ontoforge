@@ -161,3 +161,33 @@ def test_cli_end_to_end(tmp_path, capsys):
     assert (target / "dist" / "site" / "c" / "thing.html").exists()
     out = capsys.readouterr().out
     assert "Validation passed" in out
+
+
+def test_preview_build_shows_what_changes(config, tmp_path_factory):
+    root = config.root
+    for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "base"]):
+        subprocess.run(["git", "-c", "user.email=t@example.org", "-c", "user.name=t", *args], cwd=root, check=True,
+                       capture_output=True)
+    add_concept(config, ConceptSpec(label="Tanker", module="fleet", definition="A truck that carries liquids.",
+                                    broader=["truck"]))
+    truck = root / "vocab" / "fleet" / "truck.ttl"
+    truck.write_text(truck.read_text().replace("A large motor vehicle", "A heavy motor vehicle"))
+    out = tmp_path_factory.mktemp("preview")
+    assert main(["-C", str(root), "build", "--out", str(out), "--preview-base", "HEAD", "--preview-number", "5"]) == 0
+
+    changes = (out / "changes.html").read_text()
+    assert "Preview of proposal #5" in changes and 'name="robots" content="noindex"' in changes
+    assert 'href="../c/tanker.html"' not in changes and 'href="c/tanker.html"' in changes
+    assert "<del>large</del><ins>heavy</ins>" in changes  # only the changed word is marked
+    assert "https://github.com/acme/test-vocab/pull/5" in changes
+
+    page = (out / "c" / "truck.html").read_text()
+    assert "Changed in this proposal" in page and "Discuss this proposal" in page
+    assert "issues/new" not in page  # feedback goes to the proposal, not to new issues
+    assert "https://acme.github.io/test-vocab/c/truck.html" in page  # link to the official version
+    assert "New in this proposal" in (out / "c" / "tanker.html").read_text()
+    assert "Preview of" not in (out / "index.html").read_text().split("<main")[1]  # banner sits above main
+
+
+def test_preview_needs_a_known_revision(config, tmp_path):
+    assert main(["-C", str(config.root), "build", "--out", str(tmp_path / "x"), "--preview-base", "nope"]) == 1

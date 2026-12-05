@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import difflib
 import hashlib
 import html
 import io
@@ -67,14 +68,33 @@ class ConceptView:
 
 
 @dataclass
+class Preview:
+    """A site built for a proposed change (pull request) instead of the official version."""
+
+    number: str  # pull-request number, or "" for a local preview
+    items: list  # diff.ChangeItem
+    official_url: str = ""  # address of the official site
+    discussion_url: str = ""  # where to comment on the proposal
+
+    @property
+    def by_subject(self) -> dict:
+        return {str(i.subject): i for i in self.items}
+
+    @property
+    def title(self) -> str:
+        return f"proposal #{self.number}" if self.number else "proposed changes"
+
+
+@dataclass
 class TreeNode:
     ref: Ref
     children: list["TreeNode"]
 
 
 class SiteBuilder:
-    def __init__(self, project: LoadedProject, out: Path):
+    def __init__(self, project: LoadedProject, out: Path, preview: Preview | None = None):
         self.p = project
+        self.preview = preview
         self.cfg: Config = project.config
         self.out = out
         self.g = project.data
@@ -89,6 +109,7 @@ class SiteBuilder:
             trim_blocks=True,
             lstrip_blocks=True,
         )
+        self.env.filters["change_html"] = change_html
 
     # -- indexes ---------------------------------------------------------------
     def _make_slugs(self) -> dict[URIRef, str]:
@@ -267,6 +288,7 @@ class SiteBuilder:
         root = "../" * depth
         html_text = self.env.get_template(template).render(
             cfg=self.cfg, root=root, stages=STAGES, version=self.version, tool_version=__version__,
+            preview=self.preview,
             built=datetime.now(timezone.utc).strftime("%Y-%m-%d"), **ctx,
         )
         path = self.out / target
@@ -297,9 +319,13 @@ class SiteBuilder:
             self.render("module.html", f"m/{m.id}.html", module=m, tree=self.tree(m, "../"), count=item["count"],
                         statuses=item["statuses"], scheme_definition=self._text(URIRef(self.cfg.scheme_iri(m.id)), SKOS.definition))
         for c, v in views.items():
-            self.render("concept.html", v.url, c=v, feedback=self.feedback_links(v), repo=self.repo_links(v),
+            change = self.preview.by_subject.get(v.iri) if self.preview else None
+            self.render("concept.html", v.url, c=v, feedback=self.feedback_links(v), repo=self.repo_links(v), change=change,
                         graph=Markup(neighbourhood_svg(v)), language_names=LANGUAGE_NAMES)
         self.render("feedback.html", "feedback.html")
+        if self.preview:
+            self.render("changes.html", "changes.html", items=self.preview.items,
+                        urls={c: v.url for c, v in views.items()})
         self.write_search_index(views)
         return len(views)
 
@@ -437,3 +463,33 @@ def neighbourhood_svg(v: ConceptView, max_items: int = 8) -> str:
         parts.append(f'<text x="{W / 2}" y="{cy + BH}" text-anchor="middle" class="col">No links to other terms yet</text>')
     parts.append("</svg>")
     return "".join(parts)
+
+
+def _word_diff(old: str, new: str) -> Markup:
+    """Show only the words that changed: removed words struck through, added words highlighted."""
+    a, b = re.findall(r"\S+|\s+", old), re.findall(r"\S+|\s+", new)
+    out = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "equal":
+            out.append(html.escape("".join(a[i1:i2])))
+            continue
+        if i2 > i1:
+            out.append(f"<del>{html.escape(''.join(a[i1:i2]))}</del>")
+        if j2 > j1:
+            out.append(f"<ins>{html.escape(''.join(b[j1:j2]))}</ins>")
+    return Markup("".join(out))
+
+
+def change_html(f) -> Markup:
+    """One field change (diff.FieldChange) as HTML."""
+    esc = lambda items: html.escape(", ".join(items))  # noqa: E731
+    if len(f.old) == 1 and len(f.new) == 1:
+        old, new = f.old[0], f.new[0]
+        if difflib.SequenceMatcher(None, old, new).ratio() > 0.5:
+            return _word_diff(old, new)
+        return Markup(f"<del>{html.escape(old)}</del> → <ins>{html.escape(new)}</ins>")
+    if f.old and f.new:
+        return Markup(f"<del>{esc(f.old)}</del> → <ins>{esc(f.new)}</ins>")
+    if f.new:
+        return Markup(f"<ins>{esc(f.new)}</ins> (added)")
+    return Markup(f"<del>{esc(f.old)}</del> (removed)")

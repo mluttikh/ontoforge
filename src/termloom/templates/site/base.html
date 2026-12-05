@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}{{ cfg.title }}{% endblock %}</title>
+{% if preview %}<meta name="robots" content="noindex">
+{% endif %}<title>{% if preview %}Preview · {% endif %}{% block title %}{{ cfg.title }}{% endblock %}</title>
 <link rel="stylesheet" href="{{ root }}assets/style.css">
 <script src="{{ root }}assets/search-index.js" defer></script>
 <script src="{{ root }}assets/app.js" defer></script>
@@ -21,6 +22,16 @@
     </div>
   </div>
 </header>
+{% if preview %}
+<div class="preview-bar" role="note">
+  <div class="wrap">
+    <strong>Preview of {{ preview.title }}.</strong> This is not the official vocabulary.
+    <a href="{{ root }}changes.html">What changed ({{ preview.items | length }})</a>
+    {% if preview.discussion_url %} · <a href="{{ preview.discussion_url }}">Discuss this proposal</a>{% endif %}
+    {% if preview.official_url %} · <a href="{{ preview.official_url }}">Official version</a>{% endif %}
+  </div>
+</div>
+{% endif %}
 <main class="wrap">
 {% block content %}{% endblock %}
 </main>
