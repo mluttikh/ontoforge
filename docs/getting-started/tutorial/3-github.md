@@ -52,4 +52,4 @@ termloom doctor
 everything should be green. In a company, it tells you what to ask the GitHub administrators: see
 [Read the doctor report](../../guides/admins/doctor.md).
 
-[Next: handle the first feedback :material-arrow-right:](4-feedback.md){ .md-button }
+[Next: handle the first feedback →](4-feedback.md){ .md-button }

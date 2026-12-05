@@ -5,8 +5,8 @@ When a suggested change or a proposed new term is good, you don't retype it: add
 
 ## Steps
 
-1. Read the suggestion. If the wording needs work, **edit the issue**: click :octicons-kebab-horizontal-16:
-   → *Edit* on the issue's first comment and change the text under *Your suggestion* (or *Name of the
+1. Read the suggestion. If the wording needs work, **edit the issue**: click the **⋯** menu on
+   the issue's first comment, then *Edit*, and change the text under *Your suggestion* (or *Name of the
    new term* and *What does it mean?*).
 2. Add the label **`accepted`**.
 3. Within a minute the **Accept suggestion** workflow comments on the issue with a link to a new pull

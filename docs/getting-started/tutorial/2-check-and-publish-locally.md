@@ -59,4 +59,4 @@ downloads of the whole vocabulary as Turtle, JSON-LD and CSV.
 
 The feedback buttons on each term page don't work yet: they need a GitHub repository. That is next.
 
-[Next: put it on GitHub :material-arrow-right:](3-github.md){ .md-button }
+[Next: put it on GitHub →](3-github.md){ .md-button }

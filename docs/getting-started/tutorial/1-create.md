@@ -81,4 +81,4 @@ but it is readable when you need to.
     If your terms are in a spreadsheet, `termloom import-csv` adds them all. See
     [Import a spreadsheet](../../guides/engineers/spreadsheet.md).
 
-[Next: check and look at the website :material-arrow-right:](2-check-and-publish-locally.md){ .md-button }
+[Next: check and look at the website →](2-check-and-publish-locally.md){ .md-button }
