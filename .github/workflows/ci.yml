@@ -25,12 +25,14 @@ jobs:
         working-directory: examples/acme-logistics
         run: uv run ontoforge build --out "$GITHUB_WORKSPACE/_site"
       - uses: actions/upload-pages-artifact@v3
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && vars.DEPLOY_DEMO == 'true'
         with:
           path: _site
 
+  # Publishing the demo site is opt-in: enable GitHub Pages (source: GitHub Actions)
+  # and set the repository variable DEPLOY_DEMO to "true".
   deploy-demo:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && vars.DEPLOY_DEMO == 'true'
     needs: test
     runs-on: ubuntu-latest
     permissions:
