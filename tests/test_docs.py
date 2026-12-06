@@ -11,10 +11,17 @@ ROOT = Path(__file__).parents[1]
 
 
 def test_every_rule_validate_can_report_is_described():
+    import json
+
     source = "".join((ROOT / "src/termloom" / f).read_text() for f in ("validate.py", "pipeline.py", "cli.py"))
-    used = set(re.findall(r'(?:add\(\s*(?:"(?:error|warning|info)"|severity),\s*|Issue\([A-Z_ ]+(?:if[^,]+)?,\s*)"([a-z-]+)"', source))
-    assert used, "found no rules"
-    assert used == set(validate.RULES), (used ^ set(validate.RULES))
+    python = set(re.findall(r'(?:add\(\s*(?:"(?:error|warning|info)"|severity),\s*|Issue\([A-Z_ ]+(?:if[^,]+)?,\s*)"([a-z-]+)"', source))
+    checks = (ROOT / "src/termloom/editor/checks.js").read_text()
+    engine = set(re.findall(r'(?:add\((?:ERROR|WARNING|INFO), |rule: )"([a-z-]+)"', checks))
+    assert python and engine, "found no rules"
+    assert python | engine == set(validate.RULES), ((python | engine) ^ set(validate.RULES))
+    catalogue = json.loads(validate.RULES_FILE.read_text())
+    assert {k for k, v in catalogue.items() if v["where"] == "engine"} == engine
+    assert {k for k, v in catalogue.items() if v["where"] == "python"} == python - engine
 
 
 def test_every_setting_load_config_reads_is_described():

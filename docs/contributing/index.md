@@ -47,7 +47,16 @@ node --expose-gc scripts/bench.mjs huge            # 50,000 terms
 ```
 
 The model keeps its indexes up to date file by file (`setFile`); nothing on the typing path may look at
-every term or every file. `tests/js/engine.test.mjs` checks that the patched indexes always equal a
+every term or every file.
+
+### One engine
+
+The checks of terms, classes, properties and individuals, and what a module needs for its next stage,
+are written once, in JavaScript: `src/termloom/editor/checks.js`, with the rules described in
+`editor/rules.json`. The editor runs them in the browser; `termloom validate`, the website build and CI
+run them with Node.js through `engine.py`. Don't add such a check in Python. Only checks that need other
+tools are Python: SHACL shapes (pyshacl), competency questions (SPARQL), review campaigns and the
+layout of the files (rules marked `"where": "python"` in `rules.json`). `tests/js/engine.test.mjs` checks that the patched indexes always equal a
 full rebuild.
 
 ### Style

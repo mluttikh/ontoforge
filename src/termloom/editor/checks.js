@@ -1,0 +1,677 @@
+// The project's checks: what `termloom validate` reports about terms, classes, properties and
+// individuals, in plain language. This is the only implementation: the editor runs it in the browser,
+// and the command line and the website build run it with Node (engine.mjs, called by engine.py).
+// The rules are described in rules.json. Rules that need other tools stay in Python: SHACL shapes
+// (pyshacl), competency questions (SPARQL), review campaigns and the layout of the files on disk.
+
+import { NS, iri, parse, compareStrings } from "./turtle.js";
+import { Graph } from "./store.js";
+import { classIndex, unsatisfiable, valueProblem } from "./ontology.js";
+
+const RDF_TYPE = NS.rdf + "type";
+const SKOS = (n) => NS.skos + n;
+const RDFS = (n) => NS.rdfs + n;
+const OWL = (n) => NS.owl + n;
+const DCTERMS_TITLE = NS.dcterms + "title";
+const CONCEPT_LINK = NS.dcterms + "subject";
+const MODULE_LINK = RDFS("isDefinedBy");
+const ADMS = NS.adms;
+const CLASS_TYPES = [OWL("Class"), RDFS("Class")];
+const PROPERTY_KINDS = [[OWL("ObjectProperty"), "object"], [OWL("DatatypeProperty"), "datatype"],
+  [OWL("AnnotationProperty"), "annotation"], [NS.rdf + "Property", "property"]];
+const MANY_TOP_TERMS = 12;
+const COMPOUND = /\s(and|or|&)\s|\//i;
+const WORDS = /(?:[\p{L}\p{N}_]|['-])+/gu; // runs of \w, ' and -, with \w as Python reads it
+const IS_WORD = /[\p{L}\p{N}_]/u;
+/** Whether `text` has `name` (or its plural with s) as a whole word, ignoring case. */
+function usesName(text, name) {
+  const t = text.toLowerCase(), n = name.toLowerCase();
+  const word = (k) => k >= 0 && k < t.length && IS_WORD.test(t[k]);
+  for (let i = t.indexOf(n); i >= 0; i = t.indexOf(n, i + 1)) {
+    if (word(i - 1)) continue;
+    const end = i + n.length;
+    if (!word(end) || (t[end] === "s" && !word(end + 1))) return true;
+  }
+  return false;
+}
+const ERROR = "error", WARNING = "warning", INFO = "info";
+const ORDER = { error: 0, warning: 1, info: 2 };
+
+const CASE_EXPLANATION = "On Windows and macOS these are the same file name, so one would overwrite the other "
+  + "when the repository is checked out. Rename one of them.";
+const ID_CASE_EXPLANATION = "That confuses people and tools, and on Windows and macOS their files and web pages "
+  + "(c/<identifier>.html) count as the same file, so one would overwrite the other. Rename one of them.";
+
+const byString = (a, b) => compareStrings(String(a), String(b));
+const sortedStrings = (xs) => [...xs].sort(byString);
+/** Paths in the order Python sorts them: folder by folder. */
+export function comparePaths(a, b) {
+  const x = a.split("/"), y = b.split("/");
+  for (let k = 0; k < Math.min(x.length, y.length); k++) if (x[k] !== y[k]) return compareStrings(x[k], y[k]);
+  return x.length - y.length;
+}
+const isIri = (t) => t && t.t === "iri";
+const isLit = (t) => t && t.t === "lit";
+const lower = (s) => s.trim().toLowerCase();
+/** The literals' texts by language ("" for none), as Facts.texts. */
+function textsOf(g, node, pred) {
+  const out = new Map();
+  for (const o of g.objects(node, pred)) if (isLit(o)) { const l = o.lang || ""; if (!out.has(l)) out.set(l, []); out.get(l).push(o.v); }
+  return out;
+}
+
+/** A project: its files read into one graph, with what the messages need (names, short forms). */
+class Project {
+  constructor(settings, files, external = {}) {
+    this.s = settings;
+    this.data = new Graph();
+    this.external = new Graph();
+    this.subjectFiles = new Map(); // IRI -> paths of the files that say something about it
+    this.errors = []; // [{path, message}]: files this parser can't read
+    this.files = [];
+    this.prefixes = { ...settings.prefixes };
+    for (const path of Object.keys(files).sort(comparePaths)) {
+      let parsed;
+      try { parsed = parse(files[path]); } catch (e) { this.errors.push({ path, message: e.message }); continue; }
+      this.files.push(path);
+      const ns = new Set(Object.values(this.prefixes));
+      for (const [p, v] of Object.entries(parsed.prefixes)) if (p && !(p in this.prefixes) && !ns.has(v)) { this.prefixes[p] = v; ns.add(v); }
+      for (const t of parsed.triples) if (!this.data.has(t[0], t[1].v, t[2])) this.data.add(t);
+      const subjects = new Set(parsed.triples.filter(([x]) => x.t === "iri").map(([x]) => x.v));
+      for (const v of subjects) {
+        if (!this.subjectFiles.has(v)) this.subjectFiles.set(v, []);
+        this.subjectFiles.get(v).push(path);
+      }
+    }
+    for (const path of Object.keys(external).sort(comparePaths)) {
+      try { for (const t of parse(external[path]).triples) if (!this.external.has(t[0], t[1].v, t[2])) this.external.add(t); }
+      catch (e) { this.errors.push({ path, message: e.message }); }
+    }
+    this.lang = settings.defaultLanguage;
+    this.schemes = new Map(settings.modules.map((m) => [settings.baseIri + m.id, m]));
+    this.stages = Array.isArray(settings.stages) ? settings.stages : Object.keys(settings.stages || {});
+  }
+
+  // -- names, as project.py -------------------------------------------------------------------------
+  named(g, node) { return [SKOS("prefLabel"), RDFS("label"), DCTERMS_TITLE].some((p) => g.objects(node, p).length); }
+  label(node, lang = this.lang) {
+    if (!node) return "";
+    const g = this.external.size && !this.named(this.data, node) && this.named(this.external, node) ? this.external : this.data;
+    let labels = g.objects(node, SKOS("prefLabel"));
+    if (!labels.length) labels = [...g.objects(node, RDFS("label")), ...g.objects(node, DCTERMS_TITLE)];
+    if (labels.length) {
+      for (const wanted of [lang, ""]) for (const l of labels) if (isLit(l) && (l.lang || "") === wanted) return l.v;
+      return [...labels].sort((a, b) => byString(a.v, b.v))[0].v;
+    }
+    const s = node.v;
+    const last = s.slice(s.lastIndexOf("/") + 1);
+    return last.slice(last.lastIndexOf("#") + 1) || s;
+  }
+  curie(node) {
+    const s = node.v;
+    let best = null;
+    for (const [p, ns] of Object.entries(this.prefixes)) if (s.startsWith(ns) && (best === null || ns.length > best[1].length)) best = [p, ns];
+    return best ? `${best[0]}:${s.slice(best[1].length)}` : s;
+  }
+  describe(node) {
+    const l = this.label(node), c = this.curie(node);
+    return l !== c ? `${l} (${c})` : c;
+  }
+
+  // -- what is what ---------------------------------------------------------------------------------
+  typed(type) { return this.data.subjects(RDF_TYPE, iri(type)); }
+  isA(node, type) { return this.data.has(node, RDF_TYPE, iri(type)); }
+  concepts() { return sortedStrings(new Set(this.typed(SKOS("Concept")).filter(isIri).map((x) => x.v))).map(iri); }
+  inNs(node) { return isIri(node) && node.v.startsWith(this.s.ontologyNs); }
+  isClass(node) { return CLASS_TYPES.some((t) => this.isA(node, t)); }
+  propertyKind(node) { return (PROPERTY_KINDS.find(([t]) => this.isA(node, t)) || [, ""])[1]; }
+  classes() { return sortedStrings(new Set(CLASS_TYPES.flatMap((t) => this.typed(t)).filter((x) => this.inNs(x)).map((x) => x.v))).map(iri); }
+  properties() { return sortedStrings(new Set(PROPERTY_KINDS.flatMap(([t]) => this.typed(t)).filter((x) => this.inNs(x)).map((x) => x.v))).map(iri); }
+  isIndividual(node) {
+    if (!isIri(node) || !this.data.objects(node, RDF_TYPE).length) return false;
+    if (node.v.startsWith(this.s.individualsNs)) return true;
+    return this.isA(node, OWL("NamedIndividual")) && this.inNs(node);
+  }
+  individuals() {
+    const typed = new Set(this.data.withPredicate(RDF_TYPE).map(([x]) => x).filter(isIri).map((x) => x.v));
+    return sortedStrings(typed).map(iri).filter((x) => this.isIndividual(x));
+  }
+  typesOf(node) { return sortedStrings(this.data.objects(node, RDF_TYPE).filter((o) => isIri(o) && o.v !== OWL("NamedIndividual")).map((o) => o.v)); }
+  moduleForPath(path) { return this.s.modules.find((m) => path.startsWith(m.path.replace(/^\/+|\/+$/g, "") + "/")) || null; }
+  /** The one module a class or property says it belongs to (rdfs:isDefinedBy), or null. */
+  moduleOf(node) {
+    const found = this.data.objects(node, MODULE_LINK).filter((o) => isIri(o) && this.schemes.has(o.v)).map((o) => this.schemes.get(o.v));
+    return found.length === 1 ? found[0] : null;
+  }
+  externalFor(v) {
+    const fits = (this.s.external || []).filter((e) => v.startsWith(e.namespace));
+    return fits.reduce((a, e) => (!a || e.namespace.length > a.namespace.length ? e : a), null);
+  }
+  atLeast(module, stage) {
+    const i = this.stages.indexOf(module.stage);
+    return (i < 0 ? 0 : i) >= this.stages.indexOf(stage);
+  }
+  hasText(node, ...preds) { return preds.some((p) => this.data.objects(node, p).some((o) => isLit(o) && (!o.lang || o.lang === this.lang))); }
+}
+
+/** The problems of a project: { issues: [{severity, rule, message, focus, file}], unreadable: [paths],
+ * readiness: {moduleId: {stage, next, checks}} }. `files` are the vocabulary's Turtle files
+ * ({path: text}), `external` those of the external ontologies, `paths` the project's other files (for
+ * names that differ only in case), `prefixes` the prefixes for short forms if the caller knows them,
+ * `questions` the results of each module's competency questions ({moduleId: [{status, data}]}), for
+ * readiness: per module, what it still needs for its next stage. */
+export function checkProject({ settings, files, external = {}, paths = [], prefixes = null, questions = {} }) {
+  const P = new Project(settings, files, external);
+  if (prefixes) P.prefixes = { ...prefixes }; // as the caller read them from every file, shapes too
+  const issues = [];
+  const add = (severity, rule, node, text) => {
+    const subject = node ? P.describe(node) : "";
+    const where = isIri(node) ? (P.subjectFiles.get(node.v) || [])[0] || "" : "";
+    issues.push({ severity, rule, message: subject ? `${subject}: ${text}` : text, focus: node ? node.v : "", file: where });
+  };
+  skosChecks(P, add);
+  structureChecks(P, add);
+  owlChecks(P, add);
+  individualChecks(P, add);
+  stageChecks(P, add);
+  caseChecks(P, issues, paths);
+  issues.sort((a, b) => ORDER[a.severity] - ORDER[b.severity] || compareStrings(a.file, b.file) || compareStrings(a.message, b.message));
+  return { issues, unreadable: P.errors.map((e) => e.path), readiness: readiness(P, new Facts(P), questions) };
+}
+
+// -- readiness: what a module still needs for its next stage (as pipeline.readiness) -----------------
+
+function readiness(P, f, questions) {
+  const out = {};
+  const keys = P.stages;
+  for (const m of P.s.modules) {
+    const i = Math.max(0, keys.indexOf(m.stage));
+    const next = i + 1 < keys.length ? keys[i + 1] : null;
+    const wanted = new Set(keys.slice(1, Math.min(i + 2, keys.length)));
+    out[m.id] = { stage: m.stage, next, checks: moduleChecks(P, f, m, questions[m.id] || []).filter((c) => wanted.has(c.stage)) };
+  }
+  return out;
+}
+
+function moduleChecks(P, f, m, questions) {
+  const g = P.data;
+  const terms = f.terms.get(m.id);
+  const n = terms.length;
+  const check = (stage, text, ok, detail = "", items = [], advice = false) => ({ stage, text, ok, detail, items, advice });
+  const first = (x) => (Array.isArray(x) ? x[0] : x);
+  const every = (stage, text, missing, of = terms, what = "terms") => check(stage, text, !missing.length && of.length > 0,
+    of.length ? `${of.length - missing.length} of ${of.length} ${what}` : `no ${what} yet`, missing.slice(0, 5).map((x) => P.describe(first(x))));
+  const none = (stage, text, found, advice = false) => check(stage, text, !found.length, found.length ? `${found.length} found` : "",
+    found.slice(0, 5).map((x) => P.describe(first(x))), advice);
+  const without = (pred) => terms.filter((c) => !f.text(c, pred));
+  const tops = f.tops(m).length;
+  const withSynonyms = terms.filter((c) => f.texts(c, SKOS("altLabel")).size).length;
+  const withRelated = terms.filter((c) => g.value(c, SKOS("related"))).length;
+  const checks = [
+    every("metadata", "Every term has a definition", without(SKOS("definition"))),
+    none("metadata", "No definition repeats the term's own name", f.circular(m)),
+    every("metadata", "Every term has a status", terms.filter((c) => !g.value(c, ADMS + "status"))),
+    check("metadata", "The module has a steward", !!m.steward, m.steward || "not set in ontology.yaml"),
+    every("taxonomy", "Every term has a broader term, or is a top term", terms.filter((c) => !g.value(c, SKOS("broader")) && !g.value(c, SKOS("topConceptOf")))),
+    check("taxonomy", `At most ${MANY_TOP_TERMS} top terms`, tops > 0 && tops <= MANY_TOP_TERMS, `${tops} top terms`, [], true),
+    none("taxonomy", "No term with only one narrower term", f.singleNarrower(m), true),
+    check("thesaurus", "Synonyms are recorded", withSynonyms > 0, `${withSynonyms} of ${n} terms have synonyms`),
+    check("thesaurus", "Related terms are linked", withRelated > 0, `${withRelated} of ${n} terms have related terms`),
+    none("thesaurus", "No synonym is the name of another term", f.synonymClashes(m)),
+  ];
+  if (P.s.languages.length > 1) checks.push(every("thesaurus", `Names and definitions in every language (${P.s.languages.join(", ")})`, f.untranslated(m)));
+  const classes = f.classes.get(m.id);
+  const answered = questions.filter((r) => r.status === "pass").length;
+  const examples = questions.some((r) => r.data);
+  const never = unsatisfiable(g, sortedStrings(classes.map((c) => c.v)), (v) => P.label(iri(v))).map((p) => iri(p.cls));
+  checks.push(
+    check("ontology", "Competency questions are written down", questions.length > 0,
+      questions.length ? `${questions.length} in questions/${m.id}.yaml` : `add questions/${m.id}.yaml`),
+    check("ontology", "The ontology has classes", classes.length > 0, `${classes.length} classes`),
+    every("ontology", "Every class has a definition", classes.filter((c) => !(f.text(c, SKOS("definition")) || f.text(c, RDFS("comment")))), classes, "classes"),
+    none("ontology", "Every property says what it is used for and what its value is", f.propertiesWithoutDomainOrRange(m)),
+    none("ontology", "No class that can never have members", never),
+    check("knowledge-graph", "Every competency question has a query that answers it", questions.length > 0 && answered === questions.length,
+      questions.length ? `${answered} of ${questions.length} answered` : "no questions yet"),
+    check("knowledge-graph", "Example data shows the ontology in use", examples, examples ? "example data files in the questions" : "none yet", [], true),
+  );
+  return checks;
+}
+
+// -- SKOS quality rules -----------------------------------------------------------------------------
+
+function skosChecks(P, add) {
+  const g = P.data;
+  const concepts = P.concepts();
+  const isConcept = new Set(concepts.map((c) => c.v));
+  const schemes = new Set(P.typed(SKOS("ConceptScheme")).map((x) => x.v));
+  const base = P.s.baseIri;
+  const byLabel = new Map(); // scheme, language, name -> [terms]
+  for (const c of concepts) {
+    const perLang = textsOf(g, c, SKOS("prefLabel"));
+    for (const [lang, labels] of perLang) {
+      if (labels.length > 1) add(ERROR, "one-name-per-language", c, `has ${labels.length} preferred names in '${lang || "no language"}': ${sortedStrings(labels).join(", ")}. Keep one and make the others synonyms.`);
+      for (const scheme of g.objects(c, SKOS("inScheme"))) {
+        for (const label of labels) {
+          const k = JSON.stringify([scheme.v, lang, lower(label)]);
+          if (!byLabel.has(k)) byLabel.set(k, { scheme, lang, label: lower(label), members: [] });
+          byLabel.get(k).members.push(c.v);
+        }
+      }
+    }
+    const pref = new Set(g.objects(c, SKOS("prefLabel")).filter(isLit).map((l) => `${l.lang || ""}\u0000${lower(l.v)}`));
+    for (const alt of g.objects(c, SKOS("altLabel"))) {
+      if (isLit(alt) && pref.has(`${alt.lang || ""}\u0000${lower(alt.v)}`)) add(ERROR, "synonym-equals-name", c, `has '${alt.v}' both as its name and as a synonym.`);
+    }
+  }
+  for (const { scheme, lang, label, members } of byLabel.values()) {
+    const distinct = new Set(members);
+    if (distinct.size > 1) {
+      const names = sortedStrings([...distinct].map((m) => P.curie(iri(m)))).join(", ");
+      add(ERROR, "duplicate-name", scheme, `the name '${label}' (${lang || "no language"}) is used by more than one term: ${names}.`);
+    }
+  }
+  for (const c of concepts) {
+    for (const b of g.objects(c, SKOS("broader"))) if (!isConcept.has(b.v) || !isIri(b)) add(ERROR, "unknown-broader", c, `has a broader term that does not exist: ${P.curie(b)}.`);
+    for (const r of g.objects(c, SKOS("related"))) if (!isConcept.has(r.v) || !isIri(r)) add(ERROR, "unknown-related", c, `has a related term that does not exist: ${P.curie(r)}.`);
+    for (const s of g.objects(c, SKOS("inScheme"))) if (!schemes.has(s.v)) add(ERROR, "unknown-module", c, `belongs to a module that does not exist: ${P.curie(s)}.`);
+    const hasBroader = g.objects(c, SKOS("broader")).length > 0;
+    const isTop = g.objects(c, SKOS("topConceptOf")).length > 0;
+    if (!hasBroader && !isTop) add(WARNING, "orphan", c, "has no broader term and is not marked as a top term, so it does not appear in the tree.");
+    if (hasBroader && isTop) add(WARNING, "top-with-broader", c, "is marked as a top term but also has a broader term.");
+    if (!c.v.startsWith(base)) add(WARNING, "foreign-iri", c, `has an identifier outside this project's base (${base}).`);
+  }
+  for (const cycle of broaderCycles(g, concepts, isConcept)) {
+    const path = [...cycle, cycle[0]].map((c) => P.label(c)).join(" → ");
+    add(ERROR, "hierarchy-loop", cycle[0], `is part of a loop in the hierarchy: ${path}.`);
+  }
+  const ancestors = new Map(concepts.map((c) => [c.v, ancestorsOf(g, c)]));
+  for (const c of concepts) {
+    for (const r of g.objects(c, SKOS("related"))) {
+      if (ancestors.get(c.v).has(r.v) || (ancestors.get(r.v) || new Set()).has(c.v)) {
+        add(WARNING, "related-and-broader", c, `is both related to and in the same branch as ${P.label(r)}; use one or the other.`);
+      }
+    }
+  }
+}
+
+function ancestorsOf(g, c) {
+  const seen = new Set();
+  const stack = [...g.objects(c, SKOS("broader"))];
+  while (stack.length) {
+    const n = stack.pop();
+    if (seen.has(n.v) || n.v === c.v) continue;
+    seen.add(n.v);
+    stack.push(...g.objects(n, SKOS("broader")));
+  }
+  return seen;
+}
+
+function broaderCycles(g, concepts, isConcept) {
+  const cycles = [], state = new Map(), reported = new Set();
+  const visit = (node, path) => {
+    state.set(node.v, 1);
+    path.push(node);
+    for (const next of g.objects(node, SKOS("broader"))) {
+      if (!isConcept.has(next.v)) continue;
+      if (state.get(next.v) === 1) {
+        const cycle = path.slice(path.findIndex((x) => x.v === next.v));
+        const key = sortedStrings(cycle.map((x) => x.v)).join(" ");
+        if (!reported.has(key)) { reported.add(key); cycles.push(cycle); }
+      } else if (!state.has(next.v)) visit(next, path);
+    }
+    path.pop();
+    state.set(node.v, 2);
+  };
+  for (const c of concepts) if (!state.has(c.v)) visit(c, []);
+  return cycles;
+}
+
+// -- project structure ------------------------------------------------------------------------------
+
+function structureChecks(P, add) {
+  for (const c of P.concepts()) {
+    const files = P.subjectFiles.get(c.v) || [];
+    if (files.length > 1) add(WARNING, "split-definition", c, `is described in more than one file (${sortedStrings(files).join(", ")}); keep one file per term.`);
+    const module = files.length ? P.moduleForPath(files[0]) : null;
+    if (module && !P.data.has(c, SKOS("inScheme"), iri(P.s.baseIri + module.id))) {
+      add(WARNING, "wrong-folder", c, `is stored in the '${module.title}' folder but is not part of that module.`);
+    }
+  }
+  for (const m of P.s.modules) {
+    if (!P.isA(iri(P.s.baseIri + m.id), SKOS("ConceptScheme"))) {
+      add(ERROR, "missing-scheme", null, `Module '${m.id}' has no concept scheme file. Run 'termloom add-module ${m.id}' or create ${m.path}/_scheme.ttl.`);
+    }
+  }
+}
+
+// -- OWL classes and properties ---------------------------------------------------------------------
+
+function owlChecks(P, add) {
+  const g = P.data;
+  const lang = P.lang;
+  const ownClasses = new Set(P.classes().map((c) => c.v)), ownProps = new Set(P.properties().map((c) => c.v));
+  const own = sortedStrings(new Set([...ownClasses, ...ownProps])).map(iri);
+  const schemes = P.schemes;
+  for (const s of own) {
+    const what = ownClasses.has(s.v) ? "class" : "property";
+    if (!P.hasText(s, RDFS("label"), SKOS("prefLabel"))) add(ERROR, "class-name", s, `is a ${what} without a name (rdfs:label) in '${lang}'.`);
+    if (!P.hasText(s, SKOS("definition"), RDFS("comment"))) add(WARNING, "class-definition", s, `is a ${what} without a definition yet.`);
+    const mods = g.objects(s, MODULE_LINK).filter((o) => isIri(o) && schemes.has(o.v)).map((o) => schemes.get(o.v));
+    if (mods.length !== 1) {
+      const example = schemes.size ? `, e.g. ${P.curie(iri([...schemes.keys()][0]))}` : "";
+      add(ERROR, "class-module", s, `is a ${what} that needs exactly one module: rdfs:isDefinedBy with the module's IRI${example}.`);
+    }
+    const files = P.subjectFiles.get(s.v) || [];
+    if (files.length > 1) add(WARNING, "split-definition", s, `is described in more than one file (${sortedStrings(files).join(", ")}).`);
+    if (files.length && mods.length === 1) {
+      const folder = P.moduleForPath(files[0]);
+      if (folder && folder !== mods[0]) add(WARNING, "wrong-folder", s, `is stored in the '${folder.title}' folder but belongs to '${mods[0].title}'.`);
+    }
+  }
+  // Links to classes, properties and terms that don't exist.
+  const classPreds = new Set([RDFS("subClassOf"), OWL("equivalentClass"), OWL("disjointWith"), OWL("someValuesFrom"), OWL("allValuesFrom"),
+    OWL("onClass"), OWL("complementOf"), RDFS("domain")]);
+  const listPreds = new Set([OWL("unionOf"), OWL("intersectionOf"), OWL("disjointUnionOf")]);
+  const propPreds = new Set([OWL("onProperty"), RDFS("subPropertyOf"), OWL("inverseOf"), OWL("equivalentProperty"), OWL("propertyDisjointWith")]);
+  const reported = new Set();
+  const extKnown = new Set(P.external.triples.map(([x]) => x).filter(isIri).map((x) => x.v));
+  const once = (owner, o) => { const k = `${owner.v}\u0000${o.t}:${o.v}`; if (reported.has(k)) return false; reported.add(k); return true; };
+  const externalMissing = (owner, o) => {
+    const e = isIri(o) ? P.externalFor(o.v) : null;
+    if (e && !extKnown.has(o.v) && once(owner, o)) add(WARNING, "unknown-external", owner, `refers to ${P.curie(o)}, which ${e.title} doesn't have.`);
+  };
+  const missing = (owner, o, what) => {
+    if (!once(owner, o)) return;
+    const text = `refers to a ${what} that does not exist: ${P.curie(o)}.`;
+    if (what === "class") add(ERROR, "unknown-class", owner, text);
+    else add(ERROR, "unknown-property", owner, text);
+  };
+  const namedOwner = (node) => {
+    const seen = new Set();
+    while (node && node.t === "bnode" && !seen.has(node.v)) { seen.add(node.v); node = g.pointingTo(node)[0]?.[0]; }
+    return node || null;
+  };
+  for (const [s, pt, o] of g.triples) {
+    const owner = namedOwner(s);
+    if (!owner) continue;
+    const p = pt.v;
+    if (classPreds.has(p) || propPreds.has(p) || p === RDFS("range")) externalMissing(owner, o);
+    else if ((p === OWL("propertyChainAxiom") || p === OWL("hasKey")) && o.t === "bnode") {
+      for (const m of g.list(o)) {
+        externalMissing(owner, m);
+        if (P.inNs(m) && !ownProps.has(m.v)) missing(owner, m, "property");
+      }
+    } else if (listPreds.has(p) && o.t === "bnode") for (const m of g.list(o)) externalMissing(owner, m);
+    if (classPreds.has(p) && P.inNs(o) && !ownClasses.has(o.v)) missing(owner, o, "class");
+    else if (p === RDFS("range") && P.inNs(o) && !ownClasses.has(o.v)) missing(owner, o, "class");
+    else if (propPreds.has(p) && P.inNs(o) && !ownProps.has(o.v)) missing(owner, o, "property");
+    else if (listPreds.has(p) && o.t === "bnode") {
+      for (const m of g.list(o)) if (P.inNs(m) && !ownClasses.has(m.v)) missing(owner, m, "class");
+    } else if (p === CONCEPT_LINK && P.isClass(s) && isIri(o) && !P.inNs(o) && o.v.startsWith(P.s.baseIri) && !P.isA(o, SKOS("Concept"))) {
+      add(ERROR, "unknown-term", owner, `models a term that does not exist: ${P.curie(o)}.`);
+    }
+  }
+  // Characteristics and links of a property that contradict each other, or that OWL 2 reasoners can't use.
+  const simple = [[OWL("FunctionalProperty"), "has at most one value"], [OWL("InverseFunctionalProperty"), "identifies"],
+    [OWL("AsymmetricProperty"), "is never both ways"], [OWL("IrreflexiveProperty"), "is never to itself"]];
+  for (const s of P.properties()) {
+    const types = new Set(g.objects(s, RDF_TYPE).map((o) => o.v));
+    if (types.has(OWL("ReflexiveProperty")) && types.has(OWL("IrreflexiveProperty"))) add(ERROR, "property-axioms", s, "is both always and never to itself (reflexive and irreflexive).");
+    if (types.has(OWL("ReflexiveProperty")) && types.has(OWL("AsymmetricProperty"))) add(ERROR, "property-axioms", s, "is always to itself and never both ways: everything has it to itself both ways.");
+    const apart = new Set(g.objects(s, OWL("propertyDisjointWith")).map((o) => o.v));
+    for (const o of sortedStrings(new Set(g.objects(s, OWL("equivalentProperty")).map((o) => o.v).filter((v) => apart.has(v))))) {
+      add(ERROR, "property-axioms", s, `is both the same as ${P.curie(iri(o))} and never together with it.`);
+    }
+    if (apart.has(s.v)) add(ERROR, "property-axioms", s, "is never together with itself.");
+    if (g.objects(s, OWL("propertyChainAxiom")).length && simple.some(([t]) => types.has(t))) {
+      const said = simple.filter(([t]) => types.has(t)).map(([, w]) => w).join(" and ");
+      add(ERROR, "property-axioms", s, `follows from a chain and ${said}, which OWL reasoners can't handle together. Remove the chain or the characteristic.`);
+    }
+  }
+  // A property's range must fit its kind.
+  for (const s of P.properties()) {
+    const kind = P.propertyKind(s);
+    for (const r of g.objects(s, RDFS("range"))) {
+      const datatype = r.v.startsWith(NS.xsd) || r.v === NS.rdf + "langString" || P.isA(r, RDFS("Datatype"));
+      if (kind === "object" && datatype) {
+        add(ERROR, "range-kind", s, `links to things (an object property), but its range ${P.curie(r)} is a datatype. Make it a datatype property, or choose a class.`);
+      } else if (kind === "datatype" && (ownClasses.has(r.v) || P.isClass(r))) {
+        add(ERROR, "range-kind", s, `holds a value (a datatype property), but its range ${P.label(r)} is a class. Make it an object property, or choose a datatype.`);
+      }
+    }
+  }
+  // Loops in the class hierarchy.
+  const parents = new Map([...ownClasses].map((c) => [c, g.objects(iri(c), RDFS("subClassOf")).filter((o) => ownClasses.has(o.v)).map((o) => o.v)]));
+  const done = new Set();
+  for (const start of sortedStrings(ownClasses)) {
+    const path = [];
+    let node = start;
+    while (node !== null && !done.has(node)) {
+      if (path.includes(node)) {
+        const loop = path.slice(path.indexOf(node));
+        if (start === sortedStrings(loop)[0]) {
+          add(ERROR, "class-loop", iri(start), `is part of a loop of subclasses: ${[...loop, node].map((x) => P.label(iri(x))).join(" → ")}.`);
+        }
+        break;
+      }
+      path.push(node);
+      node = (parents.get(node) || [])[0] ?? null;
+    }
+    done.add(start);
+  }
+  // Same name twice in a module.
+  const seen = new Map();
+  for (const s of own) {
+    const first = g.objects(s, RDFS("label")).find((o) => isLit(o) && (!o.lang || o.lang === lang));
+    const name = first ? lower(first.v) : "";
+    const key = JSON.stringify([sortedStrings(g.objects(s, MODULE_LINK).map((o) => o.v)), ownClasses.has(s.v), name]);
+    if (name && seen.has(key)) add(WARNING, "duplicate-class-name", s, `has the same name as ${P.curie(seen.get(key))} in the same module.`);
+    if (!seen.has(key)) seen.set(key, s);
+  }
+  // Things termloom keeps apart, or makes itself.
+  const declared = new Set([...CLASS_TYPES, ...PROPERTY_KINDS.map(([t]) => t)].flatMap((t) => P.typed(t)).filter(isIri).map((x) => x.v));
+  for (const v of sortedStrings(declared)) {
+    const s = iri(v);
+    if (P.isA(s, SKOS("Concept"))) {
+      add(WARNING, "concept-as-class", s, "is both a term (skos:Concept) and a class or property. Keep them apart: add a class with 'termloom add-class --term <id>', which links it to the term.");
+    } else if (v.startsWith(P.s.baseIri) && !P.inNs(s)) {
+      add(WARNING, "class-namespace", s, `is a class or property outside the ontology's namespace (${P.s.ontologyNs}), where termloom keeps them apart from the terms.`);
+    }
+  }
+  for (const p of unsatisfiable(g, sortedStrings(ownClasses), (v) => P.label(iri(v)))) add(ERROR, "unsatisfiable-class", iri(p.cls), p.text);
+  for (const s of P.typed(OWL("Ontology")).sort((a, b) => byString(a.v, b.v))) {
+    add(WARNING, "ontology-header", s, "is an ontology header (owl:Ontology) in the files. termloom makes the header from 'ontology' in ontology.yaml when publishing; set the title and imports there and remove it.");
+  }
+}
+
+// -- individuals ------------------------------------------------------------------------------------
+
+function individualChecks(P, add) {
+  const g = P.data;
+  const own = P.individuals();
+  if (!own.length) return;
+  const lang = P.lang;
+  const ownSet = new Set(own.map((x) => x.v)), ownClasses = new Set(P.classes().map((c) => c.v));
+  const k = classIndex(g);
+  const never = new Set(unsatisfiable(g, sortedStrings(ownClasses), (v) => P.label(iri(v))).map((p) => p.cls));
+  const skip = new Set([RDF_TYPE, RDFS("label"), SKOS("prefLabel"), SKOS("altLabel"), SKOS("definition"), RDFS("comment"), MODULE_LINK,
+    CONCEPT_LINK, OWL("sameAs"), OWL("differentFrom"), RDFS("seeAlso")]);
+  const members = (s) => new Set(P.typesOf(s).flatMap((t) => k.up(t)));
+  for (const s of own) {
+    if (!P.hasText(s, RDFS("label"), SKOS("prefLabel"))) add(ERROR, "individual-name", s, `is an individual without a name (rdfs:label) in '${lang}'.`);
+    const types = P.typesOf(s);
+    if (!types.length) add(ERROR, "individual-type", s, "is an individual that isn't a member of any class. Add its class.");
+    const both = (p) => new Set([...g.objects(s, p), ...g.subjects(p, s)].map((x) => x.v));
+    const same = both(OWL("sameAs")), other = both(OWL("differentFrom"));
+    for (const o of sortedStrings([...same].filter((v) => other.has(v)))) add(ERROR, "individual-same", s, `is said to be both the same as ${P.curie(iri(o))} and different from it.`);
+    for (const t of types) if (P.inNs(iri(t)) && !ownClasses.has(t)) add(ERROR, "unknown-class", s, `is a member of a class that does not exist: ${P.curie(iri(t))}.`);
+    const mods = g.objects(s, MODULE_LINK).filter((o) => isIri(o) && P.schemes.has(o.v)).map((o) => P.schemes.get(o.v));
+    if (mods.length !== 1) add(ERROR, "individual-module", s, "is an individual that needs exactly one module: rdfs:isDefinedBy with the module's IRI.");
+    const files = P.subjectFiles.get(s.v) || [];
+    if (files.length && mods.length === 1) {
+      const folder = P.moduleForPath(files[0]);
+      if (folder && folder !== mods[0]) add(WARNING, "wrong-folder", s, `is stored in the '${folder.title}' folder but belongs to '${mods[0].title}'.`);
+    }
+    const mine = members(s);
+    let clash = null;
+    for (let i = 0; i < types.length && !clash; i++) for (const b of types.slice(i + 1)) if (!clash && k.neverOverlap(types[i], b)) clash = [types[i], b];
+    if (clash) add(ERROR, "individual-classes", s, `is a ${P.label(iri(clash[0]))} and a ${P.label(iri(clash[1]))}, which never overlap.`);
+    for (const t of types) {
+      if (never.has(t) || k.up(t).some((c) => never.has(c))) add(ERROR, "individual-classes", s, `is a ${P.label(iri(t))}, which can never have members; see that class's problem.`);
+    }
+    const pairs = g.about(s).map(([, p, o]) => [p, o]).sort((a, b) => byString(a[0].v, b[0].v) || byString(a[1].v, b[1].v));
+    for (const [pt, o] of pairs) {
+      const p = pt.v;
+      if (skip.has(p) || [NS.skos, ADMS, NS.owl].some((ns) => p.startsWith(ns))) continue;
+      const kind = P.propertyKind(pt);
+      const pname = P.label(pt);
+      if (kind === "object" && isLit(o)) { add(ERROR, "individual-value", s, `has the text "${o.v}" as ${pname}, which links to things.`); continue; }
+      if (kind === "datatype" && isIri(o)) { add(ERROR, "individual-value", s, `has a link as ${pname}, which holds a value.`); continue; }
+      const rng = g.value(pt, RDFS("range"));
+      if (isLit(o)) {
+        const problem = kind === "datatype" && rng ? valueProblem(o, rng.v, P.s.datatypeNames || {}) : "";
+        if (problem) add(ERROR, "individual-value", s, `has a ${pname} that ${problem}.`);
+      } else if (isIri(o) && o.v.startsWith(P.s.individualsNs) && !ownSet.has(o.v)) {
+        add(ERROR, "individual-value", s, `links as ${pname} to an individual that does not exist: ${P.curie(o)}.`);
+      }
+      const domains = g.objects(pt, RDFS("domain")).filter(isIri);
+      if (domains.length && types.length && !domains.every((d) => mine.has(d.v))) {
+        const need = domains.filter((d) => !mine.has(d.v)).map((d) => P.label(d)).join(", ");
+        add(WARNING, "individual-fit", s, `uses ${pname}, which is meant for a ${need}, but isn't one.`);
+      }
+      if (kind === "object" && isIri(rng) && P.isClass(rng) && ownSet.has(o.v) && P.typesOf(o).length && !members(o).has(rng.v)) {
+        add(WARNING, "individual-fit", s, `has ${P.label(o)} as ${pname}, which links to a ${P.label(rng)}; ${P.label(o)} isn't one.`);
+      }
+    }
+  }
+}
+
+// -- rules that depend on a module's stage (as pipeline.Facts and stage_checks) ----------------------
+
+export class Facts {
+  constructor(P) {
+    this.P = P;
+    const g = P.data;
+    this.terms = new Map(P.s.modules.map((m) => [m.id, []]));
+    for (const c of P.concepts()) {
+      for (const s of g.objects(c, SKOS("inScheme"))) if (P.schemes.has(s.v)) this.terms.get(P.schemes.get(s.v).id).push(c);
+    }
+    this.properties = new Map(P.s.modules.map((m) => [m.id, []]));
+    this.classes = new Map(P.s.modules.map((m) => [m.id, []]));
+    for (const [kind, items] of [["classes", P.classes()], ["properties", P.properties()]]) {
+      for (const s of items) { const m = P.moduleOf(s); if (m) this[kind].get(m.id).push(s); }
+    }
+    this.narrower = new Map();
+    for (const [c, , b] of g.withPredicate(SKOS("broader"))) {
+      if (!this.narrower.has(b.v)) this.narrower.set(b.v, new Set());
+      this.narrower.get(b.v).add(c.v);
+    }
+  }
+  texts(node, pred) { return textsOf(this.P.data, node, pred); }
+  text(node, pred, lang = null) {
+    const t = this.texts(node, pred);
+    const found = t.get(lang || this.P.lang) || t.get("") || [];
+    return found[0] || "";
+  }
+  tops(m) {
+    const members = new Set(this.terms.get(m.id).map((c) => c.v));
+    return this.terms.get(m.id).filter((c) => !this.P.data.objects(c, SKOS("broader")).some((b) => members.has(b.v)));
+  }
+  circular(m) {
+    return this.terms.get(m.id).filter((c) => {
+      const name = this.text(c, SKOS("prefLabel")), definition = this.text(c, SKOS("definition"));
+      const n = name.trim() ? name.trim().split(/\s+/).length : 0;
+      const start = (definition.match(WORDS) || []).slice(0, n + 3).join(" ");
+      return [...name].length >= 3 && usesName(start, name);
+    });
+  }
+  compound(m) { return this.terms.get(m.id).filter((c) => COMPOUND.test(this.text(c, SKOS("prefLabel")))); }
+  synonymClashes(m) {
+    const names = new Map();
+    for (const c of this.terms.get(m.id)) for (const [lang, labels] of this.texts(c, SKOS("prefLabel"))) for (const l of labels) names.set(`${lang}\u0000${lower(l)}`, c);
+    const out = [];
+    for (const c of this.terms.get(m.id)) {
+      for (const [lang, alts] of this.texts(c, SKOS("altLabel"))) {
+        for (const alt of alts) {
+          const other = names.get(`${lang}\u0000${lower(alt)}`);
+          if (other && other.v !== c.v) out.push([c, alt, other]);
+        }
+      }
+    }
+    return out;
+  }
+  singleNarrower(m) {
+    const members = new Set(this.terms.get(m.id).map((c) => c.v));
+    return this.terms.get(m.id).filter((c) => [...(this.narrower.get(c.v) || [])].filter((x) => members.has(x)).length === 1);
+  }
+  untranslated(m) {
+    const out = [];
+    for (const c of this.terms.get(m.id)) {
+      const names = this.texts(c, SKOS("prefLabel")), definitions = this.texts(c, SKOS("definition"));
+      const missing = this.P.s.languages.filter((l) => !(names.get(l) || []).length || (definitions.size && !(definitions.get(l) || []).length));
+      if (missing.length) out.push([c, missing]);
+    }
+    return out;
+  }
+  propertiesWithoutDomainOrRange(m) {
+    const out = [];
+    for (const s of this.properties.get(m.id)) {
+      if (this.P.isA(s, OWL("AnnotationProperty"))) continue;
+      const missing = [["used for (domain)", RDFS("domain")], ["value (range)", RDFS("range")]].filter(([, p]) => !this.P.data.value(s, p)).map(([w]) => w);
+      if (missing.length) out.push([s, missing]);
+    }
+    return out;
+  }
+}
+
+function stageChecks(P, add) {
+  const f = new Facts(P);
+  for (const m of P.s.modules) {
+    for (const c of f.circular(m)) add(WARNING, "circular-definition", c, `has a definition that uses its own name, '${f.text(c, SKOS("prefLabel"))}'. Say what kind of thing it is and what sets it apart, in other words.`);
+    for (const c of f.compound(m)) add(INFO, "compound-name", c, `has a name with 'and', 'or' or '/': '${f.text(c, SKOS("prefLabel"))}'. If it covers two things, make two terms.`);
+    for (const [c, alt, other] of f.synonymClashes(m)) add(WARNING, "synonym-is-other-term", c, `has the synonym '${alt}', which is the name of another term, ${P.describe(other)}. Remove the synonym, or merge the terms.`);
+    if (P.atLeast(m, "taxonomy")) {
+      for (const c of f.singleNarrower(m)) add(INFO, "single-narrower", c, "has only one narrower term. Is the narrower term really different, or are more kinds missing?");
+      const tops = f.tops(m);
+      if (tops.length > MANY_TOP_TERMS) add(INFO, "many-top-terms", iri(P.s.baseIri + m.id), `has ${tops.length} top terms. Group them under a few broader terms, so the tree is easier to use.`);
+    }
+    if (P.atLeast(m, "thesaurus") && P.s.languages.length > 1) {
+      for (const [c, langs] of f.untranslated(m)) add(WARNING, "missing-translation", c, `has no name or definition in ${langs.join(", ")}.`);
+    }
+    if (P.atLeast(m, "ontology")) {
+      for (const [s, missing] of f.propertiesWithoutDomainOrRange(m)) add(WARNING, "property-domain-range", s, `doesn't say its ${missing.join(" or ")}.`);
+    }
+  }
+}
+
+// -- upper and lower case ---------------------------------------------------------------------------
+
+function caseChecks(P, issues, paths) {
+  const base = P.s.baseIri;
+  const reported = new Set();
+  const byId = new Map();
+  const put = (k, v) => { if (!byId.has(k)) byId.set(k, []); byId.get(k).push(v); };
+  for (const c of P.concepts()) if (c.v.startsWith(base)) put(`term\u0000${c.v.slice(base.length).toLowerCase()}`, c.v);
+  for (const r of new Set([...P.classes(), ...P.properties()].map((x) => x.v))) put(`ontology\u0000${r.slice(P.s.ontologyNs.length).toLowerCase()}`, r);
+  for (const members of byId.values()) {
+    if (members.length < 2) continue;
+    const group = sortedStrings(members);
+    const names = group.map((c) => `${P.curie(iri(c))} (${P.label(iri(c))})`).join(" and ");
+    const files = group.flatMap((c) => P.subjectFiles.get(c) || []);
+    files.forEach((f) => reported.add(f));
+    issues.push({ severity: ERROR, rule: "case-clash", message: `The identifiers ${names} differ only in upper/lower case. ${ID_CASE_EXPLANATION}`, focus: group[0], file: files[0] || "" });
+  }
+  const byPath = new Map();
+  for (const path of [...P.files, ...P.errors.map((e) => e.path), ...paths]) {
+    const k = path.toLowerCase();
+    if (!byPath.has(k)) byPath.set(k, []);
+    if (!byPath.get(k).includes(path)) byPath.get(k).push(path);
+  }
+  for (const group of byPath.values()) {
+    if (group.length > 1 && !group.every((p) => reported.has(p))) {
+      const sorted = [...group].sort(comparePaths);
+      issues.push({ severity: ERROR, rule: "case-clash", message: `The files ${sortedStrings(group).join(" and ")} differ only in upper/lower case. ${CASE_EXPLANATION}`, focus: "", file: sorted[0] });
+    }
+  }
+}

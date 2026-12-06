@@ -1,35 +1,26 @@
 """The ontology pipeline: each module has a stage (vocabulary, metadata, taxonomy, thesaurus, ontology,
 knowledge graph; see STAGES in config.py). This module holds what depends on it:
 
-- checks that only make sense from a stage on (validate calls ``stage_checks``);
-- readiness: what a module still needs for its next stage (``readiness``);
+- checks that only make sense from a stage on, and readiness: what a module still needs for its next stage
+  (both worked out by the engine, see engine.py);
 - competency questions: the questions a module's ontology must answer, in ``questions/<module>.yaml``,
   each optionally with a SPARQL query that is run against the data and example files.
 """
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
-from rdflib import Graph, Literal, URIRef
-from rdflib.namespace import OWL, RDF, RDFS, SKOS
+from rdflib import Graph, URIRef
 
 from .config import STAGES, Config, Module
-from .namespaces import ADMS
 from .project import LoadedProject
 
 STAGE_KEYS = list(STAGES)
-MANY_TOP_TERMS = 12  # more top terms than this, and the tree is hard to use
-COMPOUND = re.compile(r"\s(and|or|&)\s|/", re.I)
 QUESTIONS_DIR = "questions"
-
-
-def at_least(module: Module | None, stage: str) -> bool:
-    return module is not None and module.stage_index >= STAGE_KEYS.index(stage)
 
 
 def next_stage(module: Module) -> str | None:
@@ -37,156 +28,16 @@ def next_stage(module: Module) -> str | None:
     return STAGE_KEYS[i + 1] if i + 1 < len(STAGE_KEYS) else None
 
 
-# -- what the checks look at --------------------------------------------------------------------------
-
-class Facts:
-    """Per module, the facts the stage checks and readiness need, computed once."""
-
-    def __init__(self, project: LoadedProject):
-        from .ontology import classes, module_of, properties
-
-        self.p = project
-        cfg, g = project.config, project.data
-        self.cfg, self.g = cfg, g
-        self.lang = cfg.default_language
-        schemes = {URIRef(cfg.scheme_iri(m.id)): m for m in cfg.modules}
-        self.terms: dict[str, list[URIRef]] = defaultdict(list)
-        self.module_of: dict[URIRef, Module] = {}
-        for c in project.concepts():
-            for s in g.objects(c, SKOS.inScheme):
-                if s in schemes:
-                    self.terms[schemes[s].id].append(c)
-                    self.module_of.setdefault(c, schemes[s])
-        self.classes: dict[str, list[URIRef]] = defaultdict(list)
-        self.properties: dict[str, list[URIRef]] = defaultdict(list)
-        for kind, items in (("classes", classes(cfg, g)), ("properties", properties(cfg, g))):
-            for s in items:
-                m = module_of(cfg, g, s)
-                if m is not None:
-                    getattr(self, kind)[m.id].append(s)
-                    self.module_of[s] = m
-        self.narrower: dict[URIRef, set] = defaultdict(set)
-        for c, b in g.subject_objects(SKOS.broader):
-            self.narrower[b].add(c)
-
-    def texts(self, node, pred) -> dict[str, list[str]]:
-        out: dict[str, list[str]] = defaultdict(list)
-        for o in self.g.objects(node, pred):
-            if isinstance(o, Literal):
-                out[o.language or ""].append(str(o))
-        return out
-
-    def text(self, node, pred, lang: str | None = None) -> str:
-        t = self.texts(node, pred)
-        found = t.get(lang or self.lang) or t.get("") or []
-        return found[0] if found else ""
-
-    def tops(self, module: Module) -> list[URIRef]:
-        members = set(self.terms[module.id])
-        return [c for c in self.terms[module.id] if not (set(self.g.objects(c, SKOS.broader)) & members)]
-
-    # The findings of each check, as lists of nodes.
-    def circular(self, module: Module) -> list[URIRef]:
-        """Definitions that use the term's own name where they should say what kind of thing it is: in the first
-        few words ("A pallet that ..."), not in passing later on ("... lifted by a pallet jack")."""
-        found = []
-        for c in self.terms[module.id]:
-            name, definition = self.text(c, SKOS.prefLabel), self.text(c, SKOS.definition)
-            start = " ".join(re.findall(r"[\w'-]+", definition)[:len(name.split()) + 3])
-            if len(name) >= 3 and re.search(rf"(?<!\w){re.escape(name)}s?(?!\w)", start, re.I):
-                found.append(c)
-        return found
-
-    def compound(self, module: Module) -> list[URIRef]:
-        return [c for c in self.terms[module.id] if COMPOUND.search(self.text(c, SKOS.prefLabel))]
-
-    def synonym_clashes(self, module: Module) -> list[tuple[URIRef, str, URIRef]]:
-        names = {}
-        for c in self.terms[module.id]:
-            for lang, labels in self.texts(c, SKOS.prefLabel).items():
-                for label in labels:
-                    names[(lang, label.strip().lower())] = c
-        out = []
-        for c in self.terms[module.id]:
-            for lang, alts in self.texts(c, SKOS.altLabel).items():
-                for alt in alts:
-                    other = names.get((lang, alt.strip().lower()))
-                    if other is not None and other != c:
-                        out.append((c, alt, other))
-        return out
-
-    def single_narrower(self, module: Module) -> list[URIRef]:
-        members = set(self.terms[module.id])
-        return [c for c in self.terms[module.id] if len(self.narrower.get(c, set()) & members) == 1]
-
-    def untranslated(self, module: Module) -> list[tuple[URIRef, list[str]]]:
-        out = []
-        for c in self.terms[module.id]:
-            names, definitions = self.texts(c, SKOS.prefLabel), self.texts(c, SKOS.definition)
-            missing = [lang for lang in self.cfg.languages
-                       if not names.get(lang) or (definitions and not definitions.get(lang))]
-            if missing:
-                out.append((c, missing))
-        return out
-
-    def without(self, module: Module, pred) -> list[URIRef]:
-        return [c for c in self.terms[module.id] if not self.text(c, pred)]
-
-    def without_status(self, module: Module) -> list[URIRef]:
-        return [c for c in self.terms[module.id] if self.g.value(c, ADMS.status) is None]
-
-    def orphans(self, module: Module) -> list[URIRef]:
-        return [c for c in self.terms[module.id]
-                if self.g.value(c, SKOS.broader) is None and self.g.value(c, SKOS.topConceptOf) is None]
-
-    def properties_without_domain_or_range(self, module: Module) -> list[tuple[URIRef, list[str]]]:
-        out = []
-        for s in self.properties[module.id]:
-            if (s, RDF.type, OWL.AnnotationProperty) in self.g:
-                continue
-            missing = [w for w, p in (("used for (domain)", RDFS.domain), ("value (range)", RDFS.range))
-                       if self.g.value(s, p) is None]
-            if missing:
-                out.append((s, missing))
-        return out
-
-    def classes_without_definition(self, module: Module) -> list[URIRef]:
-        return [s for s in self.classes[module.id] if not (self.text(s, SKOS.definition) or self.text(s, RDFS.comment))]
-
-
 # -- checks for validate ------------------------------------------------------------------------------
+# The rules that depend on a module's stage are checked by the engine (editor/checks.js, see engine.py),
+# with the others. What stays here are the competency questions: their SPARQL queries run with rdflib.
 
-def stage_checks(project: LoadedProject, add, facts: Facts | None = None) -> None:
-    """The validation rules that depend on a module's stage (see RULES in validate.py)."""
-    f = facts or Facts(project)
-    for m in project.config.modules:
-        for c in f.circular(m):
-            add("warning", "circular-definition", c, f"has a definition that uses its own name, "
-                f"'{f.text(c, SKOS.prefLabel)}'. Say what kind of thing it is and what sets it apart, in other words.")
-        for c in f.compound(m):
-            add("info", "compound-name", c, f"has a name with 'and', 'or' or '/': '{f.text(c, SKOS.prefLabel)}'. "
-                "If it covers two things, make two terms.")
-        for c, alt, other in f.synonym_clashes(m):
-            add("warning", "synonym-is-other-term", c, f"has the synonym '{alt}', which is the name of another "
-                f"term, {project.describe(other)}. Remove the synonym, or merge the terms.")
-        if at_least(m, "taxonomy"):
-            for c in f.single_narrower(m):
-                add("info", "single-narrower", c, "has only one narrower term. Is the narrower term really "
-                    "different, or are more kinds missing?")
-            tops = f.tops(m)
-            if len(tops) > MANY_TOP_TERMS:
-                add("info", "many-top-terms", URIRef(project.config.scheme_iri(m.id)),
-                    f"has {len(tops)} top terms. Group them under a few broader terms, so the tree is easier to use.")
-        if at_least(m, "thesaurus") and len(project.config.languages) > 1:
-            for c, langs in f.untranslated(m):
-                add("warning", "missing-translation", c, f"has no name or definition in {', '.join(langs)}.")
-        if at_least(m, "ontology"):
-            for s, missing in f.properties_without_domain_or_range(m):
-                add("warning", "property-domain-range", s, f"doesn't say its {' or '.join(missing)}.")
+def question_checks(project: LoadedProject, add, results: dict | None = None) -> None:
+    """Problems with the competency questions: files that can't be read, and questions not answered."""
     for q in load_questions(project.config)[1]:
         add("error", "competency-question", None, q)
-    for m, results in run_questions(project).items():
-        for r in results:
+    for m, rs in (results if results is not None else run_questions(project)).items():
+        for r in rs:
             if r.status == "fail":
                 add("warning", "competency-question", None,
                     f"{r.file}: the ontology doesn't answer '{r.question}' as expected: {r.detail}")
@@ -237,83 +88,17 @@ class Readiness:
                 "ready": self.ready, "checks": [c.to_dict() for c in self.checks]}
 
 
-def readiness(project: LoadedProject, facts: Facts | None = None, questions: dict | None = None) -> dict[str, Readiness]:
-    """For each module: the checks of its own stage and of the next one (what it still needs to move up)."""
-    f = facts or Facts(project)
-    q = questions if questions is not None else run_questions(project)
+def readiness(project: LoadedProject, questions: dict | None = None) -> dict[str, Readiness]:
+    """For each module: the checks of its own stage and of the next one (what it still needs to move up). The
+    engine works them out (moduleChecks in editor/checks.js); `questions` are run_questions' results."""
+    from .engine import analyze
+
+    found = analyze(project, questions)["readiness"]
     out = {}
     for m in project.config.modules:
-        nxt = next_stage(m)
-        wanted = {STAGE_KEYS[i] for i in range(1, min(m.stage_index + 2, len(STAGE_KEYS)))}
-        checks = [c for c in _checks(project, f, m, q.get(m.id, [])) if c.stage in wanted]
-        out[m.id] = Readiness(m, nxt, checks)
+        r = found.get(m.id) or {"next": next_stage(m), "checks": []}
+        out[m.id] = Readiness(m, r["next"], [Check(**c) for c in r["checks"]])
     return out
-
-
-def _checks(project: LoadedProject, f: Facts, m: Module, questions: list) -> list[Check]:
-    terms = f.terms[m.id]
-    n = len(terms)
-
-    def every(stage, text, missing, of=terms, what="terms"):
-        missing = list(missing)
-        nodes = [x[0] if isinstance(x, tuple) else x for x in missing]
-        total = len(of)
-        return Check(stage, text, not missing and total > 0,
-                     f"{total - len(missing)} of {total} {what}" if total else f"no {what} yet",
-                     [project.describe(x) for x in nodes[:5]])
-
-    def none(stage, text, found):
-        found = list(found)
-        nodes = [x[0] if isinstance(x, tuple) else x for x in found]
-        return Check(stage, text, not found, f"{len(found)} found" if found else "",
-                     [project.describe(x) for x in nodes[:5]])
-
-    checks = [
-        # metadata: terms are usable on their own, and someone looks after them
-        every("metadata", "Every term has a definition", f.without(m, SKOS.definition)),
-        none("metadata", "No definition repeats the term's own name", f.circular(m)),
-        every("metadata", "Every term has a status", f.without_status(m)),
-        Check("metadata", "The module has a steward", bool(m.steward), m.steward or "not set in ontology.yaml"),
-        # taxonomy: every term has its place in one tree
-        every("taxonomy", "Every term has a broader term, or is a top term", f.orphans(m)),
-        Check("taxonomy", f"At most {MANY_TOP_TERMS} top terms", 0 < len(f.tops(m)) <= MANY_TOP_TERMS,
-              f"{len(f.tops(m))} top terms", advice=True),
-        replace(none("taxonomy", "No term with only one narrower term", f.single_narrower(m)), advice=True),
-        # thesaurus: synonyms, related terms and every language
-        Check("thesaurus", "Synonyms are recorded", any(f.texts(c, SKOS.altLabel) for c in terms),
-              f"{sum(1 for c in terms if f.texts(c, SKOS.altLabel))} of {n} terms have synonyms"),
-        Check("thesaurus", "Related terms are linked", any(f.g.value(c, SKOS.related) is not None for c in terms),
-              f"{sum(1 for c in terms if f.g.value(c, SKOS.related) is not None)} of {n} terms have related terms"),
-        none("thesaurus", "No synonym is the name of another term", f.synonym_clashes(m)),
-    ]
-    if len(project.config.languages) > 1:
-        checks.append(every("thesaurus", f"Names and definitions in every language ({', '.join(project.config.languages)})",
-                            f.untranslated(m)))
-    classes = f.classes[m.id]
-    answered = [r for r in questions if r.status == "pass"]
-    checks += [
-        # ontology: classes and properties, driven by the questions the data must answer
-        Check("ontology", "Competency questions are written down", bool(questions),
-              f"{len(questions)} in {QUESTIONS_DIR}/{m.id}.yaml" if questions else f"add {QUESTIONS_DIR}/{m.id}.yaml"),
-        Check("ontology", "The ontology has classes", bool(classes), f"{len(classes)} classes"),
-        every("ontology", "Every class has a definition", f.classes_without_definition(m), classes, "classes"),
-        none("ontology", "Every property says what it is used for and what its value is",
-             f.properties_without_domain_or_range(m)),
-        none("ontology", "No class that can never have members", _unsatisfiable(project, classes)),
-        # knowledge graph: the questions are answered by real data
-        Check("knowledge-graph", "Every competency question has a query that answers it",
-              bool(questions) and len(answered) == len(questions),
-              f"{len(answered)} of {len(questions)} answered" if questions else "no questions yet"),
-        Check("knowledge-graph", "Example data shows the ontology in use", any(r.data for r in questions),
-              "example data files in the questions" if any(r.data for r in questions) else "none yet", advice=True),
-    ]
-    return checks
-
-
-def _unsatisfiable(project: LoadedProject, classes: list) -> list:
-    from .consistency import find
-
-    return [p.cls for p in find(project.data, sorted(classes, key=str), project.label)]
 
 
 # -- competency questions -----------------------------------------------------------------------------

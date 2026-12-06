@@ -1,6 +1,6 @@
 """termloom reason: a full OWL reasoner, with its findings in sentences.
 
-`termloom validate` finds the common mistakes without a reasoner (consistency.py). A reasoner finds every
+`termloom validate` finds the common mistakes without a reasoner (the engine, editor/checks.js). A reasoner finds every
 class that can never have members, and contradictions in the individuals, however they come about. termloom
 runs one through ROBOT (https://robot.obolibrary.org), a Java tool: HermiT by default, which handles all of
 OWL, or ELK, which is much faster on very large ontologies but ignores some rules (only, at most, not).

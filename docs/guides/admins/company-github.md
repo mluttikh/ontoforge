@@ -84,13 +84,15 @@ Actions → Variables); no workflow file needs editing:
 | `PIP_INDEX_URL` | internal package index (Artifactory, Nexus, ...) | `https://artifactory.example.com/api/pypi/pypi/simple` |
 | `TERMLOOM_RUNS_ON` | runner, as JSON | `["self-hosted", "linux"]` |
 | `TERMLOOM_SETUP_PYTHON` | `false` on runners that already have Python 3.11+ | `false` |
+| `TERMLOOM_SETUP_NODE` | `false` on runners that already have Node.js 20+ | `false` |
 
 All of them are in [Company variables](../../reference/variables.md); what each workflow does and needs is
 in [Workflows](../../reference/workflows.md).
 
-**Self-hosted runners** need bash, git and Python 3.11+ with `venv`. Runners without internet
-access can't use `actions/setup-python` unless the admin has filled the runner's tool cache; set
-`TERMLOOM_SETUP_PYTHON` to `false` and install Python on the runner instead. Behind a proxy, the usual
+**Self-hosted runners** need bash, git, Python 3.11+ with `venv`, and Node.js 20+. Runners without
+internet access can't use `actions/setup-python` or `actions/setup-node` unless the admin has filled the
+runner's tool cache; set `TERMLOOM_SETUP_PYTHON` and `TERMLOOM_SETUP_NODE` to `false` and install Python
+and Node.js on the runner instead. Behind a proxy, the usual
 `HTTPS_PROXY` and `NO_PROXY` variables work; for a company certificate authority set `SSL_CERT_FILE`
 and `PIP_CERT` on the runner.
 

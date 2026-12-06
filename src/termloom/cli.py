@@ -1162,10 +1162,10 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         from .authoring import AuthoringError
         from .bundle import BundleError
-
+        from .engine import EngineError
         from .ontology import OntologyError
 
-        if isinstance(exc, (AuthoringError, BundleError, OntologyError)):
+        if isinstance(exc, (AuthoringError, BundleError, OntologyError, EngineError)):
             print(f"Error: {exc}", file=sys.stderr)
             return 2
         raise

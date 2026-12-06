@@ -1,7 +1,9 @@
 # Install
 
-termloom needs **Python 3.11 or newer** and **Git**. For the GitHub steps you also want the
-[GitHub CLI](https://cli.github.com/) (`gh`), used once by `termloom setup-github`.
+termloom needs **Python 3.11 or newer**, **[Node.js](https://nodejs.org) 20 or newer** and **Git**. Node.js
+runs termloom's checks: the editor in your browser and `termloom validate` share one implementation of
+them, so they always agree. For the GitHub steps you also want the [GitHub CLI](https://cli.github.com/)
+(`gh`), used once by `termloom setup-github`.
 
 termloom isn't on PyPI yet; install it from GitHub.
 

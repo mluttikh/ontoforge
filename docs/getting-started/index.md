@@ -3,7 +3,7 @@
 termloom is a command-line tool plus a set of GitHub workflows. You use the command line to create a
 project and check it; after that, most work happens on GitHub and on the published website.
 
-1. [Install termloom](install.md) on your computer (Python 3.11 or newer).
+1. [Install termloom](install.md) on your computer (Python 3.11 or newer, and Node.js 20 or newer).
 2. Follow the [tutorial](tutorial/1-create.md): create a small vocabulary, check it, look at its website,
    put it on GitHub, and handle the first feedback. It takes about half an hour.
 3. Or first [look at the demo](demo.md): a fictional logistics company's vocabulary, with its

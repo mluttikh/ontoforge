@@ -32,6 +32,9 @@ class LoadedProject:
     errors: list[ParseError] = field(default_factory=list)
     prefixes: dict[str, str] = field(default_factory=dict)
     external: Graph = field(default_factory=Graph)  # ontologies used read-only (external/), not part of `data`
+    texts: dict[Path, str] = field(default_factory=dict)  # the Turtle of `files`, for the checks engine
+    external_texts: dict[Path, str] = field(default_factory=dict)
+    engine_results: dict | None = None  # what the checks engine found (engine.analyze), once per project
 
     # -- helpers used by validation, site and diff ---------------------------
     def label(self, node, lang: str | None = None) -> str:
@@ -120,6 +123,7 @@ def load_texts(config: Config, texts: dict[Path, str]) -> LoadedProject:
         if Path(path).resolve() in external:  # used read-only, not part of the vocabulary
             try:
                 project.external += parse_turtle(text, str(path))
+                project.external_texts[path] = text
             except Exception as exc:
                 project.errors.append(ParseError(path, _short_error(exc)))
             continue
@@ -129,6 +133,7 @@ def load_texts(config: Config, texts: dict[Path, str]) -> LoadedProject:
             project.errors.append(ParseError(path, _short_error(exc)))
             continue
         project.files[path] = g
+        project.texts[path] = text
         for p, ns in file_prefixes(g).items():
             if p not in prefixes and ns not in prefixes.values():
                 prefixes[p] = ns

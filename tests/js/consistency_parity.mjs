@@ -1,5 +1,5 @@
 // Reads {settings, files} as JSON on stdin and prints the editor's list of classes that can never have
-// members ([{cls, text}]), to compare with termloom/consistency.py. Used by tests/test_ontology.py.
+// members ([{cls, text}]), to compare with what validate reports. Used by tests/test_ontology.py.
 import { Vocabulary } from "../../src/termloom/editor/model.js";
 import { Ontology, unsatisfiable } from "../../src/termloom/editor/ontology.js";
 

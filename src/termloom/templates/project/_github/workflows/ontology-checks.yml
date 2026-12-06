@@ -24,6 +24,7 @@ env:
   #   PIP_INDEX_URL          internal package index (Artifactory, Nexus, ...)
   #   TERMLOOM_RUNS_ON       runner as JSON, e.g. ["self-hosted", "linux"]
   #   TERMLOOM_SETUP_PYTHON  "false" on runners that already have Python 3.11+
+  #   TERMLOOM_SETUP_NODE    "false" on runners that already have Node.js 20+
   TERMLOOM_SPEC: ${{ vars.TERMLOOM_SPEC || '__TERMLOOM_SPEC__' }}
   PIP_INDEX: ${{ vars.PIP_INDEX_URL }}
 
@@ -38,6 +39,10 @@ jobs:
         if: vars.TERMLOOM_SETUP_PYTHON != 'false'
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4  # termloom's checks run on Node.js
+        if: vars.TERMLOOM_SETUP_NODE != 'false'
+        with:
+          node-version: "22"
       - name: Install termloom
         run: |
           python3 -m venv "$RUNNER_TEMP/termloom"

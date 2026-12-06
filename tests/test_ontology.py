@@ -262,12 +262,12 @@ to:Truck rdfs:subClassOf [ owl:onProperty to:hasDriver ; owl:qualifiedCardinalit
 
 @pytest.mark.parametrize("content", list(CONTRADICTIONS))
 def test_the_editor_finds_the_same_problems(model, content):
+    """The editor's model (while you edit) and the engine's project checks (validate) see the same problems."""
     import json
     import shutil
     import subprocess
     from pathlib import Path
 
-    from termloom.consistency import find
     from termloom.editing import settings, snapshot
 
     if not shutil.which("node"):
@@ -276,15 +276,13 @@ def test_the_editor_finds_the_same_problems(model, content):
     (root / "vocab/fleet/_ontology.ttl").write_text(
         f"@prefix owl: <{OWL}> . @prefix to: <{OT}> .\n[] a owl:AllDisjointClasses ; owl:members ( to:Vehicle to:Person ) .\n")
     (root / ONTO / "extra.ttl").write_text(f"@prefix owl: <{OWL}> . @prefix rdfs: <{RDFS}> . @prefix to: <{OT}> .\n{content}\n")
-    project = load_project(model)
-    from termloom.ontology import classes
-
-    python = [{"cls": str(p.cls), "text": p.text} for p in find(project.data, sorted(classes(model, project.data), key=str),
-                                                                 project.label)]
+    found = [i for i in validate(load_project(model)) if i.rule == "unsatisfiable-class"]
     payload = {"settings": settings(model, "local"), "files": snapshot(model)["files"]}
     script = Path(__file__).parent / "js" / "consistency_parity.mjs"
     r = subprocess.run(["node", str(script)], input=json.dumps(payload), capture_output=True, text=True, check=True)
-    assert json.loads(r.stdout) == python and python
+    editor = json.loads(r.stdout)
+    assert [p["cls"] for p in editor] == [i.focus for i in found] and found
+    assert all(i.message.endswith(p["text"]) for p, i in zip(editor, found))
 
 
 def test_value_patterns_match_the_shared_cases():

@@ -14,6 +14,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4  # the checks engine and the editor's tests
+        with:
+          node-version: "22"
       - run: uv sync
       - run: uv run pytest -q
       - name: Test the feedback bot

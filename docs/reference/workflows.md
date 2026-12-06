@@ -13,7 +13,7 @@ When a maintainer adds the label "accepted" to a suggested change or a proposed 
 
 - **Runs on:** `issues` (labeled)
 - **Permissions:** `contents: write`, `issues: write`, `pull-requests: write`, `actions: write`
-- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
+- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_NODE`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
 
 ## AI suggestions
 
@@ -23,7 +23,7 @@ Asks AI for drafts and opens each as a feedback issue labelled "ai-suggestion", 
 
 - **Runs on:** `workflow_dispatch`
 - **Permissions:** `contents: read`, `issues: write`
-- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
+- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_NODE`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
 - **Secrets:** `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`
 
 ## Feedback triage
@@ -34,7 +34,7 @@ Links each feedback issue to its term, labels it with the module and assigns the
 
 - **Runs on:** `issues` (opened)
 - **Permissions:** `contents: read`, `issues: write`
-- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
+- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_NODE`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
 
 ## Notify senders
 
@@ -44,7 +44,7 @@ Emails people who sent feedback from the website, when someone replies and when 
 
 - **Runs on:** `issue_comment` (created), `issues` (closed)
 - **Permissions:** `contents: read`
-- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
+- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_NODE`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
 - **Secrets:** `TERMLOOM_NOTIFY_SECRET`
 
 ## Ontology checks
@@ -53,7 +53,7 @@ File: `ontology-checks.yml`
 
 - **Runs on:** `pull_request`, `push` to main, `workflow_dispatch`
 - **Permissions:** `contents: read`, `pull-requests: write`
-- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
+- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_NODE`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
 
 ## Preview
 
@@ -63,7 +63,7 @@ Publishes a preview website for each pull request, so reviewers see proposed cha
 
 - **Runs on:** `pull_request` (opened, synchronize, reopened, closed), `workflow_dispatch`
 - **Permissions:** `contents: write`, `pages: read`, `pull-requests: write`
-- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
+- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_NODE`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
 
 ## Publish website
 
@@ -73,7 +73,7 @@ Builds the website from main and publishes it with GitHub Pages. site.publishing
 
 - **Runs on:** `push` to main, `workflow_dispatch`
 - **Permissions:** `contents: write`, `pages: write`, `id-token: write`
-- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
+- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_NODE`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
 
 ## Reasoner
 
@@ -83,7 +83,7 @@ Runs an OWL reasoner (termloom reason: HermiT or ELK, through ROBOT) on every ch
 
 - **Runs on:** `pull_request`, `push` to main, `workflow_dispatch`
 - **Permissions:** `contents: read`
-- **Variables:** `PIP_INDEX_URL`, `ROBOT_JAR_SHA256`, `ROBOT_JAR_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_JAVA`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
+- **Variables:** `PIP_INDEX_URL`, `ROBOT_JAR_SHA256`, `ROBOT_JAR_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_JAVA`, `TERMLOOM_SETUP_NODE`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
 
 ## Release
 
@@ -93,7 +93,7 @@ When a change that sets a new version in ontology.yaml (termloom release prepare
 
 - **Runs on:** `push` to main, `workflow_dispatch`
 - **Permissions:** `contents: write`
-- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
+- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_NODE`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
 
 ## Review campaigns
 
@@ -103,4 +103,4 @@ Opens a tracking issue for each review campaign in reviews/, keeps its progress 
 
 - **Runs on:** `push` to main, `schedule` (17 5 * * *), `workflow_dispatch`
 - **Permissions:** `contents: read`, `issues: write`
-- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
+- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_NODE`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`

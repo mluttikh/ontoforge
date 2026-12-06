@@ -248,7 +248,7 @@ def test_every_editor_file_is_served():
     from termloom.editing import EDITOR_FILES
 
     folder = ROOT / "src" / "termloom" / "editor"
-    assert sorted(EDITOR_FILES) == sorted(p.name for p in folder.iterdir() if p.suffix in (".js", ".css", ".html"))
+    assert sorted(EDITOR_FILES) == sorted(p.name for p in folder.iterdir() if p.suffix in (".js", ".css", ".html", ".json"))
 
 
 FOREIGN_ONTOLOGY = """
