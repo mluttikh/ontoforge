@@ -196,9 +196,20 @@ These are each saved as one change, so reviewers see them together.
 ## Find anything, and keyboard shortcuts
 
 **⌘K** (Ctrl+K on Windows and Linux), or *Find or do…* in the top bar, opens one search box for
-terms, classes and properties, and everything the editor can do from where you are: *New term*,
-*Board*, *Merge this term into another…*, *Show the Turtle of this term*, another module, and so on.
-Type a few letters, choose with the arrow keys, and press Enter.
+modules, terms, classes, properties and individuals, and everything the editor can do from where you
+are: *New term*, *Board*, *Merge this term into another…*, *Show the Turtle of this term*, another
+module, and so on. Type a few letters, choose with the arrow keys, and press Enter.
+
+It finds what you type in names, other names, identifiers and definitions, and forgives a typo
+(*palet* finds *Pallet*). Exact names come first, then names that start with what you typed, then
+the rest; when a hit was found by another name or its definition, it says so. Start with `/` to see
+only actions. The search box in the sidebar works the same way.
+
+**The tree** shows the module's terms (or classes) by their broader ones. A term with several
+broader terms is shown under each of them, in italics after the first place. Use the arrow keys in the
+tree: up and down to move, right to open a branch, left to close it or go to the broader term. Above
+the name of an open term or class, its place in the hierarchy is shown, with each path when it has
+several broader ones. The tree stays quick with tens of thousands of terms.
 
 | Key | Does |
 | --- | --- |

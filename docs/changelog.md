@@ -7,6 +7,11 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Added
 
+- **Find anything, even with a typo.** ⌘K and the sidebar search now look in names, other names,
+  identifiers and definitions, forgive a typo (*palet* finds *Pallet*), find modules, and say why a hit
+  was found ("other name: skid", "in the definition"). Start with `/` for actions only.
+- **Where a term sits.** Above a term's or class's name, its path down from the top of the
+  hierarchy; one per broader term when it has several.
 - **A class-expression builder.** Rules and the new *Full definition* on a class's form are built from
   rows (property · how many · what) inside groups of *all of*, *any of* and *not*, with a sentence
   that says what they mean. *As text* shows and edits the same in Manchester syntax, with names
@@ -171,6 +176,9 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Changed
 
+- **The tree in the editor is quick at any size.** Only the rows in view are drawn, so opening a branch
+  or scrolling takes a few milliseconds with 20,000 terms. A term with several broader terms is shown
+  under each of them, and the arrow keys move through the tree.
 - **One engine for the checks.** `termloom validate`, the website build and the editor now run the same
   checks: they are written once, in JavaScript, and the command line runs them with Node.js. termloom
   now needs **Node.js 20 or newer** next to Python; the project's GitHub workflows set it up (switch

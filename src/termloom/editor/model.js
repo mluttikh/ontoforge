@@ -5,6 +5,7 @@
 
 import { NS, iri, lit, parse, serialize, prefixesFor, termKey, compareStrings } from "./turtle.js";
 import { Lookup } from "./store.js";
+import { rank } from "./find.js";
 
 const SKOS = (n) => NS.skos + n;
 const RDF_TYPE = NS.rdf + "type";
@@ -106,6 +107,8 @@ export class Vocabulary {
     this.conceptFiles = new Map(); // iri -> paths of the files that say it is a concept
     this.termIds = new Lookup(); // lower-case id -> iris
     this.termNames = new Lookup(); // module, language and lower-case name -> iris
+    this.sortedKids = new Map(); // iri -> narrower iris by name, kept until one of them changes
+    this.rootsOf = new Map(); // module -> top terms, kept until a term changes
     for (const [path, f] of this.files) this.patch(path, [], f.triples);
     if (this.ontology) this.ontology.reindex();
   }
@@ -133,6 +136,8 @@ export class Vocabulary {
   /** Describe concept `s` again from the last file that says it is one (or forget it). */
   refreshTerm(s) {
     const old = this.terms.get(s);
+    this.rootsOf.clear();
+    if (old) for (const b of old.broader) this.sortedKids.delete(b);
     if (old) {
       this.termIds.delete(old.id.toLowerCase(), s);
       for (const [l, label] of Object.entries(old.labels)) this.termNames.delete(this.nameKey(old.module, l, label), s);
@@ -167,6 +172,7 @@ export class Vocabulary {
     this.termIds.add(t.id.toLowerCase(), s);
     for (const [l, label] of Object.entries(t.labels)) this.termNames.add(this.nameKey(t.module, l, label), s);
     for (const b of t.broader) {
+      this.sortedKids.delete(b);
       if (!this.children.has(b)) this.children.set(b, []);
       this.children.get(b).push(s);
     }
@@ -179,17 +185,26 @@ export class Vocabulary {
   }
 
   sortByLabel(iris) {
-    return [...iris].sort((a, b) => compareStrings(this.label(a).toLowerCase(), this.label(b).toLowerCase()));
+    const keyed = [];
+    for (const v of iris) keyed.push([this.label(v).toLowerCase(), v]);
+    if (keyed.length < 2) return keyed.map((k) => k[1]);
+    return keyed.sort((a, b) => compareStrings(a[0], b[0])).map((k) => k[1]);
   }
 
   /** Top terms of a module: terms without a broader term in the same module (as on the website). */
   roots(moduleId) {
-    const inModule = [...this.terms.values()].filter((t) => t.module === moduleId);
-    return this.sortByLabel(inModule.filter((t) => !t.broader.some((b) => this.terms.get(b)?.module === moduleId)).map((t) => t.iri));
+    if (!this.rootsOf.has(moduleId)) {
+      const inModule = [...this.terms.values()].filter((t) => t.module === moduleId);
+      this.rootsOf.set(moduleId, Object.freeze(this.sortByLabel(inModule.filter((t) => !t.broader.some((b) => this.terms.get(b)?.module === moduleId)).map((t) => t.iri))));
+    }
+    return this.rootsOf.get(moduleId);
   }
 
+  /** The narrower terms of a term, by name (kept: don't change the list). */
   childrenOf(iriValue) {
-    return this.sortByLabel(this.children.get(iriValue) || []);
+    let kids = this.sortedKids.get(iriValue);
+    if (!kids) this.sortedKids.set(iriValue, (kids = Object.freeze(this.sortByLabel(this.children.get(iriValue) || []))));
+    return kids;
   }
 
   ancestors(iriValue, broaderOverride = null) {
@@ -204,20 +219,19 @@ export class Vocabulary {
     return seen;
   }
 
+  /** Terms matching `query` (see find.js): [{key: iri, tier, via}], the best first. */
+  find(query, limit = 30) {
+    const describe = (t) => {
+      const own = this.label(t.iri);
+      return [[own, ...Object.values(t.labels).filter((l) => l !== own), ...t.synonyms], t.id, t.definition];
+    };
+    const self = this;
+    function* candidates() { for (const t of self.terms.values()) yield [t.iri, t, describe]; }
+    return rank(query, candidates(), (v) => this.label(v), limit);
+  }
+
   search(query, limit = 30) {
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
-    const hits = [];
-    for (const t of this.terms.values()) {
-      const names = [...Object.values(t.labels), ...t.synonyms];
-      const best = Math.min(...names.map((n) => {
-        const s = n.toLowerCase();
-        return s === q ? 0 : s.startsWith(q) ? 1 : s.includes(q) ? 2 : 9;
-      }), t.id.includes(q) ? 3 : 9);
-      if (best < 9) hits.push([best, t.iri]);
-    }
-    hits.sort((a, b) => a[0] - b[0] || compareStrings(this.label(a[1]), this.label(b[1])));
-    return hits.slice(0, limit).map((h) => h[1]);
+    return this.find(query, limit).map((x) => x.key);
   }
 
   /** Path for a new term file. */

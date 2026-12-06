@@ -39,6 +39,9 @@ export function measure([terms, classes, properties]) {
   out.saveParent = ms((i) => { V.setFile(path, text.replace("to:C8", i % 2 ? "to:C9" : "to:C8")); });
   out.open = ms(() => O.toForm(ONS + "C42", V.files.get(path).triples, "m"));
   out.search = ms(() => V.search("term number 12"));
+  // The Finder at its slowest: nothing matches a name as typed, so every name is tried with typos and every
+  // definition is read; terms, then classes and properties, as the palette does.
+  out.finder = ms(() => { V.find("trem nubmer 12x"); O.find("clsas 12x", { external: false }); });
   if (globalThis.gc) { globalThis.gc(); out.heapMB = process.memoryUsage().heapUsed / 1e6; }
   return out;
 }

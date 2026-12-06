@@ -19,7 +19,9 @@ function snapshot(V, O) {
   const items = [...O.items.values()].map((i) => JSON.stringify(i)).sort();
   const terms = [...V.terms.values()].map((t) => JSON.stringify(t)).sort();
   const children = [...V.children].map(([k, v]) => `${k} ${[...v].sort().join(" ")}`).sort();
-  return { items, terms, children, triples: sortedKeys(O.g), never: O.neverMembers() };
+  const sorted = [...V.terms.keys()].sort().map((v) => `${v} ${V.childrenOf(v).join(" ")}`); // cached lists
+  const subs = O.classes().map((c) => `${c.iri} ${O.subclassesOf(c.iri).join(" ")}`).sort();
+  return { items, terms, children, sorted, subs, roots: V.roots("m"), classRoots: O.roots("m"), triples: sortedKeys(O.g), never: O.neverMembers() };
 }
 
 function rebuilt(V) {
@@ -31,6 +33,7 @@ function rebuilt(V) {
 test("edits patch the indexes to exactly what a rebuild gives", () => {
   const V = new Vocabulary(SETTINGS, syntheticFiles(60, 40, 12));
   const O = new Ontology(V);
+  snapshot(V, O); // fills the caches, which the edits must keep right
   const edit = (path, f) => V.setFile(path, f(V.files.get(path).text));
   // A new parent, a new name, a rule that makes a class impossible, a deleted class, a new file, a broken file,
   // a term moved under another, a file that says two things.

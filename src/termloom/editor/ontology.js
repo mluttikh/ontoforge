@@ -6,6 +6,7 @@
 import { NS, iri, lit, bnode, parse, termKey, compareStrings } from "./turtle.js";
 import { closureOf } from "./model.js";
 import { Graph, Lookup } from "./store.js";
+import { rank } from "./find.js";
 import { readExpression, writeExpression, expressionText, parseExpression, incomplete, restrictionsIn, facetWords, partsOf, facetDatatype } from "./expressions.js";
 
 const RDF_TYPE = NS.rdf + "type";
@@ -270,7 +271,9 @@ export class Ontology {
   }
 
   sorted(iris) {
-    return [...iris].sort((a, b) => compareStrings(this.name(a).toLowerCase(), this.name(b).toLowerCase()));
+    const keyed = [];
+    for (const v of iris) keyed.push([this.name(v).toLowerCase(), v]);
+    return keyed.sort((a, b) => compareStrings(a[0], b[0])).map((k) => k[1]);
   }
 
   classes(moduleId = null) {
@@ -297,7 +300,20 @@ export class Ontology {
   }
 
   subclassesOf(v) {
-    return this.sorted(this.classes().filter((c) => c.parents.includes(v)).map((c) => c.iri));
+    return this.subclassIndex().get(v) || [];
+  }
+
+  /** The narrower classes of every class, by name (Map class -> classes): kept with the store until it changes. */
+  subclassIndex() {
+    return this.g.memo("subclasses", () => {
+      const m = new Map();
+      for (const c of this.items.values()) {
+        if (c.kind !== "class") continue;
+        for (const p of c.parents) (m.get(p) || m.set(p, []).get(p)).push(c.iri);
+      }
+      for (const [k, v] of m) m.set(k, Object.freeze(this.sorted(v)));
+      return m;
+    });
   }
 
   /** Classes that model term `v`. */
@@ -305,29 +321,32 @@ export class Ontology {
     return this.sorted(this.classes().filter((c) => c.term === v).map((c) => c.iri));
   }
 
-  /** Own classes and properties matching `query`, then those of the external ontologies (`external`). */
-  search(query, { kinds = null, limit = 30, external = true } = {}) {
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
-    const score = (names) => Math.min(...names.map((n) => {
-      const s = n.toLowerCase();
-      return s === q ? 0 : s.startsWith(q) ? 1 : s.includes(q) ? 2 : 9;
-    }));
-    const hits = [];
-    for (const i of this.items.values()) {
-      if (kinds && !kinds.includes(i.kind)) continue;
-      const best = score([...Object.values(i.labels), i.id]);
-      if (best < 9) hits.push([best, i.iri]);
+  /** Own classes, properties and individuals matching `query` (see find.js), then those of the external
+   * ontologies (`external`; their concepts only when `kinds` asks for them): [{key, tier, via, external}]. */
+  find(query, { kinds = null, limit = 30, external = true } = {}) {
+    const self = this;
+    const describe = (i) => {
+      const name = self.name(i.iri);
+      return [[name, ...Object.values(i.labels).filter((l) => l !== name)], i.id, i.definition || ""];
+    };
+    function* own() {
+      for (const i of self.items.values()) if (!kinds || kinds.includes(i.kind)) yield [i.iri, i, describe];
     }
-    if (external && this.external) {
-      for (const e of this.external.values()) {
+    function* outside() {
+      for (const e of self.external.values()) {
         if (kinds ? !kinds.includes(e.kind) : e.kind === "concept") continue;
-        const best = score([e.label, e.iri.split(/[/#]/).pop()]);
-        if (best < 9) hits.push([best + 10, e.iri]); // after the ontology's own
+        yield [e.iri, [e.label], e.iri.split(/[/#]/).pop(), ""];
       }
     }
-    hits.sort((a, b) => a[0] - b[0] || compareStrings(this.name(a[1]), this.name(b[1])));
-    return hits.slice(0, limit).map((h) => h[1]);
+    const hits = rank(query, own(), (v) => this.name(v), limit);
+    if (external && this.external && hits.length < limit) {
+      for (const x of rank(query, outside(), (v) => this.name(v), limit - hits.length)) hits.push({ ...x, external: true });
+    }
+    return hits;
+  }
+
+  search(query, options = {}) {
+    return this.find(query, options).map((x) => x.key);
   }
 
   pathFor(moduleId, id, kind = "class") {

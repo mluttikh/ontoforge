@@ -14,6 +14,8 @@ import { mergePlan, moveBranchPlan, replacePlan, branchOf } from "./bulk.js";
 import { graphModel, layout, drawGraph, graphInWords } from "./graph.js";
 import { MATCH_KINDS, lookupSources, suggestLocal, lookupOutside, matchesOf, mappingPlan } from "./lookup.js";
 import { $, h, clone, toast, notice, day } from "./ui.js";
+import { VirtualList, treeRows, pathsTo } from "./tree.js";
+import { rank, reason } from "./find.js";
 
 const TOKEN_KEY = "termloom-editor-token";
 
@@ -198,7 +200,6 @@ async function loadFeedback() {
     feedback = new Map();
     for (const f of list) if (f.iri) (feedback.get(f.iri) || feedback.set(f.iri, []).get(f.iri)).push(f);
     renderTree();
-    if (side === "ontology") renderOntoTree();
     if (editor && editor.form && editor.form.iri && feedback.has(editor.form.iri)) route();
   } catch (e) {
     feedback = null; // not important enough to bother anyone
@@ -221,6 +222,15 @@ function feedbackSection(iriValue) {
 }
 
 /** The number of open feedback items, as a badge for the trees. */
+/** Where a term or class sits: each path down from the top, as links ("Shipping unit › Pallet"). A term
+ * with several broader terms has several paths. */
+function breadcrumbs(v, parents, name, href) {
+  const paths = pathsTo(v, parents, 4).filter((p) => p.length > 1);
+  if (!paths.length) return null;
+  return h("nav", { class: "ed-crumbs", "aria-label": paths.length > 1 ? "Where it sits (it has several broader ones)" : "Where it sits" },
+    paths.map((p) => h("div", {}, p.slice(0, -1).flatMap((x, i) => [i ? " › " : "", h("a", { href: href(x) }, name(x))]))));
+}
+
 function feedbackBadge(iriValue) {
   const n = feedback && feedback.has(iriValue) ? feedback.get(iriValue).length : 0;
   return n ? h("span", { class: "ed-badge", title: `${n} open feedback` }, String(n)) : null;
@@ -425,43 +435,114 @@ function setModule(id) {
 
 // -- sidebar tree ---------------------------------------------------------------------------------
 
-const collapsed = new Set();
+const collapsed = new Set(); // branches closed by hand (all are open at first)
+let tree = null; // the VirtualList in the sidebar
+let treeCurrent = null; // the item the tree showed as open last time, to scroll to it once
 
-function renderTree() {
-  if (side === "ontology") return renderOntoTree();
-  const box = $("#ed-tree");
-  const q = $("#ed-search").value;
-  const current = editor && editor.form.iri;
-  const changedIris = new Set([...V.terms.values()].filter((t) => changed.has(t.path)).map((t) => t.iri));
-  const link = (iriValue) => {
-    const t = V.terms.get(iriValue);
-    const cls = [iriValue === current ? "current" : "", changedIris.has(iriValue) ? "changed" : ""].join(" ").trim();
-    return [h("a", { href: `#term=${encodeURIComponent(t.id)}`, class: cls || null, title: t.definition || null }, V.label(iriValue)),
-      t.status === "draft" ? h("span", { class: "draft" }, "draft") : null, feedbackBadge(iriValue)];
-  };
-  if (q.trim()) {
-    const hits = V.search(q);
-    box.replaceChildren(hits.length
-      ? h("ul", {}, hits.map((i) => h("li", {}, link(i), h("small", { class: "muted" }, " · " + (S.modules.find((m) => m.id === V.terms.get(i).module) || {}).title))))
-      : h("p", { class: "muted small" }, "No terms found."));
-    return;
-  }
+/** The parents of `v` in the sidebar's hierarchy (broader terms, or broader classes). */
+const parentsIn = (v) => (side === "ontology" ? O.items.get(v)?.parents || [] : V.terms.get(v)?.broader || []);
+
+/** Open the branches above `v`, so it shows in the tree. */
+function openAbove(v) {
   const seen = new Set();
-  const branch = (iriValue, depth) => {
-    if (seen.has(iriValue)) return null;
-    seen.add(iriValue);
-    const kids = V.childrenOf(iriValue).filter((k) => V.terms.get(k).module === module);
-    const t = V.terms.get(iriValue);
-    const open = !collapsed.has(iriValue);
-    return h("li", { class: t.status === "deprecated" ? "deprecated" : null },
-      kids.length ? h("button", { class: "twisty", type: "button", "aria-label": open ? "Collapse" : "Expand",
-        onclick: () => { open ? collapsed.add(iriValue) : collapsed.delete(iriValue); renderTree(); } }, open ? "▼" : "▶") : null,
-      link(iriValue),
-      kids.length && open ? h("ul", {}, kids.map((k) => branch(k, depth + 1))) : null);
-  };
-  const roots = V.roots(module);
-  box.replaceChildren(roots.length ? h("ul", {}, roots.map((r) => branch(r, 0))) : h("p", { class: "muted small" }, "No terms yet."));
-  box.querySelector("a.current")?.scrollIntoView({ block: "nearest" });
+  const stack = [...parentsIn(v)];
+  while (stack.length) {
+    const p = stack.pop();
+    if (seen.has(p)) continue;
+    seen.add(p);
+    collapsed.delete(p);
+    stack.push(...parentsIn(p));
+  }
+}
+
+/** The sidebar: the module's hierarchy, or the search hits; only the rows in view are drawn (tree.js). */
+function renderTree() {
+  const box = $("#ed-tree");
+  if (!tree || tree.box !== box) {
+    tree = new VirtualList(box, { rowHeight: 26, draw: drawTreeRow });
+    box.setAttribute("role", "tree");
+    box.addEventListener("keydown", treeKeys);
+  }
+  const current = editor && editor.form.iri;
+  if (current && current !== treeCurrent) openAbove(current);
+  const rows = side === "ontology" ? ontologyRows() : termRows();
+  const at = current && current !== treeCurrent ? rows.findIndex((r) => r.v === current && !r.again) : -1;
+  treeCurrent = current;
+  tree.show(rows, at);
+}
+
+const toggle = (v) => { collapsed.has(v) ? collapsed.delete(v) : collapsed.add(v); renderTree(); };
+const isOpen = (v) => !collapsed.has(v);
+
+function termRows() {
+  const q = $("#ed-search").value;
+  if (q.trim()) {
+    const hits = V.find(q, 200);
+    return hits.length ? hits.map((x) => ({ v: x.key, depth: 0, kind: "term", sub: [moduleTitle(V.terms.get(x.key).module), reason(x)].filter(Boolean).join(", ") }))
+      : [{ note: "No terms found." }];
+  }
+  const inModule = (k) => V.terms.get(k)?.module === module;
+  const rows = treeRows(V.roots(module), (v) => V.childrenOf(v).filter(inModule), isOpen);
+  for (const r of rows) r.kind = "term";
+  return rows.length ? rows : [{ note: "No terms yet." }];
+}
+
+function ontologyRows() {
+  const q = $("#ed-search").value;
+  if (q.trim()) {
+    const hits = O.find(q, { limit: 200, external: false });
+    return hits.length ? hits.map((x) => ({ v: x.key, depth: 0, kind: O.items.get(x.key).kind, sub: [KIND_NAMES[O.items.get(x.key).kind], moduleTitle(O.items.get(x.key).module), reason(x)].filter(Boolean).join(", ") }))
+      : [{ note: "Nothing found." }];
+  }
+  const inModule = (k) => O.items.get(k)?.module === module;
+  const classes = treeRows(O.roots(module), (v) => O.subclassesOf(v).filter(inModule), isOpen);
+  for (const r of classes) r.kind = "class";
+  const props = O.sorted(O.properties(module).map((p) => p.iri)).map((v) => ({ v, depth: 0, kind: "property", sub: KIND_NAMES[O.items.get(v).kind].toLowerCase() }));
+  const inds = O.sorted(O.individuals(module).map((p) => p.iri)).map((v) => ({ v, depth: 0, kind: "individual", sub: O.items.get(v).types.map((t) => O.name(t)).join(", ") }));
+  return [{ head: "Classes" }, ...(classes.length ? classes : [{ note: "No classes yet." }]),
+    { head: "Properties" }, ...(props.length ? props : [{ note: "No properties yet." }]),
+    ...(inds.length ? [{ head: "Individuals" }, ...inds] : [])];
+}
+
+function drawTreeRow(r) {
+  if (r.head) return h("div", { class: "ed-row ed-tree-head", role: "presentation" }, r.head);
+  if (r.note) return h("div", { class: "ed-row muted small", role: "presentation" }, r.note);
+  const onto = r.kind !== "term";
+  const item = onto ? O.items.get(r.v) : V.terms.get(r.v);
+  const current = editor && editor.form.iri === r.v;
+  const cls = [current ? "current" : "", item && changed.has(item.path) ? "changed" : ""].join(" ").trim();
+  const name = onto ? O.name(r.v) : V.label(r.v);
+  const href = onto ? itemHref(r.v) : `#term=${encodeURIComponent(item.id)}`;
+  const again = r.again ? `Also under another broader ${onto ? "class" : "term"}; its narrower ones are shown at its first place.` : null;
+  return h("div", { class: ["ed-row", item?.status === "deprecated" ? "deprecated" : "", r.again ? "again" : ""].join(" ").trim(),
+    role: "treeitem", "aria-level": String(r.depth + 1), "aria-expanded": r.kids ? String(r.open) : null, "aria-selected": String(current),
+    style: `padding-left: ${r.depth * 14 + 16}px` },
+  r.kids ? h("button", { class: "twisty", type: "button", tabindex: "-1", "aria-label": r.open ? "Collapse" : "Expand", onclick: () => toggle(r.v) }, r.open ? "▼" : "▶") : null,
+  h("a", { href, class: cls || null, title: again || item?.definition || null }, name),
+  item?.status === "draft" ? h("span", { class: "draft" }, "draft") : null,
+  feedbackBadge(r.v),
+  r.sub ? h("small", { class: "muted" }, ` · ${r.sub}`) : null);
+}
+
+/** Arrow keys in the tree: up and down move, right opens a branch, left closes it or goes to the parent. */
+function treeKeys(e) {
+  const row = e.target.closest("[data-row]");
+  if (!row || e.altKey || e.metaKey || e.ctrlKey) return;
+  const i = Number(row.dataset.row), rows = tree.rows, r = rows[i];
+  const step = (d) => { for (let j = i + d; j >= 0 && j < rows.length; j += d) if (rows[j].v) return tree.focusRow(j); };
+  const go2 = (j) => { e.preventDefault(); if (j >= 0) tree.focusRow(j); };
+  if (e.key === "ArrowDown") { e.preventDefault(); step(1); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); step(-1); }
+  else if (e.key === "Home") go2(rows.findIndex((x) => x.v));
+  else if (e.key === "End") go2(rows.findLastIndex((x) => x.v));
+  else if (e.key === "ArrowRight" && r.kids) {
+    e.preventDefault();
+    if (!r.open) { toggle(r.v); tree.focusRow(i); } else step(1);
+  } else if (e.key === "ArrowLeft") {
+    e.preventDefault();
+    if (r.open) { toggle(r.v); tree.focusRow(i); return; }
+    for (let j = i - 1; j >= 0; j--) if (rows[j].v && rows[j].depth < r.depth) return tree.focusRow(j);
+  }
 }
 
 // -- pages ------------------------------------------------------------------------------------------
@@ -613,6 +694,8 @@ function renderForm() {
     ontology: hasOntology(form.module) || O.classesOfTerm(form.iri).length > 0,
   };
   $("#ed-content").replaceChildren(h("form", { class: "ed-form", onsubmit: (e) => { e.preventDefault(); save(); } },
+    form.isNew ? null : breadcrumbs(form.iri, (v) => (V.terms.get(v)?.broader || []).filter((b) => V.terms.has(b)), (v) => V.label(v),
+      (v) => `#term=${encodeURIComponent(V.terms.get(v).id)}`),
     h("h1", {}, form.isNew ? `New term in ${moduleTitle}` : name || editor.id),
     h("p", { class: "ed-sub" }, form.isNew ? "Fill in at least a name; a definition helps everyone." : [`${moduleTitle}`, view ? " · " : "", view]),
     form.isNew ? null : feedbackSection(form.iri),
@@ -1599,11 +1682,18 @@ function openPalette() {
   let active = 0;
   const run = (hit) => { dlg.close(); hit.run(); };
   const draw = () => {
-    const q = input.value.trim().toLowerCase();
+    const raw = input.value.trim();
+    const onlyActions = raw.startsWith("/");
+    const q = (onlyActions ? raw.slice(1) : raw).trim().toLowerCase();
     const acts = actions().filter((a) => !q || q.split(/\s+/).every((w) => a.title.toLowerCase().includes(w)));
-    const terms = q ? V.search(q, 8).map((i) => ({ title: V.label(i), sub: `term · ${moduleTitle(V.terms.get(i).module)}`, run: () => go(`term=${encodeURIComponent(V.terms.get(i).id)}`) })) : [];
-    const items = q ? O.search(q, { limit: 5, external: false }).map((i) => ({ title: O.name(i), sub: `${what(O.items.get(i).kind)} · ${moduleTitle(O.items.get(i).module)}`, run: () => go(itemHref(i).slice(1)) })) : [];
-    hits = [...terms, ...items, ...acts].slice(0, 14);
+    const why = (x) => (reason(x) ? ` · ${reason(x)}` : "");
+    const find = q && !onlyActions;
+    const terms = find ? V.find(q, 8).map((x) => ({ title: V.label(x.key), sub: `term · ${moduleTitle(V.terms.get(x.key).module)}${why(x)}`, run: () => go(`term=${encodeURIComponent(V.terms.get(x.key).id)}`) })) : [];
+    const items = find ? O.find(q, { limit: 6, external: false }).map((x) => ({ title: O.name(x.key), sub: `${what(O.items.get(x.key).kind)} · ${moduleTitle(O.items.get(x.key).module)}${why(x)}`, run: () => go(itemHref(x.key).slice(1)) })) : [];
+    const byId = new Map(S.modules.map((m) => [m.id, m]));
+    const mods = find ? rank(q, S.modules.map((m) => [m.id, [m.title], m.id, ""]), (id) => byId.get(id).title, 3).map((x) => byId.get(x.key))
+      .map((m) => ({ title: m.title, sub: `module · ${(m.stageLabel || m.stage || "").toLowerCase()}`, run: () => go(`module=${m.id}`) })) : [];
+    hits = [...mods, ...terms, ...items, ...acts].slice(0, 16);
     active = Math.min(active, Math.max(hits.length - 1, 0));
     listEl.replaceChildren(...hits.map((x, n) => h("li", { role: "option", class: n === active ? "active" : null, "aria-selected": String(n === active),
       onmousedown: (e) => { e.preventDefault(); run(x); } },
@@ -1620,7 +1710,7 @@ function openPalette() {
       listEl.children[active]?.scrollIntoView({ block: "nearest" });
     } else if (e.key === "Enter" && hits[active]) { e.preventDefault(); run(hits[active]); }
   });
-  dlg.replaceChildren(input, listEl, h("p", { class: "small muted" }, "↑ ↓ to choose, Enter to open, Esc to close. ", h("kbd", {}, "?"), " shows all shortcuts."));
+  dlg.replaceChildren(input, listEl, h("p", { class: "small muted" }, "Finds names, other names, identifiers and definitions, even with a typo. Start with ", h("kbd", {}, "/"), " for actions only. ↑ ↓ to choose, Enter to open, Esc to close; ", h("kbd", {}, "?"), " shows all shortcuts."));
   dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); };
   dlg.showModal();
   draw();
@@ -1667,48 +1757,6 @@ function setSide(s) {
   for (const id of ["ed-new-class", "ed-new-property", "ed-graph"]) $("#" + id).hidden = s !== "ontology";
   $("#ed-search").placeholder = s === "terms" ? "Find a term…" : "Find a class, property or individual…";
   $("#ed-search").setAttribute("aria-label", $("#ed-search").placeholder.replace("…", ""));
-}
-
-function renderOntoTree() {
-  const box = $("#ed-tree");
-  const q = $("#ed-search").value;
-  const current = editor && editor.form.iri;
-  const link = (v) => {
-    const item = O.items.get(v);
-    const cls = [v === current ? "current" : "", changed.has(item.path) ? "changed" : ""].join(" ").trim();
-    return [h("a", { href: itemHref(v), class: cls || null, title: item.definition || null }, O.name(v)),
-      item.status === "draft" ? h("span", { class: "draft" }, "draft") : null, feedbackBadge(v)];
-  };
-  if (q.trim()) {
-    const hits = O.search(q);
-    box.replaceChildren(hits.length
-      ? h("ul", {}, hits.map((i) => h("li", {}, link(i), h("small", { class: "muted" }, ` · ${KIND_NAMES[O.items.get(i).kind]}, ${moduleTitle(O.items.get(i).module)}`))))
-      : h("p", { class: "muted small" }, "Nothing found."));
-    return;
-  }
-  const seen = new Set();
-  const branch = (v) => {
-    if (seen.has(v)) return null;
-    seen.add(v);
-    const kids = O.subclassesOf(v).filter((k) => O.items.get(k).module === module);
-    const open = !collapsed.has(v);
-    return h("li", { class: O.items.get(v).status === "deprecated" ? "deprecated" : null },
-      kids.length ? h("button", { class: "twisty", type: "button", "aria-label": open ? "Collapse" : "Expand",
-        onclick: () => { open ? collapsed.add(v) : collapsed.delete(v); renderTree(); } }, open ? "▼" : "▶") : null,
-      link(v), kids.length && open ? h("ul", {}, kids.map(branch)) : null);
-  };
-  const roots = O.roots(module);
-  const props = O.sorted(O.properties(module).map((p) => p.iri));
-  const inds = O.sorted(O.individuals(module).map((p) => p.iri));
-  box.replaceChildren(
-    h("h3", { class: "ed-tree-head" }, "Classes"),
-    roots.length ? h("ul", {}, roots.map(branch)) : h("p", { class: "muted small" }, "No classes yet."),
-    h("h3", { class: "ed-tree-head" }, "Properties"),
-    props.length ? h("ul", {}, props.map((v) => h("li", {}, link(v), h("small", { class: "muted" }, " · " + KIND_NAMES[O.items.get(v).kind].toLowerCase()))))
-      : h("p", { class: "muted small" }, "No properties yet."),
-    inds.length ? h("h3", { class: "ed-tree-head" }, "Individuals") : null,
-    inds.length ? h("ul", {}, inds.map((v) => h("li", {}, link(v), h("small", { class: "muted" }, " · " + O.items.get(v).types.map((t) => O.name(t)).join(", "))))) : null);
-  box.querySelector("a.current")?.scrollIntoView({ block: "nearest" });
 }
 
 function renderOntoWelcome(moduleId) {
@@ -1967,6 +2015,7 @@ function renderItemForm() {
   const page = `${isIndividual ? "i" : "o"}/${encodeURIComponent(editor.id)}.html`;
   const view = form.isNew ? null : h("a", { href: S.siteUrl ? S.siteUrl + page : "../" + page, target: "_blank", rel: "noopener", class: "small" }, "View on the website");
   $("#ed-content").replaceChildren(h("form", { class: "ed-form", onsubmit: (e) => { e.preventDefault(); saveItem(); } },
+    form.isNew || form.kind !== "class" ? null : breadcrumbs(form.iri, (v) => (O.items.get(v)?.parents || []).filter((p) => O.items.has(p)), (v) => O.name(v), itemHref),
     h("h1", {}, form.isNew ? `New ${what(form.kind)} in ${moduleTitle(form.module)}` : name || editor.id),
     h("p", { class: "ed-sub" }, form.isNew ? "Fill in at least a name; a definition helps everyone."
       : [`${KIND_NAMES[form.kind]} · ${moduleTitle(form.module)}`, view ? " · " : "", view]),

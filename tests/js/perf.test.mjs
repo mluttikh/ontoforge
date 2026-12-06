@@ -21,6 +21,7 @@ const BUDGETS = {
   saveParent: [30, "saving a new broader class"],
   open: [50, "opening a class's form"],
   search: [50, "searching the terms"],
+  finder: [50, "the Finder, when only a typo or a definition matches"],
   heapMB: [150, "memory, in MB"],
 };
 
