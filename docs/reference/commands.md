@@ -128,7 +128,9 @@ Writes &lt;module&gt;/_ontology/&lt;id&gt;.ttl. An object property links things 
 ```
 termloom add-property --module MODULE --label LABEL [--id ID] [--kind \
     {object,datatype,annotation}] [--definition DEFINITION] [--domain DOMAIN] [--range RANGE] \
-    [--subproperty-of SUBPROPERTY_OF] [--inverse-of INVERSE_OF] [--status \
+    [--subproperty-of SUBPROPERTY_OF] [--inverse-of INVERSE_OF] [--characteristic \
+    {functional,identifies,transitive,symmetric,asymmetric,irreflexive,reflexive}] [--same-as \
+    SAME_AS] [--disjoint-with DISJOINT_WITH] [--chain CHAIN] [--status \
     {draft,approved,deprecated,withdrawn}]
 ```
 
@@ -143,6 +145,10 @@ termloom add-property --module MODULE --label LABEL [--id ID] [--kind \
 | `--range` `RANGE` | A class, or a datatype: text, number, whole number, yes/no, date, date and time, link, or xsd:... |
 | `--subproperty-of` `SUBPROPERTY_OF` | A broader property. Can be given more than once. |
 | `--inverse-of` `INVERSE_OF` | The property in the other direction (object properties) |
+| `--characteristic` `CHARACTERISTIC` | Functional: at most one value; identifies: no two things have it to the same thing; transitive: passes along; symmetric: both ways; asymmetric: never both ways; irreflexive: never to itself; reflexive: always to itself. One of: `functional`, `identifies`, `transitive`, `symmetric`, `asymmetric`, `irreflexive`, `reflexive`. Can be given more than once. |
+| `--same-as` `SAME_AS` | A property that means exactly the same. Can be given more than once. |
+| `--disjoint-with` `DISJOINT_WITH` | A property that never links the same two things. Can be given more than once. |
+| `--chain` `CHAIN` | Properties one after the other that imply this one, separated by commas, e.g. 'has parent, has parent' for has grandparent. Can be given more than once. |
 | `--status` `STATUS` | The property's status. One of: `draft`, `approved`, `deprecated`, `withdrawn`. Default: `draft`. |
 
 ## import-csv

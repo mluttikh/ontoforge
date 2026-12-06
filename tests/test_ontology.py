@@ -319,3 +319,34 @@ def test_rules_and_full_definitions_in_manchester_syntax(model):
     assert describe(g, g.value(s, OWL.equivalentClass), "en", short) == "Truck and (hasDriver: at least one Person)"
     assert not issues(model)
     assert main(["-C", str(root), "fmt", "--check"]) == 0
+
+
+def test_property_characteristics_chains_and_same_properties(model, tmp_path):
+    """add-property --characteristic / --same-as / --disjoint-with / --chain; validate and the website."""
+    from termloom.site import SiteBuilder
+
+    root = model.root
+    assert main(["-C", str(root), "add-property", "--module", "fleet", "--label", "has co-driver", "--domain", "Vehicle",
+                 "--range", "Person", "--definition", "A second driver.", "--characteristic", "irreflexive",
+                 "--disjoint-with", "has driver"]) == 0
+    assert main(["-C", str(root), "add-property", "--module", "fleet", "--label", "has driver of driver",
+                 "--domain", "Vehicle", "--range", "Person", "--definition", "Who drives its driver.",
+                 "--chain", "has driver, has driver", "--same-as", "schema:knows"]) == 0
+    g = Graph().parse(root / ONTO / "hasDriverOfDriver.ttl")
+    chain = g.value(URIRef(OT + "hasDriverOfDriver"), OWL.propertyChainAxiom)
+    from rdflib.collection import Collection
+
+    assert list(Collection(g, chain)) == [URIRef(OT + "hasDriver")] * 2
+    assert not issues(model)
+    with pytest.raises(OntologyError, match="Only object properties can be transitive"):
+        add_property(model, "fleet", "mass", range="number", characteristics=["transitive"])
+    out = tmp_path / "site"
+    SiteBuilder(load_project(model), out).build()
+    page = (out / "o/hasDriverOfDriver.html").read_text()
+    assert 'Follows from</dt><dd><a href="../o/hasDriver.html">has driver</a>, then <a href="../o/hasDriver.html">' in page
+    assert "Same as</dt>" in page
+    assert "<dd>never to itself</dd>" in (out / "o/hasCoDriver.html").read_text()
+    # A chain on a property with at most one value is something reasoners can't handle.
+    path = root / ONTO / "hasDriverOfDriver.ttl"
+    path.write_text(path.read_text().replace("a owl:ObjectProperty", "a owl:ObjectProperty, owl:FunctionalProperty"))
+    assert ("property-axioms", "error") in issues(model)

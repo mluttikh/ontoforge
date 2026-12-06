@@ -974,7 +974,7 @@ function chips(form, lang, ro, key = "synonyms") {
 
 /** Choose terms (broader, related, replacedBy), or classes and properties (`source`), by typing part of
  * their name. Classes and properties of other ontologies can be given as prefix:name or a full IRI. */
-function picker(form, key, { single = false, ro = false, source = SOURCES.term, onchange = null } = {}) {
+function picker(form, key, { single = false, ro = false, source = SOURCES.term, onchange = null, repeat = false } = {}) {
   const box = h("div", { class: "ed-chips" });
   const values = () => (single ? (form[key] ? [form[key]] : []) : form[key]);
   const input = h("input", { type: "text", disabled: ro, placeholder: source.placeholder, autocomplete: "off", role: "combobox", "aria-expanded": "false" });
@@ -989,7 +989,7 @@ function picker(form, key, { single = false, ro = false, source = SOURCES.term, 
     else markDirty();
   }
   function pick(iriValue) {
-    if (!values().includes(iriValue)) set(single ? [iriValue] : [...values(), iriValue]);
+    if (repeat || !values().includes(iriValue)) set(single ? [iriValue] : [...values(), iriValue]);
     input.value = "";
     closeMenu();
     input.focus();
@@ -1000,7 +1000,7 @@ function picker(form, key, { single = false, ro = false, source = SOURCES.term, 
   }
   function suggest() {
     const self = editor ? editor.form.iri || (editor.onto ? S.ontologyNs : S.baseIri) + editor.id : "";
-    hits = source.find(input.value).filter((i) => i !== self && !values().includes(i));
+    hits = source.find(input.value).filter((i) => (repeat || i !== self) && (repeat || !values().includes(i)));
     active = 0;
     menu.replaceChildren(...hits.map((i, n) => h("li", { role: "option", class: n === active ? "active" : null, onmousedown: (e) => { e.preventDefault(); pick(i); } },
       source.label(i), h("small", {}, source.sub(i) || ""))));
@@ -1023,9 +1023,9 @@ function picker(form, key, { single = false, ro = false, source = SOURCES.term, 
     else if (e.key === "Backspace" && !input.value && values().length) set(values().slice(0, -1));
   });
   function draw() {
-    box.replaceChildren(...values().map((i) => h("span", { class: "ed-chip" },
+    box.replaceChildren(...values().map((i, n) => h("span", { class: "ed-chip" },
       source.href(i) ? h("a", { href: source.href(i) }, source.label(i)) : source.label(i),
-      ro ? null : h("button", { type: "button", "aria-label": `Remove ${source.label(i)}`, onclick: () => set(values().filter((x) => x !== i)) }, "×"))),
+      ro ? null : h("button", { type: "button", "aria-label": `Remove ${source.label(i)}`, onclick: () => set(values().filter((_, m) => m !== n)) }, "×"))),
     ...(single && values().length ? [] : [input]), menu);
   }
   draw();
@@ -1639,7 +1639,8 @@ const KIND_HINT = { object: "Links one thing to another, such as a shipment to i
 const FIELD_WORDS = { labels: "name", otherNames: "other names", definitions: "definition", comments: "comment", superclasses: "broader classes",
   equivalent: "equivalent classes", defined: "full definition", disjoint: "classes it never overlaps with", rules: "rules", status: "status", replacedBy: "replacement",
   term: "term", domain: "used for", range: "value", superproperties: "broader properties", inverse: "other direction",
-  characteristics: "characteristics", kind: "kind", kept: "other statements", types: "classes", values: "values", checks: "checks on data" };
+  characteristics: "characteristics", sameProperties: "same properties", disjointProperties: "properties never together", chains: "chains",
+  kind: "kind", kept: "other statements", types: "classes", values: "values", checks: "checks on data" };
 
 const moduleTitle = (id) => (S.modules.find((m) => m.id === id) || {}).title || id || "";
 const itemHref = (v) => (O.items.has(v) ? `#${O.items.get(v).kind === "individual" ? "individual" : "class"}=${encodeURIComponent(O.items.get(v).id)}` : null);
@@ -1924,7 +1925,10 @@ function renderItemForm() {
           h("input", { type: "checkbox", checked: !!form.characteristics[k], disabled: ro, onchange: (e) => { form.characteristics[k] = e.target.checked; markDirty(); } }),
           h("span", {}, h("strong", {}, c.label), " ", h("span", { class: "ed-hint" }, c.hint))))),
       field("Is a kind of", "Broader properties: whatever has this property also has these.", picker(form, "superproperties", { ro, source: SOURCES.property }), "superproperties"),
-      form.kind === "object" ? field("Other direction", "The property that says the same, the other way round: \"carries\" for \"carried by\".", picker(form, "inverse", { single: true, ro, source: SOURCES.property }), "inverse") : null));
+      form.kind === "object" ? field("Other direction", "The property that says the same, the other way round: \"carries\" for \"carried by\".", picker(form, "inverse", { single: true, ro, source: SOURCES.property }), "inverse") : null,
+      field("Same as", "Properties that mean exactly the same, for example in another ontology: whatever has one has the other.", picker(form, "sameProperties", { ro, source: SOURCES.property }), "sameProperties"),
+      field("Never together with", "Properties that never link the same two things: \"parent of\" and \"married to\".", picker(form, "disjointProperties", { ro, source: SOURCES.property }), "disjointProperties"),
+      form.kind === "object" ? chainsField(form, ro) : null));
   }
   if (others.length) {
     sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Other languages"),
@@ -2019,6 +2023,30 @@ function ontoProblems() {
   if (!editor.before) editor.before = new Set(O.check(editor.original, editor.id, file).filter((p) => p.level === "error").map((p) => p.message));
   return problems.map((p) => (p.level === "error" && editor.before.has(p.message)
     ? { ...p, level: "warning", message: `${p.message} (This was already so before your change.)` } : p));
+}
+
+/** "Follows from": property chains. "has vehicle, then has driver" for "has driver of shipment" says: if a
+ * shipment has a vehicle, and that vehicle has a driver, the shipment has that driver too. */
+function chainsField(form, ro) {
+  const box = h("div", { class: "ed-rules", dataset: { field: "chains" } });
+  const name = (form.labels[S.defaultLanguage] || "").trim() || "this property";
+  const draw = () => box.replaceChildren(...form.chains.map((chain, k) => {
+    const words = h("p", { class: "ed-expr-words muted small" });
+    const say = () => {
+      const names = chain.map((p) => O.name(p));
+      words.textContent = names.length < 2 ? "Choose two or more properties, in order."
+        : `Means: if A ${names.map((n, i) => `${i ? `, and ${String.fromCharCode(65 + i)} ` : ""}${n} ${String.fromCharCode(66 + i)}`).join("")}, then A ${name} ${String.fromCharCode(65 + names.length)}.`;
+    };
+    say();
+    return h("div", { class: "ed-expr", dataset: { field: `chain-${k}` } },
+      h("div", { class: "ed-chain" }, picker(form.chains, k, { ro, repeat: true, source: SOURCES.property, onchange: () => { say(); markDirty(); } })),
+      h("div", { class: "ed-expr-foot" }, words, ro ? null : h("button", { class: "ed-btn link", type: "button", "aria-label": "Remove chain",
+        onclick: () => { form.chains.splice(k, 1); draw(); markDirty(); } }, "Remove")));
+  }));
+  draw();
+  return h("div", { class: "ed-field", dataset: { field: "chains" } }, h("span", {}, "Follows from"),
+    h("span", { class: "ed-hint" }, "Properties one after the other that imply this one: \"has vehicle\", then \"has driver\" gives a shipment's driver."),
+    box, ro ? null : h("button", { class: "ed-btn", type: "button", onclick: () => { form.chains.push([]); draw(); markDirty(); } }, "+ Add a chain"));
 }
 
 // -- the class-expression builder -----------------------------------------------------------------------

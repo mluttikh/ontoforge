@@ -103,6 +103,10 @@ class OntoView:
     superproperties: list[Ref] = field(default_factory=list)
     subproperties: list[Ref] = field(default_factory=list)
     inverse: list[Ref] = field(default_factory=list)
+    characteristics: list[str] = field(default_factory=list)  # a property's, in words: "at most one value"
+    same_properties: list[Ref] = field(default_factory=list)
+    disjoint_properties: list[Ref] = field(default_factory=list)
+    chains: list[list[Ref]] = field(default_factory=list)  # properties one after the other that imply this one
     types: list[Ref] = field(default_factory=list)  # an individual's classes
     values: list[dict] = field(default_factory=list)  # an individual's values: {"prop": Ref, "value": Ref | str}
     members: list[Ref] = field(default_factory=list)  # a class's individuals
@@ -413,6 +417,13 @@ class SiteBuilder:
             v.superproperties = refs(g.objects(s, RDFS.subPropertyOf))
             v.subproperties = refs(g.subjects(RDFS.subPropertyOf, s))
             v.inverse = refs(set(g.objects(s, OWL.inverseOf)) | set(g.subjects(OWL.inverseOf, s)))
+            from .ontology import CHARACTERISTICS, _members
+
+            v.characteristics = [words for t, words, _ in CHARACTERISTICS.values() if (s, RDF.type, t) in g]
+            v.same_properties = refs(set(g.objects(s, OWL.equivalentProperty)) | set(g.subjects(OWL.equivalentProperty, s)))
+            v.disjoint_properties = refs(set(g.objects(s, OWL.propertyDisjointWith)) | set(g.subjects(OWL.propertyDisjointWith, s)))
+            v.chains = [[self.ref(m, root) for m in _members(g, c)] for c in sorted(g.objects(s, OWL.propertyChainAxiom), key=str)
+                        if isinstance(c, BNode) and all(isinstance(m, URIRef) for m in _members(g, c))]
         return v
 
     def ancestors(self, s) -> list:

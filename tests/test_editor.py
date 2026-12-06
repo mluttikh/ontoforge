@@ -321,6 +321,6 @@ def test_saving_classes_written_by_hand_loses_nothing(config):
     assert any(k.startswith("identified by: ") for k in kept)
     assert 'definition: "Another definition." (English)' in kept
     driver = result["https://example.org/test/ontology/hasDriver"]["kept"]
-    assert "follows from: to:hasVehicle, then has driver" in driver
-    assert "nothing has it to itself" in driver and "other direction: the other direction of to:drives" in driver
+    assert not any(k.startswith(("follows from", "same as", "nothing has it")) for k in driver)  # now fields
+    assert "other direction: the other direction of to:drives" in driver
     assert "used for: to:Vehicle or Lorry" in driver  # only named classes are fields

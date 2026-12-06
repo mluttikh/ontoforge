@@ -76,7 +76,8 @@ def cmd_add_property(args) -> int:
     path = add_property(cfg, args.module, args.label, id=args.id or "", kind=args.kind or "",
                         definition=args.definition or "", domain=args.domain or [], range=args.range or "",
                         subproperty_of=args.subproperty_of or [], inverse_of=args.inverse_of or "",
-                        status=args.status)
+                        status=args.status, characteristics=args.characteristic or [], same_as=args.same_as or [],
+                        disjoint_with=args.disjoint_with or [], chains=args.chain or [])
     print(f"Added {path.relative_to(cfg.root)}")
     return 0
 
@@ -937,6 +938,15 @@ def build_parser() -> argparse.ArgumentParser:
                                    "date and time, link, or xsd:...")
     s.add_argument("--subproperty-of", action="append", help="a broader property")
     s.add_argument("--inverse-of", help="the property in the other direction (object properties)")
+    s.add_argument("--characteristic", action="append", choices=["functional", "identifies", "transitive", "symmetric",
+                                                                  "asymmetric", "irreflexive", "reflexive"],
+                   help="functional: at most one value; identifies: no two things have it to the same thing; "
+                        "transitive: passes along; symmetric: both ways; asymmetric: never both ways; "
+                        "irreflexive: never to itself; reflexive: always to itself")
+    s.add_argument("--same-as", action="append", help="a property that means exactly the same")
+    s.add_argument("--disjoint-with", action="append", help="a property that never links the same two things")
+    s.add_argument("--chain", action="append", help="properties one after the other that imply this one, "
+                   "separated by commas, e.g. 'has parent, has parent' for has grandparent")
     s.add_argument("--status", default="draft", choices=["draft", "approved", "deprecated", "withdrawn"],
                    help="the property's status")
     s.set_defaults(func=cmd_add_property)

@@ -56,6 +56,37 @@ refused before anything is written, such as a datatype property whose range is a
 termloom add-property --module beans --label "origin" --kind datatype --range "Growing region"
 ```
 
+### Characteristics, and properties that follow from others
+
+`--characteristic` says more about how a relationship behaves. A reasoner draws conclusions from them,
+and `termloom validate` refuses combinations that contradict each other or that reasoners can't
+handle.
+
+| `--characteristic` | In the editor | Means |
+|---|---|---|
+| `functional` | At most one value | A thing has it once, or not at all (also for values). |
+| `identifies` | Identifies | No two things have it to the same thing. |
+| `transitive` | Passes along | If A has it to B, and B to C, then A has it to C: *part of*. |
+| `symmetric` | Both ways | If A has it to B, B has it to A: *next to*. |
+| `asymmetric` | Never both ways | If A has it to B, B never has it to A: *inside*. |
+| `irreflexive` | Never to itself | Nothing has it to itself: *parent of*. |
+| `reflexive` | Always to itself | Everything has it to itself. Rarely right. |
+
+`--same-as` names a property that means exactly the same (often in another ontology), and
+`--disjoint-with` one that never links the same two things. `--chain` says that the property follows
+from others, one after the other:
+
+<!-- test -->
+```bash
+termloom add-property --module beans --label "grown in country" --domain "Coffee bean" \
+    --range schema:Country --definition "The country where the beans were grown." \
+    --chain "grown in, schema:containedInPlace"
+```
+
+If a bean is grown in a region, and the region is in a country, the bean is grown in that country. A
+property with a chain can't also be *functional*, *identifies*, *asymmetric* or *irreflexive*: OWL
+reasoners don't allow it.
+
 See [`add-class`](../../reference/commands.md#add-class) and
 [`add-property`](../../reference/commands.md#add-property) for every option.
 

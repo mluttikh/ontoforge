@@ -15,6 +15,13 @@ termloom is in early development. It has no releases yet: install it from the `m
   keep read-only, such as "only things that are not a truck", can now be edited. `termloom add-class`
   takes `--rule` and `--defined-as` in the same syntax. See [Add rules](guides/engineers/ontology.md#add-rules)
   and [Full definitions](guides/engineers/ontology.md#full-definitions).
+- **More of OWL for properties.** The property form and `termloom add-property` set *never to itself*
+  and *always to itself* (`--characteristic irreflexive`, `reflexive`; also `functional`, `identifies`,
+  `transitive`, `symmetric`, `asymmetric`), *Same as* (`--same-as`), *Never together with*
+  (`--disjoint-with`) and property chains (*Follows from*, `--chain "has vehicle, has driver"`). The
+  website shows them on property pages. The new validation rule `property-axioms` refuses
+  combinations that contradict each other or that OWL reasoners can't handle, such as a chain on a
+  functional property.
 - **Releases.** `termloom release prepare 1.2.0` sets `version` in `ontology.yaml` and writes the
   release notes in sentences to `CHANGELOG.md` (what is new, changed and removed since the last
   release), as a change for a pull request. When it is merged, the new **Release** workflow creates the

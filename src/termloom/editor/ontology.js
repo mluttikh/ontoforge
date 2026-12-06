@@ -64,6 +64,8 @@ export const CHARACTERISTICS = {
   transitive: { type: OWL("TransitiveProperty"), kinds: ["object"], label: "Passes along", hint: "If A has it to B, and B to C, then A has it to C, like \"part of\"." },
   symmetric: { type: OWL("SymmetricProperty"), kinds: ["object"], label: "Both ways", hint: "If A has it to B, B has it to A, like \"next to\"." },
   asymmetric: { type: OWL("AsymmetricProperty"), kinds: ["object"], label: "Never both ways", hint: "If A has it to B, B never has it to A, like \"inside\"." },
+  irreflexive: { type: OWL("IrreflexiveProperty"), kinds: ["object"], label: "Never to itself", hint: "Nothing has it to itself, like \"parent of\"." },
+  reflexive: { type: OWL("ReflexiveProperty"), kinds: ["object"], label: "Always to itself", hint: "Everything has it to itself, like \"knows of\". Rarely right: it holds for every thing there is." },
 };
 
 // How statements the forms have no field for are named, when they are listed as "kept as written".
@@ -84,7 +86,7 @@ function groupTexts(g, s, p) {
   for (const o of g.objects(s, p).filter((x) => x.t === "lit" && !x.dt)) (out[o.lang || ""] ||= []).push(o.v);
   return out;
 }
-// Types the property form has no checkbox for, in words.
+// Types the forms have no checkbox for, in words (reflexive and irreflexive: on a class or individual's file).
 const TYPE_WORDS = { [OWL("ReflexiveProperty")]: "everything has it to itself", [OWL("IrreflexiveProperty")]: "nothing has it to itself",
   [OWL("NamedIndividual")]: "an individual", [OWL("Thing")]: "a thing" };
 const tripleKey = (t) => termKey(t[0]) + " " + t[1].v + " " + termKey(t[2]);
@@ -393,6 +395,11 @@ export class Ontology {
       defined: kind === "class" ? g.objects(s, OWL("equivalentClass")).filter((o) => o.t === "bnode").map((b) => this.expressionOf(g, b)) : [],
       disjoint: named(OWL("disjointWith")),
       domain: named(RDFS("domain")), range: one(RDFS("range")), superproperties: named(RDFS("subPropertyOf")), inverse: one(OWL("inverseOf")),
+      sameProperties: kind === "class" || individual ? [] : named(OWL("equivalentProperty")),
+      disjointProperties: kind === "class" || individual ? [] : named(OWL("propertyDisjointWith")),
+      // Property chains whose links are all named properties; others are kept as written.
+      chains: [],
+      chainsOrig: [], // the statements of each chain as read, to save an unchanged one exactly as it was
       characteristics: Object.fromEntries(Object.entries(CHARACTERISTICS).map(([k, c]) => [k, types.includes(c.type) && c.kinds.includes(kind)])),
       rules: kind === "class" ? g.objects(s, RDFS("subClassOf")).filter((o) => o.t === "bnode").map((b) => this.ruleOf(g, b)) : [],
       // Individuals: the classes it is a member of, and its values (statements the fields above don't make).
@@ -402,6 +409,14 @@ export class Ontology {
         .map(([, p, o]) => ({ prop: p.v, o })) : [],
       kept: [],
     };
+    if (kind === "object") {
+      for (const head of g.objects(s, OWL("propertyChainAxiom"))) {
+        const links = head.t === "bnode" ? g.list(head) : [];
+        if (!links.length || !links.every(isNamed)) continue;
+        form.chains.push(links.map((x) => x.v));
+        form.chainsOrig.push({ key: links.map((x) => x.v).join(" "), node: head, triples: closureOf(triples, head) });
+      }
+    }
     // Everything about `v` that the fields above don't produce is kept as it is.
     const produced = new Set(this.formTriples(form).map(tripleKey));
     for (const t of triples) {
@@ -500,7 +515,7 @@ export class Ontology {
       iri: "", isNew: true, kind, typeIri: kind === "class" ? OWL("Class") : kind === "individual" ? NAMED_INDIVIDUAL : KIND_TYPE[kind], module: moduleId, labelPredicate: RDFS("label"),
       types: type ? [type] : [], declared: true, values: [],
       labels: {}, otherNames: {}, definitions: {}, comments: {}, status: "draft", deprecated: false, replacedBy: "", term: "",
-      superclasses: parent ? [parent] : [], equivalent: [], defined: [], disjoint: [], domain: domain ? [domain] : [], range: "", superproperties: [], inverse: "",
+      superclasses: parent ? [parent] : [], equivalent: [], defined: [], disjoint: [], domain: domain ? [domain] : [], range: "", superproperties: [], inverse: "", sameProperties: [], disjointProperties: [], chains: [],
       characteristics: Object.fromEntries(Object.keys(CHARACTERISTICS).map((k) => [k, false])), rules: [], kept: [],
     };
     const t = term && this.V.terms.get(term);
@@ -574,6 +589,29 @@ export class Ontology {
       if (form.range) add(RDFS("range"), iri(form.range));
       for (const c of form.superproperties) add(RDFS("subPropertyOf"), iri(c));
       if (form.inverse && form.kind === "object") add(OWL("inverseOf"), iri(form.inverse));
+      for (const p of form.sameProperties || []) add(OWL("equivalentProperty"), iri(p));
+      for (const p of form.disjointProperties || []) add(OWL("propertyDisjointWith"), iri(p));
+      if (form.kind === "object") {
+        const unused = [...(form.chainsOrig || [])];
+        for (const chain of form.chains || []) {
+          if (chain.length < 2) continue;
+          const k = unused.findIndex((o) => o.key === chain.join(" "));
+          if (k >= 0) { // unchanged: as it was written
+            const [o] = unused.splice(k, 1);
+            add(OWL("propertyChainAxiom"), o.node);
+            out.push(...o.triples);
+            continue;
+          }
+          let head = bnode();
+          add(OWL("propertyChainAxiom"), head);
+          chain.forEach((p, k) => {
+            out.push([head, iri(NS.rdf + "first"), iri(p)]);
+            const next = k === chain.length - 1 ? iri(NS.rdf + "nil") : bnode();
+            out.push([head, iri(NS.rdf + "rest"), next]);
+            head = next;
+          });
+        }
+      }
     }
     return out;
   }
@@ -659,6 +697,26 @@ export class Ontology {
       if (form.range && form.kind === "datatype" && !this.isDatatype(form.range)) err("range", "A value property holds a value: choose a kind of value, or make it a relationship.");
       if (form.inverse && form.kind !== "object") err("inverse", "Only relationships have another direction.");
       if (form.superproperties.includes(self)) err("superproperties", "A property can't be a kind of itself.");
+      const same = form.sameProperties || [], apart = form.disjointProperties || [];
+      if (same.includes(self)) err("sameProperties", "A property is always the same as itself.");
+      if (apart.includes(self)) err("disjointProperties", "A property can't be never together with itself.");
+      for (const p of same.filter((x) => apart.includes(x))) err("disjointProperties", `${this.name(p)} can't be both the same as this property and never together with it.`);
+      for (const p of [...same, ...apart]) {
+        const k = this.items.get(p)?.kind;
+        if (k && ["object", "datatype"].includes(k) && ["object", "datatype"].includes(form.kind) && k !== form.kind) {
+          err(same.includes(p) ? "sameProperties" : "disjointProperties", `${this.name(p)} is a ${k === "object" ? "relationship" : "value property"}, and this one isn't.`);
+        }
+      }
+      for (const [k, chain] of (form.chains || []).entries()) {
+        if (chain.length < 2) err(`chain-${k}`, "A chain needs at least two properties, one after the other.");
+        for (const p of chain) if (this.items.get(p)?.kind === "datatype") err(`chain-${k}`, `${this.name(p)} holds a value, so a chain can't go on from it.`);
+      }
+      const c = form.characteristics || {};
+      if (c.reflexive && c.irreflexive) err("characteristics", "A property can't be both always and never to itself.");
+      if (c.reflexive && c.asymmetric) err("characteristics", "A property that is always to itself can't be never both ways: everything has it to itself both ways.");
+      if ((form.chains || []).some((ch) => ch.length > 1) && (c.functional || c.inverseFunctional || c.asymmetric || c.irreflexive)) {
+        err("chains", "OWL reasoners can't use a property that follows from a chain and has at most one value, identifies, is never both ways or never to itself.");
+      }
     }
     if (form.status === "deprecated" && !form.replacedBy) warn("replacedBy", `Say which ${what} replaces this one, if any.`);
     if (!problems.some((p) => p.level === "error") && form.kind !== "individual") problems.push(...this.consistency(form, id, file));

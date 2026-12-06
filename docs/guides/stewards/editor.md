@@ -77,7 +77,10 @@ shows the module's classes as a tree and its properties as a list. They have for
   Rules of broader classes are listed below the class's own, because they apply too.
 - **A property**: a *relationship* (it links to things of a class) or a *value* (text, a number, a
   date, ...), which classes it is used for, and its characteristics: *at most one value*,
-  *identifies*, *passes along* (transitive), *both ways* (symmetric) and *never both ways*.
+  *identifies*, *passes along* (transitive), *both ways* (symmetric), *never both ways*, *never to
+  itself* and *always to itself*. *Same as* and *Never together with* name other properties. *Follows
+  from* gives chains of properties, one after the other, that imply this one: "has vehicle, then has
+  driver" for a shipment's driver. A chain may use the same property twice.
 - **An individual**: one particular thing, such as the transport mode *Road*. Its classes (*Is a*),
   and its values, a property and a value per line. A relationship links to another individual; a
   value must fit the property, so a date looks like `2026-12-06`. The properties meant for its

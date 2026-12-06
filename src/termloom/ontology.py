@@ -28,6 +28,17 @@ PROPERTY_KINDS = {OWL.ObjectProperty: "object", OWL.DatatypeProperty: "datatype"
                   OWL.AnnotationProperty: "annotation", RDF.Property: "property"}
 KIND_TYPES = {v: k for k, v in PROPERTY_KINDS.items()}
 CONCEPT_LINK = DCTERMS.subject  # class -> the term (skos:Concept) it models
+# Property characteristics, as `add-property --characteristic` names them, with their OWL type and words (as
+# CHARACTERISTICS in editor/ontology.js), and which kinds of property may have them.
+CHARACTERISTICS = {
+    "functional": (OWL.FunctionalProperty, "at most one value", ("object", "datatype")),
+    "identifies": (OWL.InverseFunctionalProperty, "identifies", ("object",)),
+    "transitive": (OWL.TransitiveProperty, "passes along", ("object",)),
+    "symmetric": (OWL.SymmetricProperty, "both ways", ("object",)),
+    "asymmetric": (OWL.AsymmetricProperty, "never both ways", ("object",)),
+    "irreflexive": (OWL.IrreflexiveProperty, "never to itself", ("object",)),
+    "reflexive": (OWL.ReflexiveProperty, "always to itself", ("object",)),
+}
 MODULE_LINK = RDFS.isDefinedBy  # class or property -> its module
 
 # Datatypes people can name in `termloom add-property --range`, in words.
@@ -383,9 +394,13 @@ def add_class(config: Config, module_id: str, name: str = "", *, id: str = "", d
 
 def add_property(config: Config, module_id: str, name: str, *, id: str = "", kind: str = "",
                  definition: str = "", domain: list[str] | None = None, range: str = "",
-                 subproperty_of: list[str] | None = None, inverse_of: str = "", status: str = "draft"):
+                 subproperty_of: list[str] | None = None, inverse_of: str = "", status: str = "draft",
+                 characteristics: list[str] | None = None, same_as: list[str] | None = None,
+                 disjoint_with: list[str] | None = None, chains: list[str] | None = None):
     """Add a property in its own file. `kind`: object (links to things) or datatype (holds a value);
-    by default datatype when the range is a datatype, else object."""
+    by default datatype when the range is a datatype, else object. `characteristics`: keys of
+    CHARACTERISTICS. `chains`: properties one after the other that imply this one, such as
+    'has vehicle, has driver'."""
     from .project import load_project
 
     module = config.module(module_id)
@@ -402,9 +417,17 @@ def add_property(config: Config, module_id: str, name: str, *, id: str = "", kin
         raise OntologyError(f"A datatype property holds a value, but '{range}' is a class; use --kind object.")
     if inverse_of and kind != "object":
         raise OntologyError("Only object properties have an inverse.")
+    for c in characteristics or []:
+        if c not in CHARACTERISTICS:
+            raise OntologyError(f"Unknown characteristic '{c}': use {', '.join(CHARACTERISTICS)}.")
+        if kind not in CHARACTERISTICS[c][2]:
+            raise OntologyError(f"Only object properties can be {c}.")
+    if chains and kind != "object":
+        raise OntologyError("Only object properties follow from a chain.")
     rid = id or property_id(name)
     s = URIRef(config.class_iri(rid))
     path = _check_new(config, data, module, rid, s)
+    prop = lambda ref: s if ref.strip() in (rid, name) else refs.prop(ref)  # noqa: E731 - a chain may end in itself
     g = Graph()
     g.add((s, RDF.type, KIND_TYPES[kind]))
     _common(config, g, s, module, name, definition, status)
@@ -416,6 +439,19 @@ def add_property(config: Config, module_id: str, name: str, *, id: str = "", kin
         g.add((s, RDFS.subPropertyOf, refs.prop(ref)))
     if inverse_of:
         g.add((s, OWL.inverseOf, refs.prop(inverse_of)))
+    for c in characteristics or []:
+        g.add((s, RDF.type, CHARACTERISTICS[c][0]))
+    for ref in same_as or []:
+        g.add((s, OWL.equivalentProperty, refs.prop(ref)))
+    for ref in disjoint_with or []:
+        g.add((s, OWL.propertyDisjointWith, refs.prop(ref)))
+    for text in chains or []:
+        links = [prop(x) for x in text.split(",") if x.strip()]
+        if len(links) < 2:
+            raise OntologyError(f"A chain needs at least two properties, separated by commas: '{text}'.")
+        head = BNode()
+        Collection(g, head, links)
+        g.add((s, OWL.propertyChainAxiom, head))
     return _write(config, g, path)
 
 

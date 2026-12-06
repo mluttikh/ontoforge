@@ -75,6 +75,11 @@ RULES: dict[str, tuple[str, str, str]] = {
                          "Add the property with `termloom add-property`, or correct the reference."),
     "unknown-term": ("error", "A class models a term (`dcterms:subject`) that doesn't exist.",
                      "Point to an existing term, or remove the link."),
+    "property-axioms": ("error", "A property's characteristics or links contradict each other, or break the rules "
+                        "that OWL reasoners need: always and never to itself, the same as and never together with "
+                        "one property, or a property that follows from a chain and has at most one value, "
+                        "identifies, is never both ways or never to itself.",
+                        "Remove the characteristic or link that is wrong."),
     "range-kind": ("error", "An object property has a datatype as its range, or a datatype property a class.",
                    "Change the kind of property, or the range."),
     "class-loop": ("error", "Subclass links form a loop, so a class is (indirectly) a subclass of itself.",
@@ -494,7 +499,7 @@ def _owl_checks(project: LoadedProject, add) -> None:
     class_preds = (RDFS.subClassOf, OWL.equivalentClass, OWL.disjointWith, OWL.someValuesFrom, OWL.allValuesFrom,
                    OWL.onClass, OWL.complementOf, RDFS.domain)
     list_preds = (OWL.unionOf, OWL.intersectionOf, OWL.disjointUnionOf)
-    prop_preds = (OWL.onProperty, RDFS.subPropertyOf, OWL.inverseOf, OWL.equivalentProperty)
+    prop_preds = (OWL.onProperty, RDFS.subPropertyOf, OWL.inverseOf, OWL.equivalentProperty, OWL.propertyDisjointWith)
     reported: set = set()
 
     ext_known = {s for s in project.external.subjects() if isinstance(s, URIRef)}
@@ -518,8 +523,13 @@ def _owl_checks(project: LoadedProject, add) -> None:
         owner = _named_owner(g, s)
         if owner is None:
             continue
-        if p in class_preds + (RDFS.range, OWL.onProperty, RDFS.subPropertyOf, OWL.inverseOf, OWL.equivalentProperty):
+        if p in class_preds + prop_preds + (RDFS.range,):
             external_missing(owner, o)
+        elif p == OWL.propertyChainAxiom and isinstance(o, BNode):
+            for m in Collection(g, o):
+                external_missing(owner, m)
+                if in_namespace(cfg, m) and m not in own_props:
+                    missing(owner, m, "property")
         elif p in list_preds and isinstance(o, BNode):
             for m in Collection(g, o):
                 external_missing(owner, m)
@@ -536,6 +546,24 @@ def _owl_checks(project: LoadedProject, add) -> None:
         elif p == CONCEPT_LINK and is_class(g, s) and isinstance(o, URIRef) and not in_namespace(cfg, o) \
                 and str(o).startswith(cfg.base_iri) and (o, RDF.type, SKOS.Concept) not in g:
             add("error", "unknown-term", owner, f"models a term that does not exist: {project.curie(o)}.")
+    # Characteristics and links of a property that contradict each other, or that OWL 2 reasoners can't use.
+    for s in sorted(own_props, key=str):
+        types = set(g.objects(s, RDF.type))
+        if {OWL.ReflexiveProperty, OWL.IrreflexiveProperty} <= types:
+            add("error", "property-axioms", s, "is both always and never to itself (reflexive and irreflexive).")
+        if {OWL.ReflexiveProperty, OWL.AsymmetricProperty} <= types:
+            add("error", "property-axioms", s, "is always to itself and never both ways: everything has it to itself "
+                "both ways.")
+        for o in sorted(set(g.objects(s, OWL.equivalentProperty)) & set(g.objects(s, OWL.propertyDisjointWith)), key=str):
+            add("error", "property-axioms", s, f"is both the same as {project.curie(o)} and never together with it.")
+        if s in set(g.objects(s, OWL.propertyDisjointWith)):
+            add("error", "property-axioms", s, "is never together with itself.")
+        simple = {OWL.FunctionalProperty: "has at most one value", OWL.InverseFunctionalProperty: "identifies",
+                  OWL.AsymmetricProperty: "is never both ways", OWL.IrreflexiveProperty: "is never to itself"}
+        if (s, OWL.propertyChainAxiom, None) in g and types & set(simple):
+            said = " and ".join(w for t, w in simple.items() if t in types)
+            add("error", "property-axioms", s, f"follows from a chain and {said}, which OWL reasoners can't handle "
+                "together. Remove the chain or the characteristic.")
     # A property's range must fit its kind.
     for s in sorted(own_props, key=str):
         kind = property_kind(g, s)

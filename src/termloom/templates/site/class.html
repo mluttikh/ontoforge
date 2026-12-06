@@ -85,6 +85,10 @@
       {% if c.superproperties %}<dt>A kind of</dt><dd>{% for r in c.superproperties %}<a href="{{ r.url }}">{{ r.label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
       {% if c.subproperties %}<dt>More specific</dt><dd>{% for r in c.subproperties %}<a href="{{ r.url }}">{{ r.label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
       {% if c.inverse %}<dt>Other direction</dt><dd>{% for r in c.inverse %}<a href="{{ r.url }}">{{ r.label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+      {% if c.characteristics %}<dt>Characteristics</dt><dd>{{ c.characteristics|join(", ") }}</dd>{% endif %}
+      {% if c.same_properties %}<dt>Same as</dt><dd>{% for r in c.same_properties %}{% if r.url %}<a href="{{ r.url }}">{{ r.label }}</a>{% else %}{{ r.label }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+      {% if c.disjoint_properties %}<dt>Never together with</dt><dd>{% for r in c.disjoint_properties %}{% if r.url %}<a href="{{ r.url }}">{{ r.label }}</a>{% else %}{{ r.label }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+      {% for chain in c.chains %}<dt>{% if loop.first %}Follows from{% endif %}</dt><dd>{% for r in chain %}{% if r.url %}<a href="{{ r.url }}">{{ r.label }}</a>{% else %}{{ r.label }}{% endif %}{% if not loop.last %}, then {% endif %}{% endfor %}</dd>{% endfor %}
     </dl>
     {% endif %}
 

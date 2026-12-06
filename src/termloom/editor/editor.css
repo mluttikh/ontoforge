@@ -143,6 +143,7 @@ body.ed { min-height: 100vh; display: flex; flex-direction: column; }
 .ed-expr-text { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.92rem; }
 .ed-expr-error { margin: 4px 0 0; color: var(--danger, #b42318); font-size: 0.9rem; }
 .ed-expr-error:empty { display: none; }
+.ed-chain .ed-chip + .ed-chip::before { content: "then"; margin: 0 6px 0 -2px; color: var(--muted, #667); font-size: 0.85rem; }
 .ed-tag { font-size: 0.8rem; padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); }
 /* Checks on data (SHACL): a rule-like row, with "More" below it. */
 .ed-checklist { display: grid; gap: 8px; margin: 8px 0 10px; }

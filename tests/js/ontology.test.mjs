@@ -123,6 +123,30 @@ test("the checks explain a class that can never have members", () => {
     /must have at least one Vehicle as has driver, but the values of has driver are always a Person/);
 });
 
+test("property chains, same and never-together properties, and never to itself: written and read back", () => {
+  const { V, O } = setup();
+  const form = O.newForm("fleet", "object");
+  form.labels.en = "has grandparent";
+  form.definitions.en = "A parent's parent.";
+  form.chains.push([ONS + "hasDriver", ONS + "hasDriver"]);
+  form.sameProperties.push("https://schema.org/grandparent");
+  form.characteristics.irreflexive = true;
+  assert.match(O.check(form, "hasGrandparent").find((p) => p.field === "chains").message, /can't use a property that follows from a chain/);
+  form.characteristics.irreflexive = false;
+  assert.deepEqual(O.check(form, "hasGrandparent").filter((p) => p.level === "error"), []);
+  const [change] = O.fileChanges(null, null, { ...form, iri: ONS + "hasGrandparent" }, "hasGrandparent");
+  assert.match(change.text, /owl:propertyChainAxiom \( to:hasDriver to:hasDriver \)/);
+  assert.match(change.text, /owl:equivalentProperty <https:\/\/schema.org\/grandparent>/);
+  V.setFile(change.path, change.text);
+  const back = O.toForm(ONS + "hasGrandparent", V.files.get(change.path).triples, "fleet");
+  assert.deepEqual([back.chains, back.sameProperties, back.kept], [[[ONS + "hasDriver", ONS + "hasDriver"]], ["https://schema.org/grandparent"], []]);
+  back.characteristics.irreflexive = true;
+  back.chains = [];
+  assert.match(V.write(O.applyForm(V.files.get(change.path).triples, back), {}), /owl:IrreflexiveProperty/);
+  back.disjointProperties.push("https://schema.org/grandparent");
+  assert.match(O.check(back, "hasGrandparent").find((p) => p.field === "disjointProperties").message, /both the same as this property and never together/);
+});
+
 test("a property's value must fit its kind", () => {
   const { O } = setup();
   const form = O.newForm("fleet", "object");
