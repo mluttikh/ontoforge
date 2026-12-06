@@ -2,6 +2,11 @@
 // synthetic project of 20,000 terms, 8,000 classes and 3,000 properties (fixtures/synthetic.mjs), and a
 // test fails when it takes longer than its budget. scripts/bench.mjs prints the same timings for any size.
 // Budgets are for the model only (no screen); a frame is 16 ms.
+//
+// The time budgets are for a recent laptop (they were set on an Apple M-series one). On a slower machine,
+// such as a CI runner, they grow by how much slower it is at a fixed piece of work like the editor's
+// (strings, maps, sorting), up to three times. The memory budget doesn't grow: it is for a browser's
+// current V8, so CI runs a current Node.js.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import v8 from "node:v8";
@@ -27,9 +32,38 @@ const BUDGETS = {
   heapMB: [150, "memory, in MB"],
 };
 
+const REFERENCE_MS = 45; // reference() on the laptop the budgets were set on
+
+function reference() {
+  const m = new Map(), a = [];
+  for (let i = 0; i < 50000; i++) {
+    const s = `term number ${(i * 7919) % 50000} é`;
+    m.set(s.normalize("NFD"), i);
+    a.push(s.toUpperCase());
+  }
+  a.sort();
+  let n = 0;
+  for (const s of a) if (m.has(s.toLowerCase().normalize("NFD")) && s.includes("9")) n++;
+  return n;
+}
+
+/** How much slower this machine is than the reference laptop: 1 to 3. */
+export function slowdown() {
+  reference();
+  let best = Infinity;
+  for (let i = 0; i < 5; i++) {
+    const t = performance.now();
+    reference();
+    best = Math.min(best, performance.now() - t);
+  }
+  return Math.min(3, Math.max(1, best / REFERENCE_MS));
+}
+
 test("the editor's model stays within its budgets at 20,000 terms", { timeout: 120000 }, () => {
+  const factor = slowdown();
   const got = measure(SIZES.large);
-  const over = Object.entries(BUDGETS).filter(([k, [max]]) => got[k] > max)
-    .map(([k, [max, what]]) => `${what}: ${got[k].toFixed(1)} (budget ${max})`);
+  const budget = (k, max) => (k === "heapMB" ? max : max * factor);
+  const over = Object.entries(BUDGETS).filter(([k, [max]]) => got[k] > budget(k, max))
+    .map(([k, [max, what]]) => `${what}: ${got[k].toFixed(1)} (budget ${budget(k, max).toFixed(0)}${k !== "heapMB" && factor > 1 ? `, ${factor.toFixed(2)} x ${max} on this slower machine` : ""})`);
   assert.deepEqual(over, []);
 });
