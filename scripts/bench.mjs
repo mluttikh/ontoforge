@@ -1,0 +1,52 @@
+// How fast is the editor's model on big projects? Prints a table of timings for synthetic projects of
+// several sizes (tests/js/fixtures/synthetic.mjs): starting, checking a form while typing, saving, opening
+// and searching. The same operations have budgets in tests/js/perf.test.mjs.
+//
+//   node --expose-gc scripts/bench.mjs              # small, medium, large
+//   node --expose-gc scripts/bench.mjs huge         # one size
+import { Vocabulary } from "../src/termloom/editor/model.js";
+import { Ontology } from "../src/termloom/editor/ontology.js";
+import { SETTINGS, SIZES, syntheticFiles } from "../tests/js/fixtures/synthetic.mjs";
+
+/** Median milliseconds of `runs` calls of `f`. */
+export function ms(f, runs = 5) {
+  const times = [];
+  for (let i = 0; i < runs; i++) {
+    const t0 = performance.now();
+    f(i);
+    times.push(performance.now() - t0);
+  }
+  return times.sort((a, b) => a - b)[Math.floor(runs / 2)];
+}
+
+/** Timings for one size: { operation: ms }, plus the heap in MB. */
+export function measure([terms, classes, properties]) {
+  const files = syntheticFiles(terms, classes, properties);
+  const out = {};
+  let V, O;
+  out.start = ms(() => { V = new Vocabulary(SETTINGS, files); O = new Ontology(V); }, 1);
+  const ONS = SETTINGS.ontologyNs;
+  const path = "vocab/m/_ontology/C42.ttl";
+  const form = O.toForm(ONS + "C42", V.files.get(path).triples, "m");
+  const file = { path, triples: V.files.get(path).triples };
+  out.typeLabel = ms((i) => { form.labels.en = "Class 42" + "x".repeat(i); O.check(form, "C42", file); });
+  out.typeRule = ms((i) => { form.superclasses = i % 2 ? [ONS + "C8"] : [ONS + "C9"]; O.check(form, "C42", file); });
+  const tpath = "vocab/m/t42.ttl";
+  const tform = V.toForm(SETTINGS.baseIri + "t42", V.files.get(tpath).triples, "m");
+  out.typeTerm = ms((i) => { tform.labels.en = "term " + i; V.check(tform, "t42"); });
+  const text = V.files.get(path).text;
+  out.saveLabel = ms((i) => { V.setFile(path, text.replace('"Class 42"', `"Class 42 ${i}"`)); });
+  out.saveParent = ms((i) => { V.setFile(path, text.replace("to:C8", i % 2 ? "to:C9" : "to:C8")); });
+  out.open = ms(() => O.toForm(ONS + "C42", V.files.get(path).triples, "m"));
+  out.search = ms(() => V.search("term number 12"));
+  if (globalThis.gc) { globalThis.gc(); out.heapMB = process.memoryUsage().heapUsed / 1e6; }
+  return out;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const names = process.argv.slice(2).length ? process.argv.slice(2) : ["small", "medium", "large"];
+  const rows = names.map((n) => [n, SIZES[n], measure(SIZES[n])]);
+  const keys = Object.keys(rows[0][2]);
+  console.log(["size (terms/classes/properties)", ...keys].join("\t"));
+  for (const [n, size, r] of rows) console.log([`${n} ${size.join("/")}`, ...keys.map((k) => r[k].toFixed(k === "heapMB" ? 0 : 1))].join("\t"));
+}

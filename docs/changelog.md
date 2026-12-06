@@ -171,6 +171,11 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Changed
 
+- **The editor stays fast on big vocabularies.** With 20,000 terms, 8,000 classes and 3,000
+  properties, checking a form while you type took over half a second per keystroke; it now takes well
+  under a millisecond, and after a change to a class's place or rules about 15 ms. Saving no longer
+  rebuilds the editor's view of the whole vocabulary (256 ms before, now under 1 ms), and the editor
+  takes 35% less memory. Budgets for these timings are tested.
 - The editor asks before it leaves a form with unsaved changes: a dialog where you are, with **Save and
   go on**, **Discard changes** and **Keep editing**. Before, a click on another class or term seemed to
   do nothing: the question was at the top of the page, out of sight on a long form, and its *Save*

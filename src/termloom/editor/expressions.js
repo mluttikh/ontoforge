@@ -41,7 +41,7 @@ export const facetDatatype = (base, f) => (COUNT_FACETS.includes(f) ? XSD("nonNe
 
 function preds(g, node) {
   const out = new Map();
-  for (const [s, p, o] of g.triples) if (termKey(s) === termKey(node)) (out.get(p.v) || out.set(p.v, []).get(p.v)).push(o);
+  for (const [, p, o] of g.about(node)) (out.get(p.v) || out.set(p.v, []).get(p.v)).push(o);
   return out;
 }
 
@@ -78,7 +78,7 @@ export function readExpression(g, node) {
     if (base.t !== "iri" || !items || !items.length) return null;
     const facets = [];
     for (const r of items) {
-      const rp = g.triples.filter(([x]) => termKey(x) === termKey(r));
+      const rp = g.about(r);
       const f = rp.length === 1 && rp[0][1].v.startsWith(NS.xsd) ? rp[0][1].v.slice(NS.xsd.length) : "";
       if (!FACET_SYMBOLS[f] || rp[0][2].t !== "lit") return null;
       facets.push({ f, v: term(rp[0][2]) });

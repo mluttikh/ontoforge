@@ -20,7 +20,7 @@ const files = () => ({
   "vocab/fleet/trailer.ttl": term("trailer", "Trailer", ' ;\n    skos:related t:lorry ;\n    skos:broader t:tipper'),
   "vocab/fleet/_scheme.ttl": P + "t:fleet a skos:ConceptScheme ;\n    skos:hasTopConcept t:lorry .\n",
 });
-const apply = (V, changes) => { for (const c of changes) V.setFile(c.path, c.text, false); V.reindex(); };
+const apply = (V, changes) => { for (const c of changes) V.setFile(c.path, c.text); };
 
 test("merging a term deprecates it, gives its names to the other, and points everything to the other", () => {
   const V = new Vocabulary(settings, files());

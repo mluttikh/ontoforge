@@ -22,8 +22,23 @@ const RDF_REST = NS.rdf + "rest";
 const RDF_NIL = NS.rdf + "nil";
 const XSD = (n) => NS.xsd + n;
 
-export const iri = (v) => ({ t: "iri", v });
-export const lit = (v, lang = "", dt = "") => ({ t: "lit", v, ...(lang ? { lang } : {}), ...(dt ? { dt } : {}) });
+const named = new Map();
+/** The term for IRI `v`. There is one object per IRI, shared by every file and graph, which keeps big
+ * vocabularies small in memory: terms are never changed in place. */
+export const iri = (v) => {
+  let t = named.get(v);
+  if (!t) named.set(v, (t = { t: "iri", v }));
+  return t;
+};
+export const lit = (v, lang = "", dt = "") => (lang ? (dt ? { t: "lit", v, lang, dt } : { t: "lit", v, lang }) : dt ? { t: "lit", v, dt: iri(dt).v } : { t: "lit", v });
+const locals = new Map(); // namespace -> local name -> term: prefixed names without building the IRI each time
+function localIri(ns, local) {
+  let m = locals.get(ns);
+  if (!m) locals.set(ns, (m = new Map()));
+  let t = m.get(local);
+  if (!t) m.set(local, (t = iri(ns + local)));
+  return t;
+}
 let bnodeCount = 0;
 /** A new blank node. */
 export const bnode = () => ({ t: "bnode", v: "g" + ++bnodeCount });
@@ -61,6 +76,8 @@ function removeDots(path) {
 
 const ESCAPES = { t: "\t", b: "\b", n: "\n", r: "\r", f: "\f", '"': '"', "'": "'", "\\": "\\" };
 
+const PNAME = /([A-Za-z][A-Za-z0-9_.-]*)?:((?:[A-Za-z0-9_\-:%·-￿]|\\[\\_~.\-!$&'()*+,;=/?#@%]|\.(?=[A-Za-z0-9_\-:%·-￿]))*)/uy;
+
 export function parse(text) {
   const prefixes = {};
   const triples = [];
@@ -75,7 +92,10 @@ export function parse(text) {
   };
   function skip() {
     for (;;) {
-      while (i < n && /\s/.test(text[i])) i++;
+      for (; i < n; i++) {
+        const c = text.charCodeAt(i);
+        if (c !== 32 && c !== 10 && c !== 9 && c !== 13 && !((c > 127 || c === 11 || c === 12) && /\s/.test(text[i]))) break;
+      }
       if (text[i] === "#") { while (i < n && text[i] !== "\n") i++; continue; }
       return;
     }
@@ -96,22 +116,26 @@ export function parse(text) {
     return s.replace(/\\u([0-9A-Fa-f]{4})|\\U([0-9A-Fa-f]{8})/g, (_, a, b) => String.fromCodePoint(parseInt(a || b, 16)));
   }
   function pname() {
-    const m = /^([A-Za-z][A-Za-z0-9_.-]*)?:((?:[A-Za-z0-9_\-:%·-￿]|\\[\\_~.\-!$&'()*+,;=/?#@%]|\.(?=[A-Za-z0-9_\-:%·-￿]))*)/u.exec(text.slice(i));
+    PNAME.lastIndex = i;
+    const m = PNAME.exec(text);
     if (!m) fail("Expected a term");
     const p = m[1] || "";
     if (!(p in prefixes)) fail(`Unknown prefix "${p}:"`);
     i += m[0].length;
-    return prefixes[p] + m[2].replace(/\\(.)/g, "$1");
+    return m[2].includes("\\") ? iri(prefixes[p] + m[2].replace(/\\(.)/g, "$1")) : localIri(prefixes[p], m[2]);
   }
   function string() {
     const q = text[i];
     const long = text.startsWith(q.repeat(3), i);
     i += long ? 3 : 1;
+    // Runs without escapes are copied whole: a string built a character at a time takes far more memory.
     let out = "";
+    let from = i;
     for (;;) {
       if (i >= n) fail("Unclosed string");
       const c = text[i];
       if (c === "\\") {
+        out += text.slice(from, i);
         const e = text[i + 1];
         if (e === "u" || e === "U") {
           const len = e === "u" ? 4 : 8;
@@ -123,14 +147,15 @@ export function parse(text) {
           out += ESCAPES[e];
           i += 2;
         } else fail("Bad escape");
+        from = i;
         continue;
       }
       if (long ? text.startsWith(q.repeat(3), i) && text[i + 3] !== q : c === q) {
+        out += text.slice(from, i);
         i += long ? 3 : 1;
         return out;
       }
       if (!long && (c === "\n" || c === "\r")) fail("Line break in a short string");
-      out += c;
       i++;
     }
   }
@@ -180,7 +205,7 @@ export function parse(text) {
       }
       if (text.startsWith("^^", i)) {
         i += 2;
-        const dt = text[i] === "<" ? iriRef() : pname();
+        const dt = text[i] === "<" ? iriRef() : pname().v;
         return dt === XSD("string") ? lit(v) : lit(v, "", dt);
       }
       return lit(v);
@@ -197,7 +222,7 @@ export function parse(text) {
       const b = /^(true|false)(?![A-Za-z0-9_:-])/.exec(text.slice(i));
       if (b) { i += b[0].length; return lit(b[1], "", XSD("boolean")); }
     }
-    return iri(pname());
+    return pname();
   }
   for (;;) {
     skip();
@@ -254,8 +279,9 @@ export function parse(text) {
   }
 }
 
+// An IRI's key is the IRI itself (it can't start with "_:" or a quote), so that keys cost nothing.
 function key(term) {
-  if (term.t === "iri") return "<" + term.v;
+  if (term.t === "iri") return term.v;
   if (term.t === "bnode") return "_:" + term.v;
   return `"${term.v}"@${term.lang || ""}^${term.dt || ""}`;
 }
@@ -265,11 +291,16 @@ export function termKey(term) {
 }
 
 export function dedupe(triples) {
-  const seen = new Set();
+  const seen = new Map(); // subject key -> predicate -> object keys
   return triples.filter(([s, p, o]) => {
-    const k = key(s) + " " + key(p) + " " + key(o);
-    if (seen.has(k)) return false;
-    seen.add(k);
+    const a = key(s);
+    let byP = seen.get(a);
+    if (!byP) seen.set(a, (byP = new Map()));
+    let os = byP.get(p.v);
+    if (!os) byP.set(p.v, (os = new Set()));
+    const k = key(o);
+    if (os.has(k)) return false;
+    os.add(k);
     return true;
   });
 }

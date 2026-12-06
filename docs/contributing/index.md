@@ -34,6 +34,22 @@ doesn't describe, or when `ontology.yaml` has a setting `SETTINGS` doesn't descr
 Commands in the tutorial marked `<!-- test -->` run in the tests too (`<!-- test: fails -->` must fail),
 so keep their output in the page in step.
 
+### Speed
+
+The editor must stay fast on big vocabularies. `tests/js/perf.test.mjs` times its model on a synthetic
+project of 20,000 terms, 8,000 classes and 3,000 properties and fails when an operation goes over its
+budget: 16 ms to check a form while someone types, 100 ms after a structural change, 30 ms to save,
+150 MB of memory. To see the timings for other sizes:
+
+```bash
+node --expose-gc scripts/bench.mjs                 # 500, 5,000 and 20,000 terms
+node --expose-gc scripts/bench.mjs huge            # 50,000 terms
+```
+
+The model keeps its indexes up to date file by file (`setFile`); nothing on the typing path may look at
+every term or every file. `tests/js/engine.test.mjs` checks that the patched indexes always equal a
+full rebuild.
+
 ### Style
 
 - Write for the reader's role and task. Domain experts never need to see Turtle or Git.

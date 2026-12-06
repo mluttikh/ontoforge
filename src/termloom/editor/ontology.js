@@ -5,6 +5,7 @@
 
 import { NS, iri, lit, bnode, parse, termKey, compareStrings } from "./turtle.js";
 import { closureOf } from "./model.js";
+import { Graph, Lookup } from "./store.js";
 import { readExpression, writeExpression, expressionText, parseExpression, incomplete, restrictionsIn, facetWords, partsOf, facetDatatype } from "./expressions.js";
 
 const RDF_TYPE = NS.rdf + "type";
@@ -90,6 +91,10 @@ function groupTexts(g, s, p) {
 // Types the forms have no checkbox for, in words (reflexive and irreflexive: on a class or individual's file).
 const TYPE_WORDS = { [OWL("ReflexiveProperty")]: "everything has it to itself", [OWL("IrreflexiveProperty")]: "nothing has it to itself",
   [OWL("NamedIndividual")]: "an individual", [OWL("Thing")]: "a thing" };
+// The statements the check for classes that can never have members reads (consistency below).
+const LOGICAL = new Set([RDF_TYPE, RDFS("subClassOf"), OWL("equivalentClass"), OWL("disjointUnionOf"), OWL("disjointWith"), OWL("members"),
+  RDF_FIRST, RDF_REST, OWL("onProperty"), OWL("onClass"), OWL("someValuesFrom"), OWL("allValuesFrom"), RDFS("range"),
+  ...["minCardinality", "minQualifiedCardinality", "maxCardinality", "maxQualifiedCardinality", "cardinality", "qualifiedCardinality"].map(OWL)]);
 const tripleKey = (t) => termKey(t[0]) + " " + t[1].v + " " + termKey(t[2]);
 
 /** 'Pallet jack' -> 'PalletJack'; 'has weight' -> 'hasWeight' (as termloom add-class and add-property). */
@@ -105,37 +110,7 @@ export function propertyId(label) {
   return w[0][0].toLowerCase() + w[0].slice(1) + w.slice(1).map((x) => x[0].toUpperCase() + x.slice(1)).join("");
 }
 
-/** A small graph over triples: objects(s, p), subjects(p, o), value(s, p). */
-export class Graph {
-  constructor(triples) {
-    this.triples = triples;
-    this.sp = new Map();
-    this.po = new Map();
-    for (const t of triples) {
-      const a = termKey(t[0]) + " " + t[1].v, b = t[1].v + " " + termKey(t[2]);
-      if (!this.sp.has(a)) this.sp.set(a, []);
-      this.sp.get(a).push(t[2]);
-      if (!this.po.has(b)) this.po.set(b, []);
-      this.po.get(b).push(t[0]);
-    }
-  }
-  objects(s, p) { return this.sp.get(termKey(s) + " " + p) || []; }
-  subjects(p, o) { return this.po.get(p + " " + termKey(o)) || []; }
-  value(s, p) { return this.objects(s, p)[0] || null; }
-  has(s, p, o) { return this.objects(s, p).some((x) => termKey(x) === termKey(o)); }
-  list(head) {
-    const out = [];
-    const seen = new Set();
-    let node = head;
-    while (node && !(node.t === "iri" && node.v === RDF_NIL) && !seen.has(termKey(node))) {
-      seen.add(termKey(node));
-      const first = this.value(node, RDF_FIRST);
-      if (first) out.push(first);
-      node = this.value(node, RDF_REST);
-    }
-    return out;
-  }
-}
+export { Graph };
 
 const isNamed = (t) => t && t.t === "iri";
 const isTrue = (t) => t && t.t === "lit" && t.v === "true" && t.dt === BOOLEAN;
@@ -174,6 +149,7 @@ export class Ontology {
 
   /** The classes, properties and terms of the external ontologies (external.json), used read-only. */
   setExternal(data) {
+    if (this.g) this.g.forget();
     this.external = new Map((data && data.items || []).map((x) => [x.i, {
       iri: x.i, kind: x.k, label: x.l, definition: x.d || "", parents: x.p || [], domain: x.dm || [], range: x.r || [], source: x.s,
     }]));
@@ -185,24 +161,78 @@ export class Ontology {
     return e ? ((this.s.external || []).find((x) => x.prefix === e.source) || {}).title || e.source : "";
   }
 
+  /** Rebuild the store and the index of classes, properties and individuals from every file. */
   reindex() {
-    const all = [];
-    for (const f of this.V.files.values()) all.push(...f.triples);
-    this.g = new Graph(all);
+    this.g = new Graph();
     this.items = new Map(); // iri -> { iri, id, path, kind, module, labels, definition, status, parents, term }
+    this.kinds = new Map(); // iri -> Map(path -> kinds the file gives it), in file order
+    this.itemIds = new Lookup(); // lower-case id -> iris
+    this.itemNames = new Lookup(); // module and lower-case name in the default language -> iris
+    const order = [];
     for (const [path, f] of this.V.files) {
-      for (const [s, p, o] of f.triples) {
-        if (s.t !== "iri" || p.v !== RDF_TYPE || o.t !== "iri") continue;
-        // Individuals: anything with a type in their namespace, or an owl:NamedIndividual in the ontology's.
-        const individual = (this.indNs && s.v.startsWith(this.indNs)) || (s.v.startsWith(this.ns) && o.v === NAMED_INDIVIDUAL);
-        if (!individual && !s.v.startsWith(this.ns)) continue;
-        const kind = CLASS_TYPES.includes(o.v) ? "class" : KINDS[o.v] || (individual ? "individual" : null);
-        const had = this.items.get(s.v);
-        if (!kind || (had && (had.kind === "class" || (had.kind !== "individual" && kind === "individual")))) continue;
-        this.items.set(s.v, this.describeItem(s.v, kind, path, !!f.error));
+      this.g.addAll(f.triples);
+      for (const s of this.addKinds(path, f.triples)) order.push(s);
+    }
+    for (const s of new Set(order)) this.refreshItem(s);
+  }
+
+  /** Update the store and the index for a file whose triples were `before` and are `after`. */
+  patch(path, before, after) {
+    this.g.removeAll(before);
+    this.g.addAll(after);
+    const touched = new Set();
+    for (const [s] of before) if (s.t === "iri") touched.add(s.v);
+    for (const [s] of after) if (s.t === "iri") touched.add(s.v);
+    for (const v of touched) {
+      const k = this.kinds.get(v);
+      if (k) { k.delete(path); if (!k.size) this.kinds.delete(v); }
+    }
+    this.addKinds(path, after);
+    for (const v of touched) this.refreshItem(v);
+  }
+
+  /** Record what kind of item each subject of a file is ("class", "object", ..., "individual"). */
+  addKinds(path, triples) {
+    const out = [];
+    for (const [s, p, o] of triples) {
+      if (s.t !== "iri" || p.v !== RDF_TYPE || o.t !== "iri") continue;
+      // Individuals: anything with a type in their namespace, or an owl:NamedIndividual in the ontology's.
+      const individual = (this.indNs && s.v.startsWith(this.indNs)) || (s.v.startsWith(this.ns) && o.v === NAMED_INDIVIDUAL);
+      if (!individual && !s.v.startsWith(this.ns)) continue;
+      const kind = CLASS_TYPES.includes(o.v) ? "class" : KINDS[o.v] || (individual ? "individual" : null);
+      if (!kind) continue;
+      if (!this.kinds.has(s.v)) this.kinds.set(s.v, new Map());
+      const byPath = this.kinds.get(s.v);
+      if (!byPath.has(path)) byPath.set(path, []);
+      byPath.get(path).push(kind);
+      out.push(s.v);
+    }
+    return out;
+  }
+
+  /** Describe item `v` again: a class wins over a property, a property over an individual; else the first. */
+  refreshItem(v) {
+    const old = this.items.get(v);
+    if (old) {
+      this.itemIds.delete(old.id.toLowerCase(), v);
+      this.itemNames.delete(this.nameKey(old.module, old.labels[this.s.defaultLanguage] || ""), v);
+    }
+    const byPath = this.kinds.get(v);
+    if (!byPath) { this.items.delete(v); return; }
+    let had = null;
+    for (const path of [...byPath.keys()].sort((x, y) => this.V.order.get(x) - this.V.order.get(y))) {
+      for (const kind of byPath.get(path)) {
+        if (had && (had.kind === "class" || (had.kind !== "individual" && kind === "individual"))) continue;
+        had = { kind, path };
       }
     }
+    const item = this.describeItem(v, had.kind, had.path, !!this.V.files.get(had.path)?.error);
+    this.items.set(v, item);
+    this.itemIds.add(item.id.toLowerCase(), v);
+    this.itemNames.add(this.nameKey(item.module, item.labels[this.s.defaultLanguage] || ""), v);
   }
+
+  nameKey(module, label) { return `${module}\u0000${label.trim().toLowerCase()}`; }
 
   describeItem(v, kind, path, broken) {
     const s = iri(v);
@@ -342,7 +372,7 @@ export class Ontology {
     if (c) return `not ${sub(c)}`;
     const base = g.value(node, OWL("onDatatype"));
     if (base) {
-      const facets = g.list(g.value(node, OWL("withRestrictions"))).map((r) => g.triples.find(([x]) => termKey(x) === termKey(r)))
+      const facets = g.list(g.value(node, OWL("withRestrictions"))).map((r) => g.about(r)[0])
         .filter(Boolean).map(([, p, o]) => [p.v.slice(NS.xsd.length), o.v]);
       return facetWords(base.v, facets, name);
     }
@@ -705,19 +735,20 @@ export class Ontology {
       if ((id || "").startsWith("_")) err("id", "The identifier can't start with an underscore.");
       else if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id || "")) err("id", "The identifier may only contain letters, digits, dashes, dots and underscores.");
       else {
-        const clash = [...this.items.values()].find((i) => group(i) && i.id.toLowerCase() === id.toLowerCase());
+        const ids = [...this.itemIds.get(id.toLowerCase())].map((v) => this.items.get(v)).filter(group);
+        const clash = ids.find((i) => i.id === id) || ids[0];
         const path = this.pathFor(form.module, id, form.kind);
         if (clash && clash.id === id) err("id", `There is already ${form.kind === "individual" ? "an individual" : "a class or property"} with the identifier "${id}".`);
         else if (clash) err("id", `There is already "${clash.id}" (${this.name(clash.iri)}); identifiers that differ only in upper/lower case are not allowed.`);
-        else if ([...this.V.files.keys()].some((p) => p.toLowerCase() === path.toLowerCase())) err("id", `The file ${path} already exists.`);
+        else if (this.V.lowerPaths.get(path.toLowerCase()).size) err("id", `The file ${path} already exists.`);
       }
     } else if (form.home && form.module !== form.home) {
       const path = this.pathFor(form.module, id, form.kind).toLowerCase();
-      if ([...this.V.files.keys()].some((p) => p.toLowerCase() === path)) err("module", "A file with this identifier already exists in that module.");
+      if (this.V.lowerPaths.get(path).size) err("module", "A file with this identifier already exists in that module.");
     }
     const name = (form.labels[lang] || "").trim().toLowerCase();
-    const same = [...this.items.values()].find((i) => i.iri !== self && i.module === form.module && (i.kind === "class") === (form.kind === "class") && group(i) &&
-      (i.labels[lang] || "").trim().toLowerCase() === name && name);
+    const same = name && [...this.itemNames.get(this.nameKey(form.module, name))].map((v) => this.items.get(v))
+      .find((i) => i.iri !== self && (i.kind === "class") === (form.kind === "class") && group(i));
     if (same) warn("label", `"${form.labels[lang]}" is already the name of another ${what} in this module.`);
     if (!(form.definitions[lang] || "").trim() && form.kind !== "individual") warn("definition", form.kind === "class" ? "Add a definition: what every member of this class is." : "Add a definition: what the property means.");
     const unknown = (v) => v.startsWith(this.ns) && !this.items.has(v) && v !== self;
@@ -812,7 +843,7 @@ export class Ontology {
     types.forEach((a, i) => types.slice(i + 1).forEach((b) => {
       if (k.neverOverlap(a, b)) err("types", `It can't be a ${this.name(a)} and a ${this.name(b)}: those never overlap.`);
     }));
-    const never = new Set(unsatisfiable(this.g, this.classes().map((c) => c.iri), (v) => this.name(v)).map((p) => p.cls));
+    const never = new Set(this.neverMembers().map((p) => p.cls));
     for (const t of types) if (k.up(t).some((c) => never.has(c))) err("types", `${this.name(t)} can never have members; see that class's problem.`);
     const mine = new Set(types.flatMap((t) => k.up(t)));
     (form.values || []).forEach((x, i) => {
@@ -855,20 +886,26 @@ export class Ontology {
     return seen;
   }
 
-  /** Classes that can never have members once `form` is saved, and weren't before (or are the class itself). */
+  /** The classes that can never have members now ([{cls, text}]), kept until the ontology changes. */
+  neverMembers() {
+    return this.g.memo("neverMembers", (g) => unsatisfiable(g, this.classes().map((c) => c.iri), (v) => this.name(v)));
+  }
+
+  /** Classes that can never have members once `form` is saved, and weren't before (or are the class itself).
+   * Only the statements the check reads matter: if the form changes none of them (a name, a definition, a
+   * status), the answer is the one from before, found without looking at the ontology again. */
   consistency(form, id, file) {
     const self = form.iri || this.ns + id;
-    const others = [];
-    for (const [path, f] of this.V.files) if (!file || path !== file.path) others.push(...f.triples);
+    const stored = (file && this.V.files.get(file.path)?.triples) || [];
     const mine = this.applyForm(file ? file.triples : [], { ...form, iri: self });
-    const after = new Graph([...others, ...mine]);
-    const own = [...new Set([...this.classes().map((c) => c.iri), ...(form.kind === "class" ? [self] : [])])];
-    const before = new Map(unsatisfiable(this.g, own, (v) => this.name(v)).map((p) => [p.cls, p.text]));
+    const before = new Map(this.neverMembers().map((p) => [p.cls, p.text]));
     const name = (v) => (v === self ? (form.labels[this.s.defaultLanguage] || id) : this.name(v));
-    return unsatisfiable(after, own, name)
-      .filter((p) => p.cls === self || before.get(p.cls) !== p.text)
-      .map((p) => ({ level: "error", field: "consistency", message: p.cls === self
-        ? `This class ${p.text}` : `With this change, ${name(p.cls)} ${p.text}` }));
+    const say = (p) => ({ level: "error", field: "consistency", message: p.cls === self ? `This class ${p.text}` : `With this change, ${name(p.cls)} ${p.text}` });
+    const shape = (triples) => triples.filter((t) => LOGICAL.has(t[1].v)).map(tripleKey).sort().join("\n");
+    if (shape(mine) === shape(stored)) return before.has(self) ? [say({ cls: self, text: before.get(self) })] : [];
+    const after = this.g.with(stored, mine);
+    const own = [...new Set([...this.classes().map((c) => c.iri), ...(form.kind === "class" ? [self] : [])])];
+    return unsatisfiable(after, own, name).filter((p) => p.cls === self || before.get(p.cls) !== p.text).map(say);
   }
 
   // -- deleting -----------------------------------------------------------------------------------------
@@ -885,8 +922,7 @@ export class Ontology {
       }
     }
     const users = new Set();
-    for (const [s, , o] of this.g.triples) {
-      if (o.t !== "iri" || o.v !== item.iri) continue;
+    for (const [s] of this.g.pointingTo(iri(item.iri))) {
       const owner = this.ownerOf(s);
       if (owner && owner !== item.iri) users.add(owner);
     }
@@ -902,7 +938,7 @@ export class Ontology {
     const seen = new Set();
     while (node && node.t === "bnode" && !seen.has(node.v)) {
       seen.add(node.v);
-      node = this.g.triples.find(([, , o]) => o.t === "bnode" && o.v === node.v)?.[0];
+      node = this.g.pointingTo(node)[0]?.[0];
     }
     return node && node.t === "iri" ? node.v : null;
   }
@@ -921,39 +957,53 @@ const MAX = ["maxCardinality", "maxQualifiedCardinality"].map(OWL);
 const EXACT = ["cardinality", "qualifiedCardinality"].map(OWL);
 
 /** The named class hierarchy and disjointness of a graph: up(c) (c and its broader classes, nearest first)
- * and neverOverlap(a, b), as consistency.Classes. */
+ * and neverOverlap(a, b), as consistency.Classes. Kept with the graph until it changes. */
 export function classIndex(g) {
-  if (g._classIndex) return g._classIndex;
-  const parents = new Map();
-  const addParent = (a, b) => { if (!parents.has(a)) parents.set(a, new Set()); parents.get(a).add(b); };
-  for (const [s, p, o] of g.triples) {
-    if (s.t === "iri" && o.t === "iri" && p.v === RDFS("subClassOf")) addParent(s.v, o.v);
-    if (s.t === "iri" && o.t === "iri" && p.v === OWL("equivalentClass")) { addParent(s.v, o.v); addParent(o.v, s.v); }
-    if (s.t === "iri" && p.v === OWL("disjointUnionOf")) for (const part of g.list(o)) if (part.t === "iri") addParent(part.v, s.v); // each part is a kind of the whole
-  }
-  const disjoint = new Set();
-  const pair = (a, b) => [a, b].sort().join(" ");
-  for (const [s, p, o] of g.triples) if (p.v === OWL("disjointWith") && s.t === "iri" && o.t === "iri" && s.v !== o.v) disjoint.add(pair(s.v, o.v));
-  const groups = [];
-  for (const x of g.subjects(RDF_TYPE, iri(OWL("AllDisjointClasses")))) for (const m of g.objects(x, OWL("members"))) groups.push(g.list(m));
-  for (const [, p, o] of g.triples) if (p.v === OWL("disjointUnionOf")) groups.push(g.list(o));
-  for (const group of groups) {
-    const named = group.filter(isNamed).map((x) => x.v);
-    named.forEach((a, i) => named.slice(i + 1).forEach((b) => { if (a !== b) disjoint.add(pair(a, b)); }));
-  }
-  const up = (c) => {
-    const out = [c];
-    const todo = [c];
-    while (todo.length) {
-      for (const p of [...(parents.get(todo.shift()) || [])].sort(compareStrings)) {
-        if (!out.includes(p)) { out.push(p); todo.push(p); }
-      }
+  return g.memo("classIndex", () => {
+    const parents = new Map();
+    const addParent = (a, b) => { if (!parents.has(a)) parents.set(a, new Set()); parents.get(a).add(b); };
+    for (const [s, , o] of g.withPredicate(RDFS("subClassOf"))) if (s.t === "iri" && o.t === "iri") addParent(s.v, o.v);
+    for (const [s, , o] of g.withPredicate(OWL("equivalentClass"))) if (s.t === "iri" && o.t === "iri") { addParent(s.v, o.v); addParent(o.v, s.v); }
+    const unions = g.withPredicate(OWL("disjointUnionOf"));
+    for (const [s, , o] of unions) if (s.t === "iri") for (const part of g.list(o)) if (part.t === "iri") addParent(part.v, s.v); // each part is a kind of the whole
+    const disjoint = new Map(); // class -> classes it never overlaps with (both ways)
+    const never = (a, b) => {
+      if (a === b) return;
+      if (!disjoint.has(a)) disjoint.set(a, new Set());
+      if (!disjoint.has(b)) disjoint.set(b, new Set());
+      disjoint.get(a).add(b);
+      disjoint.get(b).add(a);
+    };
+    for (const [s, , o] of g.withPredicate(OWL("disjointWith"))) if (s.t === "iri" && o.t === "iri") never(s.v, o.v);
+    const groups = [];
+    for (const x of g.subjects(RDF_TYPE, iri(OWL("AllDisjointClasses")))) for (const m of g.objects(x, OWL("members"))) groups.push(g.list(m));
+    for (const [, , o] of unions) groups.push(g.list(o));
+    for (const group of groups) {
+      const named = group.filter(isNamed).map((x) => x.v);
+      named.forEach((a, i) => named.slice(i + 1).forEach((b) => never(a, b)));
     }
-    return out;
-  };
-  const neverOverlap = (a, b) => up(a).some((x) => up(b).some((y) => disjoint.has(pair(x, y))));
-  g._classIndex = { up, neverOverlap, disjoint, pair };
-  return g._classIndex;
+    const ups = new Map();
+    /** c and its broader classes, nearest first (the same array each time: don't change it). */
+    const up = (c) => {
+      let out = ups.get(c);
+      if (out) return out;
+      out = [c];
+      const seen = new Set(out);
+      for (let i = 0; i < out.length; i++) {
+        for (const p of [...(parents.get(out[i]) || [])].sort(compareStrings)) {
+          if (!seen.has(p)) { seen.add(p); out.push(p); }
+        }
+      }
+      ups.set(c, out);
+      return out;
+    };
+    const apart = (a, b) => disjoint.get(a)?.has(b) || false;
+    const neverOverlap = (a, b) => {
+      const bs = up(b);
+      return up(a).some((x) => { const d = disjoint.get(x); return d && bs.some((y) => d.has(y)); });
+    };
+    return { up, neverOverlap, apart, parents };
+  });
 }
 
 /** Why literal `o` isn't a value of datatype `rng` ("" if it is), as value_problem in ontology.py. */
@@ -965,109 +1015,97 @@ export function valueProblem(o, rng, names = {}) {
   return `is a ${word(dt)}, but should be a ${word(rng)}`;
 }
 
-export function unsatisfiable(g, classes, name) {
-  const parents = new Map();
-  const addParent = (a, b) => { if (!parents.has(a)) parents.set(a, new Set()); parents.get(a).add(b); };
-  for (const [s, p, o] of g.triples) {
-    if (s.t === "iri" && o.t === "iri" && p.v === RDFS("subClassOf")) addParent(s.v, o.v);
-    if (s.t === "iri" && o.t === "iri" && p.v === OWL("equivalentClass")) { addParent(s.v, o.v); addParent(o.v, s.v); }
-    if (s.t === "iri" && p.v === OWL("disjointUnionOf")) for (const part of g.list(o)) if (part.t === "iri") addParent(part.v, s.v); // each part is a kind of the whole
-  }
-  const disjoint = new Set();
-  const pair = (a, b) => [a, b].sort().join(" ");
-  for (const [s, p, o] of g.triples) if (p.v === OWL("disjointWith") && s.t === "iri" && o.t === "iri" && s.v !== o.v) disjoint.add(pair(s.v, o.v));
-  const groups = [];
-  for (const x of g.subjects(RDF_TYPE, iri(OWL("AllDisjointClasses")))) for (const m of g.objects(x, OWL("members"))) groups.push(g.list(m));
-  for (const [, p, o] of g.triples) if (p.v === OWL("disjointUnionOf")) groups.push(g.list(o));
-  for (const group of groups) {
-    const named = group.filter(isNamed).map((x) => x.v);
-    named.forEach((a, i) => named.slice(i + 1).forEach((b) => { if (a !== b) disjoint.add(pair(a, b)); }));
-  }
-  const oneValue = new Set(g.subjects(RDF_TYPE, iri(FUNCTIONAL)).filter(isNamed).map((x) => x.v));
-  const ranges = new Map();
-  for (const [s, p, o] of g.triples) if (p.v === RDFS("range") && s.t === "iri" && o.t === "iri") ranges.set(s.v, o.v);
+// -- why a class can never have members ------------------------------------------------------------------
 
-  const up = (c) => {
-    const out = [c];
-    const todo = [c];
-    while (todo.length) {
-      for (const p of [...(parents.get(todo.shift()) || [])].sort(compareStrings)) {
-        if (!out.includes(p)) { out.push(p); todo.push(p); }
+/** Each class's own rules (restrictions it is a subclass of), as {owner, prop, kind, n, filler}. */
+function ownRules(g, owner) {
+  const out = [];
+  for (const r of g.objects(iri(owner), RDFS("subClassOf"))) {
+    if (r.t !== "bnode") continue;
+    const prop = g.value(r, OWL("onProperty"));
+    if (!isNamed(prop)) continue;
+    const on = g.value(r, OWL("onClass"));
+    const filler = isNamed(on) ? on.v : null;
+    let x;
+    if (isNamed((x = g.value(r, OWL("someValuesFrom"))))) out.push({ owner, prop: prop.v, kind: "some", n: 1, filler: x.v });
+    if (isNamed((x = g.value(r, OWL("allValuesFrom"))))) out.push({ owner, prop: prop.v, kind: "only", n: 0, filler: x.v });
+    for (const [preds, kinds] of [[MIN, ["min"]], [MAX, ["max"]], [EXACT, ["min", "max"]]]) {
+      for (const q of preds) {
+        const n = int(g.value(r, q));
+        if (n !== null) for (const kind of kinds) out.push({ owner, prop: prop.v, kind, n, filler });
       }
     }
-    return out;
-  };
-  const neverOverlap = (a, b) => up(a).some((x) => up(b).some((y) => disjoint.has(pair(x, y))));
-  const rulesOf = (c) => {
-    const out = [];
-    for (const owner of up(c)) {
-      for (const r of g.objects(iri(owner), RDFS("subClassOf"))) {
-        if (r.t !== "bnode") continue;
-        const prop = g.value(r, OWL("onProperty"));
-        if (!isNamed(prop)) continue;
-        const on = g.value(r, OWL("onClass"));
-        const filler = isNamed(on) ? on.v : null;
-        let x;
-        if (isNamed((x = g.value(r, OWL("someValuesFrom"))))) out.push({ owner, prop: prop.v, kind: "some", n: 1, filler: x.v });
-        if (isNamed((x = g.value(r, OWL("allValuesFrom"))))) out.push({ owner, prop: prop.v, kind: "only", n: 0, filler: x.v });
-        for (const [preds, kinds] of [[MIN, ["min"]], [MAX, ["max"]], [EXACT, ["min", "max"]]]) {
-          for (const q of preds) {
-            const n = int(g.value(r, q));
-            if (n !== null) for (const kind of kinds) out.push({ owner, prop: prop.v, kind, n, filler });
-          }
+  }
+  return out;
+}
+
+/** Why class `c` can never have members, in words, or "" (as consistency._why). */
+function whyNever(g, k, c, name) {
+  const { up, neverOverlap, apart } = k;
+  const ups = up(c);
+  for (let i = 0; i < ups.length; i++) {
+    for (let j = i + 1; j < ups.length; j++) {
+      const b = ups[j];
+      if (apart(ups[i], b)) {
+        return ups[i] === c ? `it is a kind of ${name(b)}, and also declared never to overlap with it.`
+          : `it is a kind of ${name(ups[i])} and of ${name(b)}, which never overlap.`;
+      }
+    }
+  }
+  const { oneValue, ranges, rules: rulesOf } = g.memo("classRules", () => {
+    const ranges = new Map();
+    for (const [s, , o] of g.withPredicate(RDFS("range"))) if (s.t === "iri" && o.t === "iri") ranges.set(s.v, o.v);
+    const cache = new Map();
+    return {
+      oneValue: new Set(g.subjects(RDF_TYPE, iri(FUNCTIONAL)).filter(isNamed).map((x) => x.v)),
+      ranges,
+      rules: (owner) => cache.get(owner) || cache.set(owner, ownRules(g, owner)).get(owner),
+    };
+  });
+  const rules = ups.flatMap(rulesOf);
+  if (!rules.length) return "";
+  const from = (r) => (r.owner === c ? "" : ` (from ${name(r.owner)})`);
+  for (const prop of [...new Set(rules.map((r) => r.prop))].sort(compareStrings)) {
+    const mine = rules.filter((r) => r.prop === prop);
+    const p = name(prop);
+    const lowers = mine.filter((r) => r.kind === "min" || r.kind === "some");
+    for (const lo of lowers) {
+      const of = lo.filler ? ` ${name(lo.filler)}` : "";
+      if (oneValue.has(prop) && lo.n > 1) return `${p} must have at least ${lo.n}${of}${from(lo)}, but ${p} has only one value.`;
+      for (const hi of mine) {
+        if (hi.kind === "max" && (hi.filler === null || hi.filler === lo.filler) && lo.n > hi.n) {
+          return `${p} must have at least ${lo.n}${of}${from(lo)}, and at most ${hi.n}${from(hi)}.`;
         }
       }
     }
-    return out;
-  };
-  const from = (r, c) => (r.owner === c ? "" : ` (from ${name(r.owner)})`);
-  const why = (c) => {
-    const ups = up(c);
-    for (let i = 0; i < ups.length; i++) {
-      for (const b of ups.slice(i + 1)) {
-        if (disjoint.has(pair(ups[i], b))) {
-          return ups[i] === c ? `it is a kind of ${name(b)}, and also declared never to overlap with it.`
-            : `it is a kind of ${name(ups[i])} and of ${name(b)}, which never overlap.`;
-        }
-      }
-    }
-    const rules = rulesOf(c);
-    for (const prop of [...new Set(rules.map((r) => r.prop))].sort(compareStrings)) {
-      const mine = rules.filter((r) => r.prop === prop);
-      const p = name(prop);
-      const lowers = mine.filter((r) => r.kind === "min" || r.kind === "some");
+    for (const only of mine.filter((r) => r.kind === "only")) {
       for (const lo of lowers) {
-        const of = lo.filler ? ` ${name(lo.filler)}` : "";
-        if (oneValue.has(prop) && lo.n > 1) return `${p} must have at least ${lo.n}${of}${from(lo, c)}, but ${p} has only one value.`;
-        for (const hi of mine) {
-          if (hi.kind === "max" && (hi.filler === null || hi.filler === lo.filler) && lo.n > hi.n) {
-            return `${p} must have at least ${lo.n}${of}${from(lo, c)}, and at most ${hi.n}${from(hi, c)}.`;
-          }
-        }
-      }
-      for (const only of mine.filter((r) => r.kind === "only")) {
-        for (const lo of lowers) {
-          if (lo.filler && lo.n > 0 && neverOverlap(only.filler, lo.filler)) {
-            return `every ${p} must be a ${name(only.filler)}${from(only, c)}, but it must have at least one ${name(lo.filler)}${from(lo, c)}, and those never overlap.`;
-          }
-        }
-      }
-      const rng = ranges.get(prop);
-      if (rng) {
-        for (const lo of lowers) {
-          if (lo.filler && lo.n > 0 && neverOverlap(rng, lo.filler)) {
-            return `it must have at least one ${name(lo.filler)} as ${p}${from(lo, c)}, but the values of ${p} are always a ${name(rng)}, and those never overlap.`;
-          }
+        if (lo.filler && lo.n > 0 && neverOverlap(only.filler, lo.filler)) {
+          return `every ${p} must be a ${name(only.filler)}${from(only)}, but it must have at least one ${name(lo.filler)}${from(lo)}, and those never overlap.`;
         }
       }
     }
-    return "";
-  };
+    const rng = ranges.get(prop);
+    if (rng) {
+      for (const lo of lowers) {
+        if (lo.filler && lo.n > 0 && neverOverlap(rng, lo.filler)) {
+          return `it must have at least one ${name(lo.filler)} as ${p}${from(lo)}, but the values of ${p} are always a ${name(rng)}, and those never overlap.`;
+        }
+      }
+    }
+  }
+  return "";
+}
+
+/** Classes among `classes` that can never have members: [{cls, text}], sorted, without those that only
+ * inherit the problem of a broader class (as consistency.find). */
+export function unsatisfiable(g, classes, name) {
+  const k = classIndex(g);
   const found = new Map();
   for (const c of classes) {
-    const text = why(c);
+    const text = whyNever(g, k, c, name);
     if (text) found.set(c, text);
   }
-  return [...found.keys()].sort(compareStrings).filter((c) => !up(c).slice(1).some((p) => found.has(p)))
+  return [...found.keys()].sort(compareStrings).filter((c) => !k.up(c).slice(1).some((p) => found.has(p)))
     .map((c) => ({ cls: c, text: "can never have members: " + found.get(c) }));
 }

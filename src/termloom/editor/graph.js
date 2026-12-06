@@ -4,7 +4,6 @@
 // always looks the same.
 
 import { NS, iri } from "./turtle.js";
-import { unsatisfiable } from "./ontology.js";
 
 const RDFS = (n) => NS.rdfs + n;
 const OWL = (n) => NS.owl + n;
@@ -72,7 +71,7 @@ export function graphModel(O, moduleId) {
   for (let i = edges.length - 1; i >= 0; i--) if (edges[i].kind === "rel" && ruled.has(`${edges[i].from} ${edges[i].prop} ${edges[i].to}`)) edges.splice(i, 1);
   // Problems: classes that can never have members (errors), and own classes without a definition.
   const name = (v) => O.name(v);
-  for (const p of unsatisfiable(g, [...O.classes().map((c) => c.iri)], name)) {
+  for (const p of O.neverMembers()) {
     if (nodes.has(p.cls)) nodes.get(p.cls).problem = { level: "error", text: `${name(p.cls)} ${p.text}` };
   }
   for (const c of own) {

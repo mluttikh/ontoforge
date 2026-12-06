@@ -114,8 +114,7 @@ async function connect() {
     const info = await B.start();
     canWrite = info.canWrite;
     const overlay = await B.overlay();
-    for (const [path, text] of Object.entries(overlay)) V.setFile(path, text, false);
-    V.reindex();
+    for (const [path, text] of Object.entries(overlay)) V.setFile(path, text);
     await refreshChanges();
     renderState();
     if (B.kind === "github") {
@@ -865,8 +864,7 @@ async function save() {
   try {
     if (isNew && B.kind === "local" && await B.read(path)) throw new ConflictError(`A file ${path} already exists.`);
     const result = await B.commit(changes, message);
-    for (const c of changes) V.setFile(c.path, c.text, false);
-    V.reindex();
+    for (const c of changes) V.setFile(c.path, c.text);
     editor.dirty = false;
     editor.saving = false;
     await refreshChanges();
@@ -918,8 +916,7 @@ async function askDelete() {
       try {
         const changes = V.deletion(t, editor.file);
         await B.commit(changes, `Delete term "${name}"`);
-        for (const c of changes) V.setFile(c.path, c.text, false);
-        V.reindex();
+        for (const c of changes) V.setFile(c.path, c.text);
         dlg.close();
         editor = null;
         await refreshChanges();
@@ -1094,7 +1091,7 @@ function renderTable(moduleId) {
       try {
         const live = await B.read(r.t.path);
         const file = live ? live.text : V.files.get(r.t.path).text;
-        V.setFile(r.t.path, file, false);
+        V.setFile(r.t.path, file);
         const parsed = V.files.get(r.t.path);
         const form = V.toForm(r.iri, parsed.triples, moduleId);
         const before = clone(form);
@@ -1114,7 +1111,7 @@ function renderTable(moduleId) {
         const text = V.write(V.applyForm(parsed.triples, form), parsed.prefixes);
         if (text !== file) {
           await B.write(r.t.path, text, live ? live.sha : null, `Change ${Vocabulary.describe(before, form) || "details"} of "${form.labels[lang]}"`);
-          V.setFile(r.t.path, text, false);
+          V.setFile(r.t.path, text);
         }
         r.dirty = false;
         r.start = { ...r.values };
@@ -1125,7 +1122,6 @@ function renderTable(moduleId) {
         r.msg.textContent = e.message;
       }
     }
-    V.reindex();
     status.textContent = ok === todo.length ? `Saved ${ok} change${ok === 1 ? "" : "s"}.` : `Saved ${ok} of ${todo.length}; see the rows marked red.`;
     updateBtn();
     await refreshChanges();
@@ -1152,8 +1148,7 @@ async function commitAll(changes, message, done) {
   try {
     const withSha = await Promise.all(changes.map(async (c) => ({ ...c, sha: V.files.has(c.path) ? await blobSha(V.files.get(c.path).text) : null })));
     const result = (await B.commit(withSha, message)) || {};
-    for (const c of withSha) V.setFile(c.path, c.text, false);
-    V.reindex();
+    for (const c of withSha) V.setFile(c.path, c.text);
     dlg.close();
     await refreshChanges();
     toast(done);
@@ -2469,8 +2464,7 @@ async function saveItem() {
   try {
     if (isNew && B.kind === "local" && await B.read(changes[0].path)) throw new ConflictError(`A file ${changes[0].path} already exists.`);
     const result = await B.commit(changes, message);
-    for (const c of changes) V.setFile(c.path, c.text, false);
-    V.reindex();
+    for (const c of changes) V.setFile(c.path, c.text);
     editor.dirty = false;
     editor.saving = false;
     await refreshChanges();
@@ -2517,8 +2511,7 @@ async function askDeleteItem() {
       try {
         const changes = O.deletion(item, editor.file);
         await B.commit(changes, `Delete ${what(item.kind)} "${name}"`);
-        for (const c of changes) V.setFile(c.path, c.text, false);
-        V.reindex();
+        for (const c of changes) V.setFile(c.path, c.text);
         dlg.close();
         editor = null;
         await refreshChanges();
@@ -2657,8 +2650,7 @@ async function undo(path) {
       .filter((c) => c.text !== null || c.sha !== null);
     const names = [...terms].map((x) => (V.terms.has(x) ? V.label(x) : O.items.has(x) ? O.name(x) : x.split(/[/#]/).pop())).join(", ") || path;
     if (changes.length) await B.commit(changes, `Undo changes to ${names}`);
-    for (const c of changes) V.setFile(c.path, c.text, false);
-    V.reindex();
+    for (const c of changes) V.setFile(c.path, c.text);
     await refreshChanges();
     toast(`Undid the changes to ${names}.`);
     showChanges();
