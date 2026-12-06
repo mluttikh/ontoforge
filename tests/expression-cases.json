@@ -1,0 +1,215 @@
+{
+ "names": {
+  "Vehicle": "https://example.org/t/ontology/Vehicle",
+  "Wheel": "https://example.org/t/ontology/Wheel",
+  "Truck": "https://example.org/t/ontology/Truck",
+  "Person": "https://example.org/t/ontology/Person",
+  "Driver": "https://example.org/t/ontology/Driver",
+  "hasWheel": "https://example.org/t/ontology/hasWheel",
+  "hasDriver": "https://example.org/t/ontology/hasDriver",
+  "drives": "https://example.org/t/ontology/drives",
+  "usesMode": "https://example.org/t/ontology/usesMode",
+  "weight": "https://example.org/t/ontology/weight",
+  "code": "https://example.org/t/ontology/code",
+  "road": "https://example.org/t/id/road",
+  "rail": "https://example.org/t/id/rail",
+  "sea": "https://example.org/t/id/sea",
+  "owl:Thing": "http://www.w3.org/2002/07/owl#Thing",
+  "xsd:integer": "http://www.w3.org/2001/XMLSchema#integer",
+  "xsd:string": "http://www.w3.org/2001/XMLSchema#string",
+  "xsd:date": "http://www.w3.org/2001/XMLSchema#date",
+  "xsd:decimal": "http://www.w3.org/2001/XMLSchema#decimal",
+  "to:Truck": "https://example.org/t/ontology/Truck"
+ },
+ "labels": {
+  "has driver": "https://example.org/t/ontology/hasDriver",
+  "Big truck": "https://example.org/t/ontology/BigTruck"
+ },
+ "prefixes": {
+  "owl": "http://www.w3.org/2002/07/owl#",
+  "to": "https://example.org/t/ontology/",
+  "tid": "https://example.org/t/id/",
+  "xsd": "http://www.w3.org/2001/XMLSchema#"
+ },
+ "cases": [
+  {
+   "text": "Vehicle and (hasWheel min 4 Wheel)",
+   "printed": "Vehicle and (hasWheel min 4 Wheel)",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Class ;\n        owl:intersectionOf (\n            to:Vehicle\n            [\n                a owl:Restriction ;\n                owl:minQualifiedCardinality \"4\"^^xsd:nonNegativeInteger ;\n                owl:onClass to:Wheel ;\n                owl:onProperty to:hasWheel\n            ]\n        )\n    ] .\n"
+  },
+  {
+   "text": "hasDriver only (Person or not Vehicle)",
+   "printed": "hasDriver only (Person or not Vehicle)",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:allValuesFrom [\n            a owl:Class ;\n            owl:unionOf (\n                to:Person\n                [\n                    a owl:Class ;\n                    owl:complementOf to:Vehicle\n                ]\n            )\n        ] ;\n        owl:onProperty to:hasDriver\n    ] .\n"
+  },
+  {
+   "text": "usesMode value road",
+   "printed": "usesMode value road",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix tid: <https://example.org/t/id/> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:hasValue tid:road ;\n        owl:onProperty to:usesMode\n    ] .\n"
+  },
+  {
+   "text": "{road, rail, sea}",
+   "printed": "{road, rail, sea}",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix tid: <https://example.org/t/id/> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Class ;\n        owl:oneOf ( tid:road tid:rail tid:sea )\n    ] .\n"
+  },
+  {
+   "text": "inverse drives some Vehicle",
+   "printed": "inverse drives some Vehicle",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:onProperty [\n            owl:inverseOf to:drives\n        ] ;\n        owl:someValuesFrom to:Vehicle\n    ] .\n"
+  },
+  {
+   "text": "inverse (drives) only Person",
+   "printed": "inverse drives only Person",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:allValuesFrom to:Person ;\n        owl:onProperty [\n            owl:inverseOf to:drives\n        ]\n    ] .\n"
+  },
+  {
+   "text": "weight some xsd:decimal",
+   "printed": "weight some xsd:decimal",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:onProperty to:weight ;\n        owl:someValuesFrom xsd:decimal\n    ] .\n"
+  },
+  {
+   "text": "hasWheel exactly 2",
+   "printed": "hasWheel exactly 2",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:cardinality \"2\"^^xsd:nonNegativeInteger ;\n        owl:onProperty to:hasWheel\n    ] .\n"
+  },
+  {
+   "text": "hasWheel max 6 Wheel",
+   "printed": "hasWheel max 6 Wheel",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:maxQualifiedCardinality \"6\"^^xsd:nonNegativeInteger ;\n        owl:onClass to:Wheel ;\n        owl:onProperty to:hasWheel\n    ] .\n"
+  },
+  {
+   "text": "'has driver' some (hasWheel some Wheel)",
+   "printed": "hasDriver some (hasWheel some Wheel)",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:onProperty to:hasDriver ;\n        owl:someValuesFrom [\n            a owl:Restriction ;\n            owl:onProperty to:hasWheel ;\n            owl:someValuesFrom to:Wheel\n        ]\n    ] .\n"
+  },
+  {
+   "text": "not (hasDriver some Person)",
+   "printed": "not (hasDriver some Person)",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Class ;\n        owl:complementOf [\n            a owl:Restriction ;\n            owl:onProperty to:hasDriver ;\n            owl:someValuesFrom to:Person\n        ]\n    ] .\n"
+  },
+  {
+   "text": "not Vehicle",
+   "printed": "not Vehicle",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Class ;\n        owl:complementOf to:Vehicle\n    ] .\n"
+  },
+  {
+   "text": "drives Self",
+   "printed": "drives Self",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:hasSelf true ;\n        owl:onProperty to:drives\n    ] .\n"
+  },
+  {
+   "text": "weight value 4.5",
+   "printed": "weight value 4.5",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:hasValue 4.5 ;\n        owl:onProperty to:weight\n    ] .\n"
+  },
+  {
+   "text": "code value \"AB-1\"",
+   "printed": "code value \"AB-1\"",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:hasValue \"AB-1\" ;\n        owl:onProperty to:code\n    ] .\n"
+  },
+  {
+   "text": "code value \"Weg\"@nl",
+   "printed": "code value \"Weg\"@nl",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:hasValue \"Weg\"@nl ;\n        owl:onProperty to:code\n    ] .\n"
+  },
+  {
+   "text": "code value \"2026-12-06\"^^xsd:date",
+   "printed": "code value \"2026-12-06\"^^xsd:date",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:hasValue \"2026-12-06\"^^xsd:date ;\n        owl:onProperty to:code\n    ] .\n"
+  },
+  {
+   "text": "code some (xsd:integer or xsd:string)",
+   "printed": "code some (xsd:integer or xsd:string)",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:onProperty to:code ;\n        owl:someValuesFrom [\n            a <http://www.w3.org/2000/01/rdf-schema#Datatype> ;\n            owl:unionOf ( xsd:integer xsd:string )\n        ]\n    ] .\n"
+  },
+  {
+   "text": "code some {\"A\", \"B\"}",
+   "printed": "code some {\"A\", \"B\"}",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:onProperty to:code ;\n        owl:someValuesFrom [\n            a <http://www.w3.org/2000/01/rdf-schema#Datatype> ;\n            owl:oneOf ( \"A\" \"B\" )\n        ]\n    ] .\n"
+  },
+  {
+   "text": "hasDriver some owl:Thing",
+   "printed": "hasDriver some owl:Thing",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:onProperty to:hasDriver ;\n        owl:someValuesFrom owl:Thing\n    ] .\n"
+  },
+  {
+   "text": "Vehicle and hasWheel some Wheel and (Truck or Driver)",
+   "printed": "Vehicle and (hasWheel some Wheel) and (Truck or Driver)",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Class ;\n        owl:intersectionOf (\n            to:Vehicle\n            [\n                a owl:Restriction ;\n                owl:onProperty to:hasWheel ;\n                owl:someValuesFrom to:Wheel\n            ]\n            [\n                a owl:Class ;\n                owl:unionOf ( to:Truck to:Driver )\n            ]\n        )\n    ] .\n"
+  },
+  {
+   "text": "(Vehicle or Person) and not Truck",
+   "printed": "(Vehicle or Person) and not Truck",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Class ;\n        owl:intersectionOf (\n            [\n                a owl:Class ;\n                owl:unionOf ( to:Vehicle to:Person )\n            ]\n            [\n                a owl:Class ;\n                owl:complementOf to:Truck\n            ]\n        )\n    ] .\n"
+  },
+  {
+   "text": "to:Truck AND hasWheel MIN 4",
+   "printed": "Truck and (hasWheel min 4)",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Class ;\n        owl:intersectionOf (\n            to:Truck\n            [\n                a owl:Restriction ;\n                owl:minCardinality \"4\"^^xsd:nonNegativeInteger ;\n                owl:onProperty to:hasWheel\n            ]\n        )\n    ] .\n"
+  },
+  {
+   "text": "hasDriver some not Vehicle",
+   "printed": "hasDriver some not Vehicle",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:onProperty to:hasDriver ;\n        owl:someValuesFrom [\n            a owl:Class ;\n            owl:complementOf to:Vehicle\n        ]\n    ] .\n"
+  },
+  {
+   "text": "<https://example.org/t/ontology/Vehicle> and Person",
+   "printed": "Vehicle and Person",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Class ;\n        owl:intersectionOf ( to:Vehicle to:Person )\n    ] .\n"
+  }
+ ],
+ "errors": [
+  {
+   "text": "",
+   "error": "Write a class expression, such as: Vehicle and (hasWheel min 4 Wheel)."
+  },
+  {
+   "text": "Vehicle and",
+   "error": "The expression stops too early."
+  },
+  {
+   "text": "Vehicel",
+   "error": "There is no class or individual 'Vehicel'."
+  },
+  {
+   "text": "(Vehicle",
+   "error": "A closing bracket is missing."
+  },
+  {
+   "text": "hasWheel min Wheel",
+   "error": "Expected a number after 'min'."
+  },
+  {
+   "text": "Vehicle Wheel",
+   "error": "Unexpected 'Wheel'. Join parts with 'and' or 'or'."
+  },
+  {
+   "text": "hasWheel some",
+   "error": "The expression stops too early."
+  },
+  {
+   "text": "{road, rail",
+   "error": "A closing } is missing."
+  },
+  {
+   "text": "usesMode value",
+   "error": "A value is missing."
+  },
+  {
+   "text": "'Vehicle",
+   "error": "A closing ' is missing."
+  },
+  {
+   "text": "Vehicle & Person",
+   "error": "Unexpected '&'."
+  },
+  {
+   "text": "hasWheel value Vehicel",
+   "error": "There is no individual 'Vehicel'."
+  },
+  {
+   "text": "some Vehicle",
+   "error": "Expected a class, not 'some'."
+  }
+ ]
+}

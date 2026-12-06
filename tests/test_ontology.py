@@ -66,6 +66,7 @@ def test_classes_and_properties_get_their_own_files(model):
     (lambda c: add_property(c, "fleet", "weight", kind="object", range="number"), "is a datatype"),
     (lambda c: add_property(c, "fleet", "load", kind="datatype", range="Vehicle"), "is a class"),
     (lambda c: add_property(c, "fleet", "size", range="number", inverse_of="has driver"), "Only object properties"),
+    (lambda c: add_class(c, "fleet", "Bus", rules=["hasDriver some Persn"]), "In 'hasDriver some Persn': There is no class"),
 ])
 def test_mistakes_are_refused(model, call, message):
     with pytest.raises(OntologyError, match=message):
@@ -298,3 +299,23 @@ def test_value_patterns_match_the_shared_cases():
     cases = json.loads((Path(__file__).parent / "value-cases.json").read_text())["cases"]
     wrong = [(dt, v) for dt, v, ok in cases if fits(v, XSD[dt]) != ok]
     assert not wrong
+
+
+def test_rules_and_full_definitions_in_manchester_syntax(model):
+    """add-class --rule / --defined-as take the editor's text view; names are ids, 'names' or prefix:name."""
+    from termloom.expressions import read, to_text
+
+    root = model.root
+    assert main(["-C", str(root), "add-class", "--module", "fleet", "--label", "Driven truck", "--subclass-of", "Truck",
+                 "--definition", "A truck with a driver.",
+                 "--rule", "'has weight' some number", "--rule", "hasDriver exactly 1 Person",
+                 "--defined-as", "Truck and (hasDriver some Person)"]) == 0
+    g = Graph().parse(root / ONTO / "DrivenTruck.ttl")
+    s = URIRef(OT + "DrivenTruck")
+    short = lambda v: str(v).replace("http://www.w3.org/2001/XMLSchema#", "xsd:").rsplit("/", 1)[-1]  # noqa: E731
+    assert sorted(to_text(read(g, o), short) for o in g.objects(s, RDFS.subClassOf) if not isinstance(o, URIRef)) == [
+        "hasDriver exactly 1 Person", "hasWeight some xsd:decimal"]
+    assert [to_text(read(g, o), short) for o in g.objects(s, OWL.equivalentClass)] == ["Truck and (hasDriver some Person)"]
+    assert describe(g, g.value(s, OWL.equivalentClass), "en", short) == "Truck and (hasDriver: at least one Person)"
+    assert not issues(model)
+    assert main(["-C", str(root), "fmt", "--check"]) == 0

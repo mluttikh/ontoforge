@@ -93,7 +93,7 @@ def test_opening_and_saving_a_term_changes_nothing():
                        capture_output=True, text=True, check=True)
     result = json.loads(r.stdout)
     assert result["terms"] == 39
-    assert result["ontology"] == 22  # 18 classes and properties, 4 individuals
+    assert result["ontology"] == 23  # 19 classes and properties, 4 individuals
     assert "shapes/vocabulary.ttl" in payload["files"]  # the SHACL rules, which classes' checks edit
     assert result["differences"] == []
 
@@ -313,10 +313,11 @@ def test_saving_classes_written_by_hand_loses_nothing(config):
         expected.add((s, SKOS.definition, Literal("Changed in the editor.", lang="en")))
         assert isomorphic(changed, expected), subject
     kept = result["https://example.org/test/ontology/Lorry"]["kept"]
-    assert "is exactly: to:Vehicle and (has driver: at least 1)" in kept
     assert "see also: https://en.wikipedia.org/wiki/Truck" in kept
     lorry = result["https://example.org/test/ontology/Lorry"]
-    assert lorry["fixedRules"] == ["to:Vehicle or to:Person", "plate: XX-01"]  # read-only rules
+    assert lorry["defined"] == ["to:Vehicle and (hasDriver min 1)"]  # the full definition is edited in the builder
+    assert lorry["fixedRules"] == [] and sorted(lorry["rules"]) == [
+        "hasDriver some to:Person", 'plate value "XX-01"', "to:Vehicle or to:Person"]
     assert any(k.startswith("identified by: ") for k in kept)
     assert 'definition: "Another definition." (English)' in kept
     driver = result["https://example.org/test/ontology/hasDriver"]["kept"]

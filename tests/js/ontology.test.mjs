@@ -55,16 +55,58 @@ test("a class that models a term starts with its names, and is written with a ne
   assert.equal(O.describe(back.rules[0].orig.node), "has driver: exactly 1 Person");
 });
 
-test("rules the form can't edit are kept as they are, in words", () => {
+test("rules with nested expressions can be edited; unchanged, they are saved exactly as written", () => {
   const text = P + 'to:Car a owl:Class ; rdfs:label "Car"@en ; rdfs:isDefinedBy t:fleet ;\n  rdfs:subClassOf [ owl:onProperty to:hasDriver ; owl:allValuesFrom [ owl:complementOf to:Vehicle ] ] .\n';
   const V = new Vocabulary(settings, { ...files, "vocab/fleet/_ontology/Car.ttl": text });
   const O = new Ontology(V);
   const f = V.files.get("vocab/fleet/_ontology/Car.ttl");
   const form = O.toForm(ONS + "Car", f.triples, "fleet");
-  assert.equal(form.rules[0].fixed, "has driver: only (not Vehicle)");
+  const { orig, ...rule } = form.rules[0];
+  assert.deepEqual(rule, { prop: ONS + "hasDriver", how: "only", n: 1, value: { t: "not", item: ONS + "Vehicle" } });
+  assert.equal(O.expressionText(rule), "hasDriver only not Vehicle");
   form.definitions.en = "A small vehicle.";
-  const out = V.write(O.applyForm(f.triples, form), f.prefixes);
-  assert.match(out, /owl:complementOf to:Vehicle/);
+  let out = V.write(O.applyForm(f.triples, form), f.prefixes);
+  assert.match(out, /owl:allValuesFrom \[\n\s+owl:complementOf to:Vehicle\n\s+\]/, "no 'a owl:Class' added to an unchanged rule");
+  form.rules[0].value = ONS + "Person";
+  out = V.write(O.applyForm(f.triples, form), f.prefixes);
+  assert.match(out, /owl:allValuesFrom to:Person ;\n\s+owl:onProperty to:hasDriver/);
+});
+
+test("a full definition: written, read back, and kept exactly when unchanged", () => {
+  const { V, O } = setup();
+  const form = O.newForm("fleet", "class", { parent: ONS + "Vehicle" });
+  form.labels.en = "Driven vehicle";
+  form.defined.push(O.parseExpression("Vehicle and (hasDriver some Person)"));
+  assert.deepEqual(O.check(form, "DrivenVehicle").filter((p) => p.level === "error"), []);
+  const [change] = O.fileChanges(null, null, { ...form, iri: ONS + "DrivenVehicle" }, "DrivenVehicle");
+  assert.match(change.text, /owl:equivalentClass \[\n\s+a owl:Class ;\n\s+owl:intersectionOf \(\n?\s*to:Vehicle/);
+  V.setFile(change.path, change.text);
+  const back = O.toForm(ONS + "DrivenVehicle", V.files.get(change.path).triples, "fleet");
+  assert.equal(back.kept.length, 0);
+  assert.equal(O.expressionText(back.defined[0]), "Vehicle and (hasDriver some Person)");
+  assert.equal(V.write(O.applyForm(V.files.get(change.path).triples, back), V.files.get(change.path).prefixes), change.text);
+});
+
+test("names in the text view: identifiers, 'names', prefix:name; mistakes are explained", () => {
+  const { O } = setup();
+  assert.deepEqual(O.parseExpression("'has driver' some number"), { t: "restriction", prop: ONS + "hasDriver", inverse: false, how: "some", n: 1, value: XSD + "decimal" });
+  assert.equal(O.parseExpression("to:Vehicle"), ONS + "Vehicle");
+  assert.throws(() => O.parseExpression("Vehicel"), /There is no class or individual 'Vehicel'/);
+  assert.equal(O.manchesterName("http://example.com/a b"), "<http://example.com/a b>");
+  assert.equal(O.manchesterName(XSD + "decimal"), "xsd:decimal");
+});
+
+test("an incomplete expression is explained, and not saved", () => {
+  const { O } = setup();
+  const form = O.newForm("fleet", "class", { parent: ONS + "Vehicle" });
+  form.labels.en = "Odd";
+  form.defined.push({ t: "and", items: [ONS + "Vehicle", ""] });
+  form.rules.push({ prop: ONS + "hasDriver", how: "some", n: 1, value: { t: "or", items: [XSD + "decimal", ONS + "Person"] } });
+  const errors = O.check(form, "Odd").filter((p) => p.level === "error");
+  assert.deepEqual(errors.map((p) => [p.field, p.message]), [
+    ["rule-0", "has driver links to things, so its value can't be number."],
+    ["defined-0", "Choose a class, or remove the empty part."]]);
+  assert.ok(!O.formTriples({ ...form, iri: ONS + "Odd" }).some(([, p]) => p.v.endsWith("equivalentClass")));
 });
 
 test("the checks explain a class that can never have members", () => {

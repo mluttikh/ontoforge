@@ -82,7 +82,8 @@ Writes &lt;module&gt;/_ontology/&lt;Id&gt;.ttl. With --term the class models tha
 
 ```
 termloom add-class --module MODULE [--label LABEL] [--term TERM] [--id ID] [--definition \
-    DEFINITION] [--subclass-of SUBCLASS_OF] [--status {draft,approved,deprecated,withdrawn}]
+    DEFINITION] [--subclass-of SUBCLASS_OF] [--rule RULE] [--defined-as DEFINED_AS] [--status \
+    {draft,approved,deprecated,withdrawn}]
 ```
 
 | Argument | Meaning |
@@ -93,6 +94,8 @@ termloom add-class --module MODULE [--label LABEL] [--term TERM] [--id ID] [--de
 | `--id` `ID` | Identifier (default: made from the name, e.g. PalletJack) |
 | `--definition` `DEFINITION` | What every member of the class is. |
 | `--subclass-of` `SUBCLASS_OF` | A broader class: id, name, prefix:name or IRI. Can be given more than once. |
+| `--rule` `RULE` | What is true of every member, in Manchester syntax, e.g. 'hasDriver exactly 1 Person'. Can be given more than once. |
+| `--defined-as` `DEFINED_AS` | A full definition in Manchester syntax, e.g. "Vehicle and (hasDriver some Person)". Can be given more than once. |
 | `--status` `STATUS` | The class's status. One of: `draft`, `approved`, `deprecated`, `withdrawn`. Default: `draft`. |
 
 ## add-individual

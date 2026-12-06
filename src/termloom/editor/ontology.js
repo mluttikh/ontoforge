@@ -5,6 +5,7 @@
 
 import { NS, iri, lit, bnode, parse, termKey, compareStrings } from "./turtle.js";
 import { closureOf } from "./model.js";
+import { readExpression, writeExpression, expressionText, parseExpression, incomplete, restrictionsIn } from "./expressions.js";
 
 const RDF_TYPE = NS.rdf + "type";
 const RDF_FIRST = NS.rdf + "first";
@@ -135,7 +136,21 @@ export class Graph {
 
 const isNamed = (t) => t && t.t === "iri";
 const isTrue = (t) => t && t.t === "lit" && t.v === "true" && t.dt === BOOLEAN;
-const ruleKey = (r) => (r.fixed ? "fixed" : [r.prop, r.how, ["some", "only"].includes(r.how) ? "" : Number(r.n), r.value].join(" "));
+/** An expression without what the form keeps beside it, so that an unchanged one compares equal. */
+const canon = (x) => {
+  if (!x || typeof x === "string") return x || "";
+  const t = x.t || "restriction";
+  if (t === "fixed") return { t, key: termKey(x.node) };
+  if (t === "and" || t === "or" || t === "oneOf") return { t, items: x.items.map(canon) };
+  if (t === "not") return { t, item: canon(x.item) };
+  return { t, prop: x.prop || "", inverse: !!x.inverse, how: x.how, n: ["min", "max", "exactly"].includes(x.how) ? Number(x.n) : 0,
+    value: x.how === "value" ? x.value || "" : x.how === "self" ? "" : canon(x.value) };
+};
+const ruleKey = (r) => (r.fixed ? "fixed" : JSON.stringify(canon(r)));
+const KEYWORD_NAMES = new Set(["and", "or", "not", "some", "only", "value", "min", "max", "exactly", "self", "inverse"]);
+const COUNT_HOWS = ["min", "max", "exactly"];
+/** The named classes and datatypes an expression is made of (not those inside a nested rule). */
+const namedIn = (x) => (!x ? [] : typeof x === "string" ? [x] : x.t === "and" || x.t === "or" ? x.items.flatMap(namedIn) : x.t === "not" ? namedIn(x.item) : []);
 const int = (t) => (t && t.t === "lit" && /^\d+$/.test(t.v) ? Number(t.v) : null);
 
 export class Ontology {
@@ -316,7 +331,7 @@ export class Ontology {
     }
     const inverse = g.value(node, OWL("inverseOf"));
     if (inverse) return `the other direction of ${sub(inverse)}`;
-    const c = g.value(node, OWL("complementOf"));
+    const c = g.value(node, OWL("complementOf")) || g.value(node, OWL("datatypeComplementOf"));
     if (c) return `not ${sub(c)}`;
     const one = g.value(node, OWL("oneOf"));
     if (one) return "one of " + g.list(one).map((m) => (m.t === "iri" ? name(m.v) : m.v)).join(", ");
@@ -329,6 +344,7 @@ export class Ontology {
     if ((x = g.value(node, OWL("someValuesFrom")))) return `${p}: at least one ${sub(x)}`;
     if ((x = g.value(node, OWL("allValuesFrom")))) return `${p}: only ${sub(x)}`;
     if ((x = g.value(node, OWL("hasValue")))) return `${p}: ${x.t === "iri" ? name(x.v) : x.v}`;
+    if (g.value(node, OWL("hasSelf"))) return `${p}: itself`;
     for (const [preds, w] of [[["minCardinality", "minQualifiedCardinality"], "at least"], [["maxCardinality", "maxQualifiedCardinality"], "at most"], [["cardinality", "qualifiedCardinality"], "exactly"]]) {
       for (const q of preds) {
         const n = g.value(node, OWL(q));
@@ -373,7 +389,9 @@ export class Ontology {
       moduleLink: g.objects(s, MODULE_LINK).some((o) => o.v === this.s.baseIri + moduleId),
       labels, otherNames, definitions: texts(SKOS("definition"))[0], comments: texts(COMMENT)[0],
       status, deprecated: g.objects(s, DEPRECATED).some(isTrue), replacedBy: one(REPLACED_BY), term: one(CONCEPT_LINK),
-      superclasses: named(RDFS("subClassOf")).sort(compareStrings), equivalent: named(OWL("equivalentClass")), disjoint: named(OWL("disjointWith")),
+      superclasses: named(RDFS("subClassOf")).sort(compareStrings), equivalent: named(OWL("equivalentClass")),
+      defined: kind === "class" ? g.objects(s, OWL("equivalentClass")).filter((o) => o.t === "bnode").map((b) => this.expressionOf(g, b)) : [],
+      disjoint: named(OWL("disjointWith")),
       domain: named(RDFS("domain")), range: one(RDFS("range")), superproperties: named(RDFS("subPropertyOf")), inverse: one(OWL("inverseOf")),
       characteristics: Object.fromEntries(Object.entries(CHARACTERISTICS).map(([k, c]) => [k, types.includes(c.type) && c.kinds.includes(kind)])),
       rules: kind === "class" ? g.objects(s, RDFS("subClassOf")).filter((o) => o.t === "bnode").map((b) => this.ruleOf(g, b)) : [],
@@ -405,8 +423,9 @@ export class Ontology {
     return `${pred}: ${obj}`;
   }
 
-  /** A rule as the form edits it: { prop, how: some|only|exactly|min|max, n, value }, or { fixed: words, node }
-   * for an expression the form can't edit, which is kept as it is. */
+  /** A rule as the form edits it: a restriction { prop, how, n, value } (with inverse: true for the other
+   * direction), any other expression ({ t: "and", items }, ...), or { fixed: words } for one the form can't
+   * edit, which is kept as it is. Every rule remembers its statements, to save it unchanged as it was. */
   ruleOf(g, b) {
     const r = this.readRule(g, b);
     // Saved unchanged, a rule keeps its exact statements (with or without "a owl:Restriction", ...).
@@ -415,26 +434,65 @@ export class Ontology {
   }
 
   readRule(g, b) {
-    const prop = g.value(b, OWL("onProperty"));
-    const words = this.describe(b, (v) => this.name(v), g);
-    const keep = { fixed: words };
-    if (!isNamed(prop)) return keep;
-    const preds = g.triples.filter(([s]) => termKey(s) === termKey(b)).map(([, p]) => p.v).filter((p) => p !== RDF_TYPE && p !== OWL("onProperty"));
-    const one = (p, how, n = 1) => {
-      const x = g.value(b, p);
-      return x && isNamed(x) && preds.length === 1 ? { prop: prop.v, how, n, value: x.v } : null;
-    };
-    const r = one(OWL("someValuesFrom"), "some") || one(OWL("allValuesFrom"), "only");
-    if (r) return r;
-    for (const [q, how] of [["qualifiedCardinality", "exactly"], ["minQualifiedCardinality", "min"], ["maxQualifiedCardinality", "max"],
-      ["cardinality", "exactly"], ["minCardinality", "min"], ["maxCardinality", "max"]]) {
-      const n = int(g.value(b, OWL(q)));
-      if (n === null) continue;
-      const on = g.value(b, OWL("onClass")) || g.value(b, OWL("onDataRange"));
-      const expected = q.includes("Qualified") || q === "qualifiedCardinality" ? 2 : 1;
-      if (preds.length === expected && (!on || isNamed(on))) return { prop: prop.v, how, n, value: on ? on.v : "" };
+    const x = readExpression(g, b);
+    if (x === null || typeof x === "string") return { fixed: this.describe(b, (v) => this.name(v), g) };
+    if (x.t !== "restriction") return x;
+    const { prop, how, n, value, inverse } = x;
+    return inverse ? { prop, inverse, how, n, value } : { prop, how, n, value };
+  }
+
+  /** A full definition (an owl:equivalentClass expression), as the builder edits it. */
+  expressionOf(g, b) {
+    const x = readExpression(g, b) || { t: "fixed", node: b, triples: closureOf(g.triples, b), words: this.describe(b, (v) => this.name(v), g) };
+    x.orig = { node: b, triples: closureOf(g.triples, b), key: JSON.stringify(canon(x)) };
+    return x;
+  }
+
+  /** Is `x` (a rule or a definition) unchanged since it was read? Then it is saved exactly as it was. */
+  unchanged(x) {
+    return !!x.orig && (x.fixed || x.t === "fixed" || x.orig.key === (x.t && x.t !== "restriction" ? JSON.stringify(canon(x)) : ruleKey(x)));
+  }
+
+  // -- Manchester syntax: names for the text view of an expression -----------------------------------------
+
+  /** How an IRI is written in Manchester syntax: its identifier, prefix:name, or <IRI>. */
+  manchesterName(v) {
+    if (!v) return "…"; // a part not chosen yet
+    const plain = (t) => /^[A-Za-z_][\w.-]*$/.test(t) && !KEYWORD_NAMES.has(t.toLowerCase()) && t !== "true" && t !== "false";
+    const item = this.items.get(v);
+    if (item && plain(item.id)) return item.id;
+    const fit = Object.entries(this.s.prefixes).filter(([, ns]) => v.startsWith(ns) && v.length > ns.length).sort((a, b) => b[1].length - a[1].length)[0];
+    if (fit && /^[A-Za-z_][\w.-]*$/.test(fit[0]) && /^[\w.-]+$/.test(v.slice(fit[1].length))) return `${fit[0]}:${v.slice(fit[1].length)}`;
+    return `<${v}>`;
+  }
+
+  /** The IRI for a name in Manchester syntax: an identifier, prefix:name, IRI, or 'a name' of `kind`
+   * (property, class, individual or datatype); null if there is none. */
+  manchesterIri(text, kind) {
+    const full = this.expand(text);
+    if (full) return full;
+    const fits = (i) => (kind === "property" ? !["class", "individual"].includes(i.kind) : kind === "individual" ? i.kind === "individual" : i.kind === "class");
+    const items = [...this.items.values()].filter(fits);
+    const byId = items.find((i) => i.id === text);
+    if (byId) return byId.iri;
+    const q = text.trim().toLowerCase();
+    if (kind === "class" || kind === "datatype") {
+      const dt = (this.s.datatypeChoices || []).find(([, n]) => n.toLowerCase() === q);
+      if (dt) return dt[0];
+      if (kind === "datatype") return null;
     }
-    return keep;
+    const named = items.filter((i) => Object.values(i.labels).some((l) => l.trim().toLowerCase() === q));
+    return named.length === 1 ? named[0].iri : null;
+  }
+
+  /** Text of an expression in Manchester syntax; null if part of it is kept as written. */
+  expressionText(x) {
+    return expressionText(x, (v) => this.manchesterName(v));
+  }
+
+  /** Manchester syntax to an expression; throws an ExpressionError with a message for people. */
+  parseExpression(text) {
+    return parseExpression(text, (t, kind) => this.manchesterIri(t, kind));
   }
 
   newForm(moduleId, kind, { parent = "", term = "", domain = "", type = "" } = {}) {
@@ -442,7 +500,7 @@ export class Ontology {
       iri: "", isNew: true, kind, typeIri: kind === "class" ? OWL("Class") : kind === "individual" ? NAMED_INDIVIDUAL : KIND_TYPE[kind], module: moduleId, labelPredicate: RDFS("label"),
       types: type ? [type] : [], declared: true, values: [],
       labels: {}, otherNames: {}, definitions: {}, comments: {}, status: "draft", deprecated: false, replacedBy: "", term: "",
-      superclasses: parent ? [parent] : [], equivalent: [], disjoint: [], domain: domain ? [domain] : [], range: "", superproperties: [], inverse: "",
+      superclasses: parent ? [parent] : [], equivalent: [], defined: [], disjoint: [], domain: domain ? [domain] : [], range: "", superproperties: [], inverse: "",
       characteristics: Object.fromEntries(Object.keys(CHARACTERISTICS).map((k) => [k, false])), rules: [], kept: [],
     };
     const t = term && this.V.terms.get(term);
@@ -493,31 +551,21 @@ export class Ontology {
       for (const c of form.superclasses) add(RDFS("subClassOf"), iri(c));
       for (const c of form.equivalent || []) add(OWL("equivalentClass"), iri(c));
       for (const c of form.disjoint) add(OWL("disjointWith"), iri(c));
+      const isDt = (v) => this.isDatatype(v);
+      for (const d of form.defined || []) {
+        if (this.unchanged(d)) { // kept exactly as it was
+          out.push(...d.orig.triples);
+          add(OWL("equivalentClass"), d.orig.node);
+        } else if (!incomplete(d)) add(OWL("equivalentClass"), writeExpression(d, out, isDt));
+      }
       for (const r of form.rules) {
-        if (r.fixed || (r.orig && r.orig.key === ruleKey(r))) { // kept as it was
+        if (this.unchanged(r)) { // kept as it was
           out.push(...r.orig.triples);
           add(RDFS("subClassOf"), r.orig.node);
           continue;
         }
-        if (!r.prop || !r.how) continue;
-        const b = bnode();
-        add(RDFS("subClassOf"), b);
-        const put = (p, o) => out.push([b, iri(p), o]);
-        put(RDF_TYPE, iri(OWL("Restriction")));
-        put(OWL("onProperty"), iri(r.prop));
-        const datatype = r.value && this.isDatatype(r.value);
-        if (r.how === "some" || r.how === "only") {
-          put(OWL(r.how === "some" ? "someValuesFrom" : "allValuesFrom"), iri(r.value || OWL("Thing")));
-        } else {
-          const q = { exactly: "ualifiedCardinality", min: "inQualifiedCardinality", max: "axQualifiedCardinality" }[r.how];
-          const n = lit(String(Math.max(0, Math.floor(Number(r.n) || 0))), "", NS.xsd + "nonNegativeInteger");
-          if (r.value) {
-            put(OWL(r.how === "exactly" ? "q" + q : "m" + q), n);
-            put(OWL(datatype ? "onDataRange" : "onClass"), iri(r.value));
-          } else {
-            put(OWL({ exactly: "cardinality", min: "minCardinality", max: "maxCardinality" }[r.how]), n);
-          }
-        }
+        if (r.fixed || incomplete(r)) continue;
+        add(RDFS("subClassOf"), writeExpression(r, out, isDt));
       }
     } else if (form.kind === "individual") {
       for (const x of form.values || []) if (x.prop && x.o && (x.o.t !== "lit" || x.o.v !== "")) add(x.prop, x.o);
@@ -589,14 +637,22 @@ export class Ontology {
       else if (this.ancestors(self, form.superclasses).has(self)) err("superclasses", "This would make a loop: the class would be a kind of itself.");
       for (const v of [...form.superclasses, ...form.disjoint]) if (unknown(v)) err("superclasses", `Unknown class: ${v}`);
       if (form.disjoint.includes(self)) err("disjoint", "A class can't be declared never to overlap with itself.");
-      for (const [k, r] of form.rules.entries()) {
-        if (r.fixed) continue;
-        if (!r.prop) { err(`rule-${k}`, "Choose a property for this rule, or remove the rule."); continue; }
-        if (["exactly", "min", "max"].includes(r.how) && !(Number(r.n) >= 0)) err(`rule-${k}`, "Give a number of 0 or more.");
-        const kind = this.items.get(r.prop)?.kind;
-        if (r.value && kind === "object" && this.isDatatype(r.value)) err(`rule-${k}`, `${this.name(r.prop)} links to things, so its value can't be ${this.name(r.value)}.`);
-        if (r.value && kind === "datatype" && !this.isDatatype(r.value)) err(`rule-${k}`, `${this.name(r.prop)} holds a value, so its value can't be the class ${this.name(r.value)}.`);
+      const parts = [...form.rules.map((r, k) => [`rule-${k}`, r]), ...(form.defined || []).map((d, k) => [`defined-${k}`, d])];
+      for (const [field, x] of parts) {
+        if (x.fixed || x.t === "fixed") continue;
+        const missing = incomplete(x);
+        if (missing) { err(field, missing); continue; }
+        for (const r of restrictionsIn(x)) {
+          const kind = this.items.get(r.prop)?.kind;
+          const v = (r.how === "some" || r.how === "only" || COUNT_HOWS.includes(r.how)) ? namedIn(r.value) : [];
+          const dt = v.find((x) => this.isDatatype(x)), cls = v.find((x) => !this.isDatatype(x));
+          if (dt && kind === "object") err(field, `${this.name(r.prop)} links to things, so its value can't be ${this.name(dt)}.`);
+          else if (cls && kind === "datatype") err(field, `${this.name(r.prop)} holds a value, so its value can't be the class ${this.name(cls)}.`);
+          else if (dt && cls) err(field, `${this.name(r.prop)} can't have a value that is either a class or a kind of value: choose one.`);
+          if (r.how === "self" && kind === "datatype") err(field, `${this.name(r.prop)} holds a value, so it can't link a thing to itself.`);
+        }
       }
+      for (const [k, d] of (form.defined || []).entries()) if (d === self) err(`defined-${k}`, "A class is always the same as itself; remove this definition.");
     } else {
       for (const v of form.domain) if (unknown(v)) err("domain", `Unknown class: ${v}`);
       if (form.range && form.kind === "object" && this.isDatatype(form.range)) err("range", "A relationship links things: choose a class as its value, or make it a value property.");

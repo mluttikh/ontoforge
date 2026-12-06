@@ -7,6 +7,14 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Added
 
+- **A class-expression builder.** Rules and the new *Full definition* on a class's form are built from
+  rows (property · how many · what) inside groups of *all of*, *any of* and *not*, with a sentence
+  that says what they mean. *As text* shows and edits the same in Manchester syntax, with names
+  suggested as you type. Rules now cover nested expressions, *is* (one particular value), *itself*,
+  *one of these individuals* and the other direction of a property; rules that the editor used to
+  keep read-only, such as "only things that are not a truck", can now be edited. `termloom add-class`
+  takes `--rule` and `--defined-as` in the same syntax. See [Add rules](guides/engineers/ontology.md#add-rules)
+  and [Full definitions](guides/engineers/ontology.md#full-definitions).
 - **Releases.** `termloom release prepare 1.2.0` sets `version` in `ontology.yaml` and writes the
   release notes in sentences to `CHANGELOG.md` (what is new, changed and removed since the last
   release), as a change for a pull request. When it is merged, the new **Release** workflow creates the

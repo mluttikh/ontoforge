@@ -117,6 +117,30 @@ body.ed { min-height: 100vh; display: flex; flex-direction: column; }
 .ed-form .ed-rule .ed-count-input { width: 4.5em; flex: 0 0 4.5em; }
 .ed-count-input[hidden] { display: none; }
 .ed-rule [aria-invalid], .ed-rule:has([aria-invalid]) { border-color: var(--danger, #b42318); }
+/* the class-expression builder: groups (all of / any of / not) and rules, or the same as text */
+.ed-expr { border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: grid; gap: 6px; }
+.ed-expr:has([aria-invalid]) { border-color: var(--danger, #b42318); }
+.ed-expr > .ed-expr-body > .ed-rule { border: 0; padding: 0; }
+.ed-expr-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px; }
+.ed-expr-words { margin: 0; }
+.ed-expr-actions { display: inline-flex; gap: 10px; }
+.ed-expr-class { display: flex; align-items: center; gap: 6px; flex: 1.3 1 220px; min-width: 180px; }
+.ed-expr-class > .ed-rule-value { flex: 1 1 auto; }
+.ed-form select.ed-expr-combine { max-width: 7.5em; }
+.ed-form select.ed-expr-combine, .ed-form .ed-expr-head select { width: auto; flex: 0 0 auto; padding: 5px 6px; font: inherit; font-size: 0.88rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--muted, inherit); }
+.ed-expr-group { display: grid; gap: 6px; padding: 6px 8px 8px 10px; border-left: 3px solid var(--accent, #3b6); border-radius: 4px; background: color-mix(in srgb, var(--accent-soft, #eef) 45%, transparent); flex: 1 1 100%; }
+.ed-expr-group.not { border-left-color: var(--danger, #b42318); }
+.ed-expr-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ed-expr-add { display: inline-flex; gap: 10px; }
+.ed-expr-item { display: flex; align-items: flex-start; gap: 6px; }
+.ed-expr-item > :first-child { flex: 1 1 auto; }
+.ed-expr-item > .ed-rule { border-style: dashed; }
+.ed-expr-nested { flex: 1 1 100%; }
+.ed-expr-textwrap { position: relative; }
+.ed-expr-text { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.92rem; }
+.ed-expr-error { margin: 4px 0 0; color: var(--danger, #b42318); font-size: 0.9rem; }
+.ed-expr-error:empty { display: none; }
+.ed-tag { font-size: 0.8rem; padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); }
 /* Checks on data (SHACL): a rule-like row, with "More" below it. */
 .ed-checklist { display: grid; gap: 8px; margin: 8px 0 10px; }
 .ed-check-row { border: 1px solid var(--line); border-radius: 8px; }

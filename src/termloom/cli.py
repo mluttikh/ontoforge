@@ -63,7 +63,8 @@ def cmd_add_class(args) -> int:
 
     cfg = _config(args)
     path = add_class(cfg, args.module, args.label or "", id=args.id or "", definition=args.definition or "",
-                     subclass_of=args.subclass_of or [], term=args.term or "", status=args.status)
+                     subclass_of=args.subclass_of or [], term=args.term or "", status=args.status,
+                     rules=args.rule or [], defined_as=args.defined_as or [])
     print(f"Added {path.relative_to(cfg.root)}")
     return 0
 
@@ -899,6 +900,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--id", help="identifier (default: made from the name, e.g. PalletJack)")
     s.add_argument("--definition", help="what every member of the class is")
     s.add_argument("--subclass-of", action="append", help="a broader class: id, name, prefix:name or IRI")
+    s.add_argument("--rule", action="append", help="what is true of every member, in Manchester syntax, "
+                   "e.g. 'hasDriver exactly 1 Person'")
+    s.add_argument("--defined-as", action="append", help="a full definition in Manchester syntax, "
+                   "e.g. \"Vehicle and (hasDriver some Person)\"")
     s.add_argument("--status", default="draft", choices=["draft", "approved", "deprecated", "withdrawn"],
                    help="the class's status")
     s.set_defaults(func=cmd_add_class)

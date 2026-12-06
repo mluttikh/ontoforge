@@ -1,0 +1,27 @@
+@prefix acme: <https://example.org/acme/def/> .
+@prefix acmeid: <https://example.org/acme/id/> .
+@prefix acmeo: <https://example.org/acme/def/ontology/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix admsstatus: <http://purl.org/adms/status/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+acmeo:RoadShipment
+    a owl:Class ;
+    rdfs:label "Road shipment"@en ;
+    skos:definition "A shipment that travels by road, such as by truck."@en ;
+    rdfs:subClassOf acmeo:Shipment ;
+    adms:status admsstatus:UnderDevelopment ;
+    owl:equivalentClass [
+        a owl:Class ;
+        owl:intersectionOf (
+            acmeo:Shipment
+            [
+                a owl:Restriction ;
+                owl:hasValue acmeid:road ;
+                owl:onProperty acmeo:usesTransportMode
+            ]
+        )
+    ] ;
+    rdfs:isDefinedBy acme:shipping .

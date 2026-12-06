@@ -62,23 +62,53 @@ See [`add-class`](../../reference/commands.md#add-class) and
 ## Add rules
 
 Rules (OWL restrictions) say what every member of a class has, for example that every roasted bean has
-exactly one roast date. The easiest way to add them is the [editor](../stewards/editor.md#classes-and-properties)
-(`termloom edit`), one line per rule. You can also write them in the class's file, or in Protégé
-(below). In `vocab/beans/_ontology/RoastedBean.ttl`:
+exactly one roast date. The easiest way to add them is the [editor](../stewards/editor.md#rules-and-full-definitions)
+(`termloom edit`). Each rule is a line: a property, how many, and what. You can also give them to
+`add-class` in the Manchester syntax that Protégé uses:
 
-```turtle
-rsto:RoastedBean
-    a owl:Class ;
-    rdfs:subClassOf rsto:CoffeeBean,
-        [ a owl:Restriction ;
-          owl:onProperty rsto:roastDate ;
-          owl:cardinality "1"^^xsd:nonNegativeInteger ] ;
-    ...
+<!-- test -->
+```bash
+termloom add-class --module beans --label "Single-origin bean" --subclass-of "Roasted bean" \
+    --definition "Roasted beans that were all grown in one region." \
+    --rule "'grown in' exactly 1 'Growing region'"
 ```
 
-Run `termloom fmt` afterwards. The website and the pull-request summary put rules in words: *roast
-date: exactly 1*. Axioms about several classes at once, such as `owl:AllDisjointClasses`, go in the
-module's `_ontology.ttl`.
+Write names as identifiers (`grownIn`), as names in single quotes (`'grown in'`), as `prefix:name`, or
+as a full IRI in `<…>`. Kinds of value are words or `xsd:` datatypes: `'roast date' some date`.
+
+| Manchester syntax | In words | What it says |
+|---|---|---|
+| `grownIn some Region` | grown in: at least one Region | at least one value that is a Region |
+| `grownIn only Region` | grown in: only Region | every value is a Region (there may be none) |
+| `grownIn exactly 1 Region` | grown in: exactly 1 Region | also `min` (at least) and `max` (at most) |
+| `roastLevel value dark-roast` | roast level: Dark roast | this one individual, or a value such as `"dark"` |
+| `knows Self` | knows: itself | linked to itself |
+| `inverse grownIn some Bean` | (inverse of grown in): at least one Bean | the other direction: a bean is grown in it |
+| `A and B`, `A or B`, `not A` | A and B, ... | all of, any of, not; with brackets |
+| `{dark-roast, light-roast}` | one of Dark roast, Light roast | exactly these individuals |
+
+Rules can be written in the class's file too, or in Protégé (below). Run `termloom fmt` afterwards.
+The website and the pull-request summary put rules in words: *grown in: exactly 1 Growing region*.
+Axioms about several classes at once, such as `owl:AllDisjointClasses`, go in the module's
+`_ontology.ttl`.
+
+## Full definitions
+
+A rule says what is true of every member. A **full definition** says what makes something a member,
+and nothing else: a single-origin bean *is* a roasted bean grown in exactly one region. It is an
+`owl:equivalentClass` with a class expression. A reasoner then knows that every roasted bean grown in
+exactly one region is a single-origin bean, even if nobody said so.
+
+<!-- test -->
+```bash
+termloom add-class --module beans --label "Region-labelled bean" \
+    --definition "Coffee beans whose region of growth is known." \
+    --defined-as "'Coffee bean' and ('grown in' some 'Growing region')"
+termloom validate
+```
+
+In the editor, **Full definition** on a class's form builds one with the same rows and groups as rules.
+Use full definitions with care: anything that fits is counted as a member, also by accident.
 
 ## Add individuals
 

@@ -180,7 +180,7 @@ def describe(g: Graph, node, lang: str, name=None) -> str:
         items = g.value(node, p)
         if items is not None:
             return joiner.join(sub(m) for m in _members(g, items))
-    if (c := g.value(node, OWL.complementOf)) is not None:
+    if (c := g.value(node, OWL.complementOf) or g.value(node, OWL.datatypeComplementOf)) is not None:
         return f"not {sub(c)}"
     if (items := g.value(node, OWL.oneOf)) is not None:
         return "one of " + ", ".join(name(m) if isinstance(m, URIRef) else str(m) for m in _members(g, items))
@@ -196,6 +196,8 @@ def describe(g: Graph, node, lang: str, name=None) -> str:
         return f"{p}: only {sub(c)}"
     if (v := g.value(node, OWL.hasValue)) is not None:
         return f"{p}: {name(v) if isinstance(v, URIRef) else v}"
+    if g.value(node, OWL.hasSelf) is not None:
+        return f"{p}: itself"
     for preds, words in (((OWL.minCardinality, OWL.minQualifiedCardinality), "at least"),
                          ((OWL.maxCardinality, OWL.maxQualifiedCardinality), "at most"),
                          ((OWL.cardinality, OWL.qualifiedCardinality), "exactly")):
@@ -241,7 +243,7 @@ class _Refs:
             return iri
         lang = self.config.default_language
         for c in candidates:
-            if local_id(self.config, c) == ref.strip():
+            if individual_id(self.config, c) == ref.strip():
                 return c
         matches = [c for c in candidates if label(self.data, c, lang).casefold() == ref.strip().casefold()]
         if len(matches) == 1:
@@ -254,6 +256,31 @@ class _Refs:
 
     def prop(self, ref: str) -> URIRef:
         return self._named(properties(self.config, self.data), ref, "property")
+
+    def individual(self, ref: str) -> URIRef:
+        return self._named(individuals(self.config, self.data), ref, "individual")
+
+    def expression(self, text: str):
+        """A class expression in Manchester syntax ('hasDriver some Person'), with names as ids, names in
+        'quotes', prefix:name or <IRI>."""
+        from .expressions import ExpressionError, parse
+
+        def resolve(name: str, kind: str):
+            try:
+                if kind == "property":
+                    return str(self.prop(name))
+                if kind == "individual":
+                    return str(self.individual(name))
+                if name.strip().lower() in DATATYPES:
+                    return str(DATATYPES[name.strip().lower()])
+                return None if kind == "datatype" else str(self.cls(name))
+            except OntologyError:
+                return None
+
+        try:
+            return parse(text, resolve)
+        except ExpressionError as e:
+            raise OntologyError(f"In '{text}': {e}") from e
 
     def range(self, ref: str):
         """A datatype in words ('number', 'date'), xsd:..., or a class."""
@@ -312,9 +339,12 @@ def _write(config: Config, g: Graph, path):
 
 
 def add_class(config: Config, module_id: str, name: str = "", *, id: str = "", definition: str = "",
-              subclass_of: list[str] | None = None, term: str = "", status: str = "draft"):
+              subclass_of: list[str] | None = None, term: str = "", status: str = "draft",
+              rules: list[str] | None = None, defined_as: list[str] | None = None):
     """Add a class in its own file. With `term`, the class models that term: it gets the term's names
-    and definitions (in every language) unless given, and links to it with dcterms:subject."""
+    and definitions (in every language) unless given, and links to it with dcterms:subject. `rules` (what
+    is true of every member) and `defined_as` (a full definition) are class expressions in Manchester
+    syntax, such as 'hasDriver exactly 1 Person'."""
     from .project import load_project
 
     module = config.module(module_id)
@@ -341,6 +371,13 @@ def add_class(config: Config, module_id: str, name: str = "", *, id: str = "", d
                 g.add((s, RDFS.label, o))
     for ref in subclass_of or []:
         g.add((s, RDFS.subClassOf, refs.cls(ref)))
+    from .expressions import is_datatype_iri, write as write_expression
+
+    is_dt = lambda v: is_datatype_iri(data, v)  # noqa: E731
+    for text in rules or []:
+        g.add((s, RDFS.subClassOf, write_expression(g, refs.expression(text), is_dt)))
+    for text in defined_as or []:
+        g.add((s, OWL.equivalentClass, write_expression(g, refs.expression(text), is_dt)))
     return _write(config, g, path)
 
 

@@ -71,10 +71,8 @@ If your project has an [ontology](../engineers/ontology.md), **Ontology** at the
 shows the module's classes as a tree and its properties as a list. They have forms like terms:
 
 - **A class**: its name and definition, the term it models, what it is a kind of, which classes it
-  never overlaps with, and its rules. A rule is one line: a property, *at least one*, *only*,
-  *exactly*, *at least* or *at most* (with a number), and a class or a kind of value. Rules of
-  broader classes are listed below, because they apply too. Rules the form can't show, such as
-  "only things that are not a truck", are shown in words and kept as they are.
+  never overlaps with, a full definition, and its rules (see [below](#rules-and-full-definitions)).
+  Rules of broader classes are listed below the class's own, because they apply too.
 - **A property**: a *relationship* (it links to things of a class) or a *value* (text, a number, a
   date, ...), which classes it is used for, and its characteristics: *at most one value*,
   *identifies*, *passes along* (transitive), *both ways* (symmetric) and *never both ways*.
@@ -107,6 +105,24 @@ for example: *This class can never have members: has shipper must have at least 
 most 1.* It also tells you when your change makes another class impossible, such as a narrower
 class that inherits a rule. These checks are the same as in `termloom validate` (rule
 `unsatisfiable-class`); a full OWL reasoner finds more.
+
+### Rules and full definitions
+
+A **rule** says what is true of every member of the class. It is a line: a property, how many
+(*at least one*, *only*, *exactly*, *at least*, *at most*, *is* for one particular value, *itself*),
+and what: a class, a kind of value, or an individual. A **full definition** says what makes something
+a member, and nothing else, such as "Shipment and uses transport mode: Road" for a road shipment.
+
+**Combine…** next to a class turns it into a group: *all of* (this and that), *any of* (this or
+that), *not*, *one of these individuals*, or a rule about a property. Groups can hold classes, rules
+and other groups, so the value of a rule can be "Shipper or Consignee". Below each rule, *Means:* says
+in a sentence what it says.
+
+**As text** shows the same rule in Manchester syntax, as in Protégé, such as
+`hasShipper some (Shipper or Consignee)`. Type in it: names are suggested as you type (Tab or Enter
+picks one), and a mistake is explained when you pause. **In words** goes back to the rows. Both edit the
+same rule. Rules and definitions you don't change are saved exactly as they were written; parts the
+editor has no rows for, such as datatype facets, are shown in words and kept as they are.
 
 ### The graph
 

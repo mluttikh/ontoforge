@@ -6,6 +6,7 @@
 import { Vocabulary, LINK_KINDS, slugify } from "./model.js";
 import { Ontology, KIND_NAMES, CHARACTERISTICS, classId, propertyId, classIndex } from "./ontology.js";
 import { NS } from "./turtle.js";
+import { expressionWords, ExpressionError } from "./expressions.js";
 import { Shapes, SEVERITIES } from "./shapes.js";
 import { LocalBackend, GitHubBackend, ConflictError, blobSha } from "./backends.js";
 import { exportSheet, columnHelp, writeXlsx, toCsv, readTable, planImport, sentence } from "./sheet.js";
@@ -1593,7 +1594,7 @@ function openPalette() {
 const HOW = { some: "at least one", only: "only", exactly: "exactly", min: "at least", max: "at most" };
 const KIND_HINT = { object: "Links one thing to another, such as a shipment to its carrier.", datatype: "Holds a value, such as a weight, a date or a code." };
 const FIELD_WORDS = { labels: "name", otherNames: "other names", definitions: "definition", comments: "comment", superclasses: "broader classes",
-  equivalent: "equivalent classes", disjoint: "classes it never overlaps with", rules: "rules", status: "status", replacedBy: "replacement",
+  equivalent: "equivalent classes", defined: "full definition", disjoint: "classes it never overlaps with", rules: "rules", status: "status", replacedBy: "replacement",
   term: "term", domain: "used for", range: "value", superproperties: "broader properties", inverse: "other direction",
   characteristics: "characteristics", kind: "kind", kept: "other statements", types: "classes", values: "values", checks: "checks on data" };
 
@@ -1832,18 +1833,28 @@ function renderItemForm() {
     sections.push(...individualSections(form, ro, moduleField, field));
   } else if (isClass) {
     const rulesBox = h("div", { class: "ed-rules", dataset: { field: "rules" } });
-    const drawRules = () => rulesBox.replaceChildren(...form.rules.map((r, k) => ruleRow(r, k, ro, () => { form.rules.splice(k, 1); drawRules(); markDirty(); })));
+    const drawRules = () => rulesBox.replaceChildren(...form.rules.map((r, k) => expressionBox(form.rules, k, { ro, field: `rule-${k}`,
+      remove: () => { form.rules.splice(k, 1); drawRules(); markDirty(); } })));
     drawRules();
+    const definedBox = h("div", { class: "ed-rules", dataset: { field: "defined" } });
+    const drawDefined = () => definedBox.replaceChildren(...form.defined.map((d, k) => expressionBox(form.defined, k, { ro, field: `defined-${k}`, what: "definition",
+      remove: () => { form.defined.splice(k, 1); drawDefined(); markDirty(); } })));
+    drawDefined();
     const inherited = inheritedRules(form.iri);
     sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Place among the classes"),
       moduleField,
       field("Is a kind of", "Broader classes: every member of this class is also a member of these.", picker(form, "superclasses", { ro, source: SOURCES.class }), "superclasses"),
       field("Exactly the same as", "Classes with exactly the same members, for example the same class in another ontology.", picker(form, "equivalent", { ro, source: SOURCES.class }), "equivalent"),
       field("Never overlaps with", "Classes that can't share a member with this one: nothing is both.", picker(form, "disjoint", { ro, source: SOURCES.class }), "disjoint")));
+    sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Full definition"),
+      h("p", { class: "ed-hint" }, `What makes something ${name ? `a ${name}` : "a member"}, and nothing else: for example, "Vehicle and has driver: at least one Person". `
+        + "A reasoner then counts everything that fits as a member, even if nobody said so."),
+      definedBox,
+      ro ? null : h("button", { class: "ed-btn", type: "button", onclick: () => { form.defined.push({ t: "and", items: [form.superclasses[0] || "", newRule()] }); drawDefined(); markDirty(); } }, "+ Add a full definition")));
     sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Rules"),
       h("p", { class: "ed-hint" }, `What is true of every ${name || "member"}: for example, "has shipper: exactly 1 Shipper".`),
       rulesBox,
-      ro ? null : h("button", { class: "ed-btn", type: "button", onclick: () => { form.rules.push({ prop: "", how: "some", n: 1, value: "" }); drawRules(); markDirty(); } }, "+ Add rule"),
+      ro ? null : h("button", { class: "ed-btn", type: "button", onclick: () => { form.rules.push(newRule()); drawRules(); markDirty(); } }, "+ Add rule"),
       inherited.length ? h("div", { class: "ed-inherited" }, h("h3", {}, "From broader classes"),
         h("ul", {}, inherited.map(([owner, words]) => h("li", {}, words, h("span", { class: "muted small" }, " · from ", h("a", { href: itemHref(owner) }, O.name(owner))))))) : null));
     if (form.checks) sections.push(checksSection(form, ro, name));
@@ -1967,22 +1978,200 @@ function ontoProblems() {
     ? { ...p, level: "warning", message: `${p.message} (This was already so before your change.)` } : p));
 }
 
-/** One rule: [property] [at least one | only | exactly | at least | at most] [n] [class or kind of value]. */
-function ruleRow(r, k, ro, remove) {
-  const del = ro ? null : h("button", { class: "ed-btn link", type: "button", "aria-label": "Remove rule", onclick: remove }, "Remove");
-  if (r.fixed) {
-    return h("div", { class: "ed-rule fixed", dataset: { field: `rule-${k}` } }, h("span", {}, r.fixed),
-      h("span", { class: "muted small" }, " · kept as written; change it in the file"), del);
+// -- the class-expression builder -----------------------------------------------------------------------
+
+const COUNTED = ["exactly", "min", "max"];
+const GROUPS = { and: "all of", or: "any of" };
+const restrictionOf = (x) => x && typeof x === "object" && !x.fixed && (x.t || "restriction") === "restriction";
+
+/** A rule, or a full definition, in the class-expression builder: in words (groups of "all of" / "any of" /
+ * "not", and rules of property · how many · what), or as text in Manchester syntax. Both views edit the
+ * same expression, `holder[key]`; a sentence below says what it means. */
+function expressionBox(holder, key, { ro = false, remove = null, field = "", what = "rule" } = {}) {
+  const x0 = holder[key];
+  if (x0.fixed || x0.t === "fixed") {
+    return h("div", { class: "ed-rule fixed", dataset: { field } }, h("span", {}, x0.fixed || x0.words),
+      h("span", { class: "muted small" }, " · kept as written; change it in the file"),
+      ro || !remove ? null : h("button", { class: "ed-btn link", type: "button", "aria-label": `Remove ${what}`, onclick: remove }, "Remove"));
   }
+  let mode = "words";
+  const box = h("div", { class: "ed-expr", dataset: { field } });
+  const body = h("div", { class: "ed-expr-body" });
+  const words = h("p", { class: "ed-expr-words muted small", "aria-live": "polite" });
+  const toggle = h("button", { class: "ed-btn link", type: "button", "aria-pressed": "false", title: "Write it in Manchester syntax, as in Protégé" });
+  const say = () => { words.textContent = `Means: ${expressionWords(holder[key], (v) => (v === NS.owl + "Thing" ? "thing" : O.name(v)))}.`; };
+  const changed = () => { say(); markDirty(); };
+  const redraw = () => { draw(); changed(); };
+  function draw() {
+    toggle.textContent = mode === "words" ? "As text" : "In words";
+    toggle.setAttribute("aria-pressed", String(mode === "text"));
+    body.replaceChildren(mode === "words" ? exprNode(holder, key, { ro, changed, redraw, top: true }) : exprText(holder, key, { ro, changed }));
+    say();
+  }
+  toggle.onclick = () => {
+    if (mode === "words" && O.expressionText(holder[key]) === null) return toast("Part of this is kept as written, so it can't be shown as text.");
+    mode = mode === "words" ? "text" : "words";
+    draw();
+  };
+  draw();
+  box.append(body, h("div", { class: "ed-expr-foot" }, words, h("span", { class: "ed-expr-actions" }, toggle,
+    ro || !remove ? null : h("button", { class: "ed-btn link", type: "button", "aria-label": `Remove ${what}`, onclick: remove }, "Remove"))));
+  return box;
+}
+
+/** One part of an expression in words; `parent[key]` is a class (a string), a group, a "not", "one of" or a rule. */
+function exprNode(parent, key, ctx) {
+  const { ro, changed, redraw } = ctx;
+  const x = parent[key];
+  const set = (y) => { parent[key] = y; redraw(); };
+  if (typeof x === "string") {
+    return h("div", { class: "ed-expr-class" },
+      h("div", { class: "ed-rule-value" }, picker(parent, key, { single: true, ro, source: SOURCES.value, onchange: changed })),
+      ro ? null : combineMenu(x, set, ctx.top));
+  }
+  const t = x.t || "restriction";
+  if (t === "and" || t === "or") {
+    const items = x.items.map((_, k) => h("div", { class: "ed-expr-item" }, exprNode(x.items, k, { ...ctx, top: false }),
+      ro ? null : h("button", { class: "ed-btn link", type: "button", "aria-label": "Remove this part", title: "Remove this part",
+        onclick: () => { x.items.splice(k, 1); if (x.items.length === 1) parent[key] = x.items[0]; redraw(); } }, "×")));
+    return h("div", { class: "ed-expr-group" },
+      h("div", { class: "ed-expr-head" },
+        h("select", { disabled: ro, "aria-label": "All or any", onchange: (e) => { x.t = e.target.value; redraw(); } },
+          Object.entries(GROUPS).map(([v, w]) => h("option", { value: v, selected: v === t }, w))),
+        ro ? null : h("span", { class: "ed-expr-add" },
+          h("button", { class: "ed-btn link", type: "button", onclick: () => { x.items.push(""); redraw(); } }, "+ class"),
+          h("button", { class: "ed-btn link", type: "button", onclick: () => { x.items.push(newRule()); redraw(); } }, "+ rule"),
+          h("button", { class: "ed-btn link", type: "button", onclick: () => { x.items.push({ t: t === "and" ? "or" : "and", items: ["", ""] }); redraw(); } }, `+ ${t === "and" ? "any of" : "all of"}`))),
+      items);
+  }
+  if (t === "not") {
+    return h("div", { class: "ed-expr-group not" },
+      h("div", { class: "ed-expr-head" }, h("strong", {}, "not"),
+        ro ? null : h("button", { class: "ed-btn link", type: "button", onclick: () => set(x.item) }, "Drop the not")),
+      h("div", { class: "ed-expr-item" }, exprNode(x, "item", { ...ctx, top: false })));
+  }
+  if (t === "oneOf") {
+    const holder = { iris: x.items.filter((i) => i.t === "iri").map((i) => i.v) };
+    const values = x.items.filter((i) => i.t !== "iri");
+    return h("div", { class: "ed-expr-group" }, h("div", { class: "ed-expr-head" }, h("strong", {}, "one of")),
+      values.length ? h("p", { class: "muted small" }, `Values: ${values.map((i) => i.v).join(", ")} (change them as text)`)
+        : picker(holder, "iris", { ro, source: SOURCES.individual, onchange: () => { x.items = holder.iris.map((v) => ({ t: "iri", v })); changed(); } }));
+  }
+  return ruleNode(x, ctx, set);
+}
+
+/** A rule: [property] [at least one | only | exactly | at least | at most | is | itself] [n] [what]. */
+function ruleNode(r, ctx, set) {
+  const { ro, changed, redraw } = ctx;
+  const kind = O.items.get(r.prop)?.kind;
   const count = h("input", { class: "ed-input ed-count-input", type: "number", min: 0, step: 1, value: r.n, disabled: ro, "aria-label": "How many",
-    hidden: !["exactly", "min", "max"].includes(r.how), oninput: (e) => { r.n = e.target.value === "" ? "" : Number(e.target.value); markDirty(); } });
-  return h("div", { class: "ed-rule", dataset: { field: `rule-${k}` } },
-    h("div", { class: "ed-rule-prop" }, picker(r, "prop", { single: true, ro, source: SOURCES.property })),
-    h("select", { disabled: ro, "aria-label": "How many values", onchange: (e) => { r.how = e.target.value; count.hidden = !["exactly", "min", "max"].includes(r.how); markDirty(); } },
-      Object.entries(HOW).map(([v, w]) => h("option", { value: v, selected: v === r.how }, w))),
-    count,
-    h("div", { class: "ed-rule-value" }, picker(r, "value", { single: true, ro, source: SOURCES.value })),
-    del);
+    oninput: (e) => { r.n = e.target.value === "" ? "" : Number(e.target.value); changed(); } });
+  const hows = { ...HOW, value: "is", ...(kind === "datatype" ? {} : { self: "itself" }) };
+  const value = () => {
+    if (r.how === "self") return null;
+    if (r.how === "value") {
+      if (kind === "datatype" || (r.value && r.value.t === "lit")) {
+        const range = (O.g.objects({ t: "iri", v: r.prop }, NS.rdfs + "range").find((o) => o.t === "iri") || {}).v || "";
+        const dt = (r.value && r.value.dt) || (range && O.isDatatype(range) && range !== NS.xsd + "string" ? range : "");
+        const kindName = dt ? S.datatypeNames[dt] || dt.split("#").pop() : "text";
+        return h("input", { class: "ed-input ed-rule-value", value: r.value ? r.value.v : "", disabled: ro, placeholder: kindName, "aria-label": `Value (${kindName})`,
+          oninput: (e) => { r.value = { t: "lit", v: e.target.value.trim(), lang: "", dt }; changed(); } });
+      }
+      const box = { v: r.value && r.value.t === "iri" ? r.value.v : "" };
+      return h("div", { class: "ed-rule-value" }, picker(box, "v", { single: true, ro, source: SOURCES.individual, onchange: () => { r.value = box.v ? { t: "iri", v: box.v } : ""; changed(); } }));
+    }
+    if (typeof r.value === "string") {
+      return h("div", { class: "ed-expr-class ed-rule-value" }, picker(r, "value", { single: true, ro, source: SOURCES.value, onchange: changed }),
+        ro ? null : combineMenu(r.value, (y) => { r.value = y; redraw(); }, false, true));
+    }
+    return h("div", { class: "ed-expr-nested" }, exprNode(r, "value", { ...ctx, top: false }));
+  };
+  return h("div", { class: "ed-rule" },
+    h("div", { class: "ed-rule-prop" }, picker(r, "prop", { single: true, ro, source: SOURCES.property, onchange: redraw })),
+    r.inverse ? h("span", { class: "ed-tag", title: "The rule is about the other direction of the property" }, "the other way round") : null,
+    h("select", { disabled: ro, "aria-label": "How many values", onchange: (e) => {
+      const was = r.how;
+      r.how = e.target.value;
+      if ((was === "value") !== (r.how === "value") || r.how === "self") r.value = "";
+      redraw();
+    } }, Object.entries(hows).map(([v, w]) => h("option", { value: v, selected: v === r.how }, w))),
+    COUNTED.includes(r.how) ? count : null,
+    value());
+}
+
+const newRule = () => ({ prop: "", how: "some", n: 1, value: "" });
+
+/** "Combine…": turn a class into a group, a "not", a list of individuals or a rule. */
+function combineMenu(x, set, top, filler = false) {
+  const options = { and: "all of: this and…", or: "any of: this or…", not: "not this", oneOf: "one of these individuals", rule: "a rule about a property" };
+  if (filler) delete options.oneOf;
+  return h("select", { class: "ed-expr-combine", "aria-label": "Combine", title: "Combine with other classes and rules",
+    onchange: (e) => {
+      const v = e.target.value;
+      e.target.value = "";
+      set(v === "and" || v === "or" ? { t: v, items: [x, ""] } : v === "not" ? { t: "not", item: x } : v === "oneOf" ? { t: "oneOf", items: [] } : newRule());
+    } }, h("option", { value: "", selected: true }, "Combine…"), Object.entries(options).map(([v, w]) => h("option", { value: v }, w)));
+}
+
+/** The expression as text in Manchester syntax, checked as people type, with names suggested. */
+function exprText(holder, key, { ro, changed }) {
+  const area = h("textarea", { class: "ed-input ed-expr-text", rows: 2, disabled: ro, spellcheck: "false", "aria-label": "In Manchester syntax",
+    placeholder: "Vehicle and (hasDriver some Person)" });
+  area.value = O.expressionText(holder[key]) || "";
+  const message = h("p", { class: "ed-expr-error", role: "status" }, area.value.includes("…") ? "Replace each … with a name." : "");
+  const menu = h("ul", { class: "ed-suggest", role: "listbox", hidden: true });
+  let hits = [];
+  let active = 0;
+  const word = () => /(?:'[^']*|[\w:.-]*)$/.exec(area.value.slice(0, area.selectionStart))[0];
+  const close = () => { menu.hidden = true; hits = []; };
+  const pick = (v) => {
+    const w = word();
+    const name = O.manchesterName(v);
+    const at = area.selectionStart - w.length;
+    area.value = area.value.slice(0, at) + name + area.value.slice(area.selectionStart);
+    area.selectionStart = area.selectionEnd = at + name.length;
+    close();
+    check();
+  };
+  const suggest = () => {
+    const w = word().replace(/^'/, "");
+    hits = w.length < 2 ? [] : [...S.datatypeChoices.filter(([, n]) => n.startsWith(w.toLowerCase())).map(([v]) => v), ...O.search(w, { limit: 8 })].slice(0, 8);
+    active = 0;
+    menu.replaceChildren(...hits.map((v, n) => h("li", { role: "option", class: n === active ? "active" : null, onmousedown: (e) => { e.preventDefault(); pick(v); } },
+      O.manchesterName(v), h("small", {}, O.name(v)))));
+    menu.hidden = !hits.length;
+  };
+  // The expression changes as soon as the text makes sense; a mistake is shown after a pause in typing.
+  let timer = null;
+  const check = (now = true) => {
+    clearTimeout(timer);
+    try {
+      holder[key] = O.parseExpression(area.value);
+      message.textContent = "";
+      area.removeAttribute("aria-invalid");
+      changed();
+    } catch (e) {
+      if (!(e instanceof ExpressionError)) throw e;
+      const show = () => { message.textContent = e.message; area.setAttribute("aria-invalid", "true"); };
+      if (now) show();
+      else timer = setTimeout(show, 900);
+    }
+  };
+  area.addEventListener("input", () => { check(false); suggest(); });
+  area.addEventListener("blur", () => { setTimeout(close, 100); check(); });
+  area.addEventListener("keydown", (e) => {
+    if (menu.hidden) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      active = (active + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length;
+      [...menu.children].forEach((li, n) => li.classList.toggle("active", n === active));
+    } else if (e.key === "Enter" || e.key === "Tab") {
+      e.preventDefault();
+      pick(hits[active]);
+    } else if (e.key === "Escape") close();
+  });
+  return h("div", { class: "ed-expr-textbox" }, h("div", { class: "ed-expr-textwrap" }, area, menu), message,
+    h("p", { class: "ed-hint" }, "Use and, or, not, some, only, value, min, max, exactly, and brackets. Write names as identifiers (hasDriver), prefix:name, or 'in quotes'."));
 }
 
 /** "Checks on data": the SHACL property shapes of the class, a row each. Unlike rules (what is true of every

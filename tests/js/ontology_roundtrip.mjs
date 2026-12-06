@@ -22,6 +22,8 @@ for (const item of O.items.values()) {
     changed: save((form) => { form.definitions[settings.defaultLanguage] = "Changed in the editor."; }),
     kept: O.toForm(item.iri, f.triples, item.module).kept.map((k) => k.words),
     fixedRules: O.toForm(item.iri, f.triples, item.module).rules.filter((r) => r.fixed).map((r) => r.fixed),
+    rules: O.toForm(item.iri, f.triples, item.module).rules.map((r) => (r.fixed ? null : O.expressionText(r))),
+    defined: (O.toForm(item.iri, f.triples, item.module).defined || []).map((d) => O.expressionText(d)),
   };
 }
 process.stdout.write(JSON.stringify(out));
