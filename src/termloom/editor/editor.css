@@ -97,6 +97,9 @@ body.ed { min-height: 100vh; display: flex; flex-direction: column; }
 .ed-dialog { width: min(640px, calc(100vw - 32px)); padding: 20px 24px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--ink); box-shadow: 0 20px 60px rgba(0,0,0,.25); }
 .ed-dialog::backdrop { background: rgba(15, 20, 30, .45); }
 .ed-dialog h2 { margin: 0 0 10px; font-size: 1.2rem; }
+.ed-btn.ed-attention { animation: ed-attention 0.9s ease-in-out 2; }
+@keyframes ed-attention { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent, #2563eb) 35%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .ed-btn.ed-attention { animation: none; outline: 3px solid var(--accent, #2563eb); } }
 .ed-dialog ul { padding-left: 18px; }
 .ed-toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--card); padding: 10px 18px; border-radius: 99px; font-size: 0.93rem; z-index: 20; }
 @media (max-width: 760px) {

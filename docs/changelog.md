@@ -150,6 +150,12 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Changed
 
+- The editor asks before it leaves a form with unsaved changes: a dialog where you are, with **Save and
+  go on**, **Discard changes** and **Keep editing**. Before, a click on another class or term seemed to
+  do nothing: the question was at the top of the page, out of sight on a long form, and its *Save*
+  saved a class as if it were a term. Actions that need the changes saved first, such as *Delete*,
+  say so at the bottom of the screen and point at the *Save* button. Emptying a field you had typed
+  in no longer counts as a change.
 - Files with several terms: `add`, `import-csv`, the editor and proposed new terms find terms in any
   file, so they no longer add a term twice, and never overwrite a file that holds other terms.
   `termloom layout` leaves such files where they are instead of treating them as one term.

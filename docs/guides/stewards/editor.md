@@ -15,6 +15,8 @@ Open `<website>/edit/`, or click **Edit this term** on a term page.
    definition, example, scope note, broader and related terms (type to search), translations, status
    and links. To change many terms at once, use the **table**, the **board** or the actions in
    [Many terms at once](#many-terms-at-once).
+   If you go to another term or class before saving, the editor asks whether to save your changes
+   first, discard them, or keep editing.
 3. **Save.** What you save is your own **draft**: only you see it, and nothing changes on the
    website yet. (Under the hood, your first save creates a branch, `edit/<you>-<time>`, and every
    save is a commit on it.)

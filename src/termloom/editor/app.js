@@ -263,6 +263,45 @@ function isDirty() {
   return !!(editor && editor.dirty);
 }
 
+/** What the open, changed form is about, for messages: "the class Shipment", "a new term". */
+function editorSubject() {
+  const kind = editor.onto ? what(editor.form.kind) : "term";
+  const name = (editor.form.labels?.[S.defaultLanguage] || "").trim();
+  return editor.form.isNew ? (name ? `the new ${kind} "${name}"` : `a new ${kind}`) : `the ${kind} "${name || editor.id}"`;
+}
+
+/** Someone wants to go elsewhere (`hash`) with unsaved changes: ask, where they are, whether to save them
+ * first, discard them, or stay. */
+function askLeave(hash) {
+  const table = !editor.saveBtn; // changed rows in the table view
+  const canSave = !table && !editor.readOnly;
+  const fields = editor.onto && editor.original ? changedFields(editor.original, editor.form) : [];
+  const saveAndGo = h("button", { class: "ed-btn primary", type: "button", onclick: async () => {
+    $("#ed-dialog").close();
+    await (editor.onto ? saveItem() : save());
+    if (!isDirty()) go(hash); // not saved (a problem to fix first): the form shows why
+  } }, "Save and go on");
+  dialog(h("h2", {}, "Unsaved changes"),
+    h("p", {}, table ? `You changed ${editor.form.labels[S.defaultLanguage]} and haven't saved them.`
+      : `You changed ${editorSubject()}${fields.length ? ` (${fields.join(", ")})` : ""} and haven't saved it yet.`),
+    h("p", { class: "muted" }, canSave ? "Save your changes before you go on, or discard them." : "Discard your changes to go on, or stay to save them."),
+    h("div", { class: "ed-actions" }, canSave ? saveAndGo : null,
+      h("button", { class: "ed-btn", type: "button", onclick: () => { $("#ed-dialog").close(); editor.dirty = false; go(hash); } }, "Discard changes"),
+      closeButton("Keep editing")));
+  (canSave ? saveAndGo : $("#ed-dialog").querySelector("button")).focus();
+}
+
+/** An action that needs the changes saved first: say so where it is seen, and point at the Save button. */
+function saveFirst() {
+  toast(`Save or undo your changes to ${editorSubject()} first.`);
+  const btn = editor.saveBtn;
+  if (btn) {
+    btn.classList.remove("ed-attention");
+    void btn.offsetWidth; // restart the animation
+    btn.classList.add("ed-attention");
+  }
+}
+
 let lastHash = "";
 function route() {
   if (suppressHash) { suppressHash = false; return; }
@@ -274,9 +313,7 @@ function route() {
   if (isDirty() && hash !== lastHash) {
     suppressHash = true;
     location.hash = lastHash;
-    notice([`You have unsaved changes to "${editor.form.labels[S.defaultLanguage] || "a new term"}". `,
-      h("button", { class: "ed-btn", type: "button", onclick: () => { notice(""); save(); } }, "Save"), " ",
-      h("button", { class: "ed-btn", type: "button", onclick: () => { editor.dirty = false; notice(""); go(hash); } }, "Discard changes")]);
+    askLeave(hash);
     return;
   }
   if (hash !== lastHash) {
@@ -506,9 +543,15 @@ function openNew(moduleId, broader) {
   renderForm();
 }
 
+/** A form value as JSON, without empty texts and lists: an emptied field is no change. */
+const sameJson = (x) => JSON.stringify(x, (k, v) => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return v;
+  return Object.fromEntries(Object.entries(v).filter(([, y]) => y !== "" && !(Array.isArray(y) && !y.length)));
+});
+
 function markDirty() {
   if (!editor) return;
-  editor.dirty = editor.original ? JSON.stringify(editor.form) !== JSON.stringify(editor.original) : true;
+  editor.dirty = editor.original ? sameJson(editor.form) !== sameJson(editor.original) : true;
   updateFormState();
 }
 
@@ -852,7 +895,7 @@ async function save() {
 
 async function askDelete() {
   if (!editor || editor.form.isNew) return;
-  if (editor.dirty) return notice("Save or undo your changes to this term first.", true);
+  if (editor.dirty) return saveFirst();
   const t = V.terms.get(editor.form.iri);
   const name = V.label(t.iri);
   const dlg = $("#ed-dialog");
@@ -1140,7 +1183,7 @@ const listOf = (xs, max = 40) => h("ul", { class: "ed-import" }, xs.slice(0, max
 /** Merge the open term into another: it is deprecated, and everything that pointed to it points to the other. */
 function askMerge() {
   if (!editor || editor.form.isNew) return;
-  if (editor.dirty) return notice("Save or undo your changes to this term first.", true);
+  if (editor.dirty) return saveFirst();
   const from = editor.form.iri;
   const name = V.label(from);
   const choice = { into: "" };
@@ -1174,7 +1217,7 @@ function askMerge() {
 /** Move the open term and its narrower terms to another module. */
 function askMoveBranch() {
   if (!editor || editor.form.isNew) return;
-  if (editor.dirty) return notice("Save or undo your changes to this term first.", true);
+  if (editor.dirty) return saveFirst();
   const top = editor.form.iri;
   const name = V.label(top);
   const branch = branchOf(V, top);
@@ -1271,7 +1314,7 @@ function sheetSection(moduleId) {
 }
 
 async function importSheet(moduleId, file) {
-  if (isDirty()) return notice("Save or undo your changes to the open term first.", true);
+  if (isDirty()) return saveFirst();
   let plan;
   try {
     plan = planImport(V, await readTable(new Uint8Array(await file.arrayBuffer())), moduleId);
@@ -2262,7 +2305,7 @@ function inheritedRules(v) {
 }
 
 function changedFields(before, after) {
-  return Object.keys(FIELD_WORDS).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k])).map((k) => FIELD_WORDS[k]);
+  return Object.keys(FIELD_WORDS).filter((k) => sameJson(before[k]) !== sameJson(after[k])).map((k) => FIELD_WORDS[k]);
 }
 
 async function saveItem() {
@@ -2329,7 +2372,7 @@ async function saveItem() {
 
 async function askDeleteItem() {
   if (!editor || editor.form.isNew) return;
-  if (editor.dirty) return notice(`Save or undo your changes to this ${what(editor.form.kind)} first.`, true);
+  if (editor.dirty) return saveFirst();
   const item = O.items.get(editor.form.iri);
   const name = O.name(item.iri);
   const dlg = $("#ed-dialog");
