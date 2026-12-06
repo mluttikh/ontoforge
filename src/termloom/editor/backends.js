@@ -1,8 +1,8 @@
 // Where the editor reads and writes files. Both backends offer the same calls:
 //   start()                 -> { user, canWrite, note }
 //   read(path)              -> { text, sha } or null if the file doesn't exist
-//   write(path, text, sha, message) -> { sha, issues? }   (sha null: create; a stale sha is refused)
-//   commit(changes, message) -> { issues? }  several files in one commit (a move, a deletion, an undo);
+//   write(path, text, sha, message) -> { sha }   (sha null: create; a stale sha is refused)
+//   commit(changes, message) -> {}  several files in one commit (a move, a deletion, an undo);
 //                              changes: [{ path, text (null: delete), sha (what the file must be now) }]
 //   original(path)          -> { text } or null: the file in the official version (before this session)
 //   changes()               -> [{ path, status }]           files changed in this editing session
@@ -85,6 +85,11 @@ export class LocalBackend {
 
   async overlay() {
     return {}; // the snapshot is read live from disk
+  }
+
+  /** The competency questions' results per module, for readiness (only on this computer). */
+  async questions() {
+    return this.call("GET", "questions");
   }
 
   async history(path) {

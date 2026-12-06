@@ -75,6 +75,7 @@ export class Vocabulary {
   /** Set (or with null, delete) a file. The indexes are patched for what the file had and has: the work is
    * proportional to the file, not to the vocabulary. */
   setFile(path, text) {
+    this.version = (this.version || 0) + 1; // what is computed from all files can be kept until this changes
     const old = this.files.get(path) || null;
     let now = null;
     if (text === null) {

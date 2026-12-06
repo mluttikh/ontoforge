@@ -7,6 +7,14 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Added
 
+- **The Workspace.** The editor opens on what needs doing: errors, warnings, terms without a
+  definition, terms on their own, drafts, open feedback, missing translations, and problems by rule,
+  each with a count, worked out from the files as they are now. Each opens in *Find and filter*.
+- **Find and filter.** One table of every term, class, property and individual, narrowed down by
+  kind, module, status, problems, rule, definition, place in the hierarchy, missing language,
+  feedback and your changes, with counts, and by text. Quick with tens of thousands of rows.
+- **Saved views.** *Save as a view…* keeps a filter as `views/<name>.json` in the project, so
+  everyone has it; it is reviewed with the other changes and listed on the Workspace and in ⌘K.
 - **Find anything, even with a typo.** ⌘K and the sidebar search now look in names, other names,
   identifiers and definitions, forgive a typo (*palet* finds *Pallet*), find modules, and say why a hit
   was found ("other name: skid", "in the definition"). Start with `/` for actions only.
@@ -176,6 +184,12 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Changed
 
+- **Saving in `termloom edit` is quick on big projects.** The editor checks what you saved itself, with
+  the same checks as `termloom validate`, instead of the local server validating the whole project
+  after every save (27 s per save with 20,000 terms; now about 0.1 s). The editor also starts at once:
+  a module's readiness for its next stage is worked out in the browser, with your unsaved changes.
+  The SHACL rules and competency-question checks still run in `termloom validate` and the pull
+  request's checks.
 - **The tree in the editor is quick at any size.** Only the rows in view are drawn, so opening a branch
   or scrolling takes a few milliseconds with 20,000 terms. A term with several broader terms is shown
   under each of them, and the arrow keys move through the tree.

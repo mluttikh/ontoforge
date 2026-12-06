@@ -39,3 +39,36 @@ def test_without_node_the_error_says_what_to_install(monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name: None)
     with pytest.raises(engine.EngineError, match="needs Node.js"):
         engine.node()
+
+
+def test_the_editor_finds_what_validate_finds(tmp_path):
+    """The Workspace runs the engine in the browser on settings.json and snapshot.json: it must find the same
+    problems as validate's engine run (the demo, with a few problems added)."""
+    import json
+    import subprocess
+
+    from termloom.editing import settings, snapshot
+
+    root = tmp_path / "demo"
+    shutil.copytree(DEMO, root, ignore=shutil.ignore_patterns("site", ".git"))
+    (root / "vocab/shipping/oops.ttl").write_text(
+        "@prefix acme: <https://example.org/acme/def/> .\n@prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n\n"
+        "acme:oops a skos:Concept ;\n    skos:inScheme acme:shipping ;\n    skos:prefLabel \"Pallet\"@en ;\n"
+        "    skos:broader acme:nothing-here .\n", encoding="utf-8")
+    config = load_config(root)
+    project = load_project(config)
+    from termloom.editing import LocalEditor
+    from termloom.pipeline import readiness
+
+    expected = engine.analyze(project)
+    payload = {"settings": settings(config, "local"), "snapshot": snapshot(config), "questions": LocalEditor(config).questions()}
+    script = Path(__file__).parent / "js" / "workspace_parity.mjs"
+    r = subprocess.run(["node", str(script)], input=json.dumps(payload), capture_output=True, text=True, check=True)
+    found = json.loads(r.stdout)
+    assert found["issues"] == expected["issues"]
+    assert any(i["rule"] == "unknown-broader" for i in expected["issues"])
+    python = {m: r.to_dict() for m, r in readiness(project).items()}
+    for m, r in python.items():  # the editor adds nextLabel and ready to the engine's {stage, next, checks}
+        assert found["readiness"][m]["checks"] == r["checks"], m
+        assert found["readiness"][m]["next"] == r["next"]
+    assert payload["questions"], "the demo has competency questions"

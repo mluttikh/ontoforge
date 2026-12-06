@@ -18,7 +18,7 @@ from .namespaces import STATUSES
 
 EDITOR_DIR = Path(__file__).parent / "editor"
 SITE_STATIC = Path(__file__).parent / "templates" / "site" / "static"
-EDITOR_FILES = ["index.html", "app.js", "ui.js", "model.js", "ontology.js", "backends.js", "turtle.js", "store.js", "tree.js", "find.js", "checks.js", "rules.json", "sheet.js", "bulk.js", "graph.js", "lookup.js", "shapes.js", "expressions.js", "editor.css"]
+EDITOR_FILES = ["index.html", "app.js", "ui.js", "model.js", "ontology.js", "backends.js", "turtle.js", "store.js", "tree.js", "find.js", "facets.js", "checks-worker.js", "checks.js", "rules.json", "sheet.js", "bulk.js", "graph.js", "lookup.js", "shapes.js", "expressions.js", "editor.css"]
 
 
 def settings(config: Config, mode: str, readiness: dict | None = None) -> dict:
@@ -77,8 +77,17 @@ def module_files(config: Config) -> list[Path]:
 
 
 def snapshot(config: Config) -> dict:
-    """The Turtle of every module file (snapshot.json)."""
-    return {"files": {p.relative_to(config.root).as_posix(): p.read_text(encoding="utf-8") for p in module_files(config)}}
+    """The Turtle of every module file, the saved views, and the Turtle of the external ontologies, which
+    the checks engine needs to run in the browser (snapshot.json)."""
+    from .views import read_views
+
+    external = {}
+    for e in config.external:
+        path = config.root / e.file
+        if path.is_file():
+            external[Path(e.file).as_posix()] = path.read_text(encoding="utf-8")
+    return {"files": {p.relative_to(config.root).as_posix(): p.read_text(encoding="utf-8") for p in module_files(config)},
+            "views": read_views(config), "external": external}
 
 
 def external_data(config: Config) -> dict:
@@ -129,13 +138,16 @@ class LocalEditor:
     def resolve(self, rel: str) -> Path:
         """Only term and ontology files may be read or written: .ttl files inside a module folder, but not the
         module's other own files (_scheme.ttl). Ontology files: _ontology/<Id>.ttl, _ontology.ttl and
-        _individuals/<id>.ttl."""
+        _individuals/<id>.ttl. And saved views: views/<name>.json."""
         from .config import reserved_name
         from .ontology import INDIVIDUALS_DIR
         from .tidy import ONTOLOGY_DIR, ONTOLOGY_FILE
+        from .views import is_view_path
 
         root = self.cfg.root.resolve()
         path = (root / rel).resolve()
+        if is_view_path(rel) and path.parent == (root / "views").resolve():
+            return path
         for folder in ((root / d.strip("/")).resolve() for d in self.cfg.shapes):  # SHACL rules
             if path.suffix == ".ttl" and folder in path.parents:
                 return path
@@ -163,8 +175,6 @@ class LocalEditor:
         """Write and delete several files: all are checked first, so either all change or none does.
         `text` None deletes the file; `sha` is what the file must be now (None: it must not exist)."""
         from .fmt import format_text
-        from .project import load_project
-        from .validate import validate
 
         plan = []
         for c in changes:
@@ -179,7 +189,17 @@ class LocalEditor:
             if (current is None) != (sha is None) or (current is not None and blob_sha(current) != sha):
                 raise EditError(409, "This term was changed outside the editor in the meantime. It has been "
                                      "reloaded; please make your change again.")
-            if text is not None and text != self.original(c["path"]).get("text"):  # putting back is always fine
+            if text is not None and path.suffix == ".json":  # a saved view
+                from .views import ViewError, canonical, check
+
+                try:
+                    view = check(text)
+                except ViewError as e:
+                    raise EditError(400, f"This view can't be saved: {e}.") from e
+                if canonical(view) != text:
+                    raise EditError(500, "The editor wrote the view differently from termloom. Please report this; "
+                                         "nothing was saved.")
+            elif text is not None and text != self.original(c["path"]).get("text"):  # putting back is always fine
                 try:
                     canonical = format_text(self.cfg, text)
                 except Exception as e:
@@ -199,8 +219,9 @@ class LocalEditor:
             else:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8")
-        touched = {path.relative_to(self.cfg.root.resolve()).as_posix() for path, _ in plan}
-        return {"issues": [i.to_dict() for i in validate(load_project(self.cfg)) if i.file in touched]}
+        # The editor checks what was saved itself, with the checks engine (in a worker): validating the whole
+        # project here would make every save as slow as `termloom validate`.
+        return {"issues": []}
 
     def original(self, rel: str) -> dict:
         """The file as in Git's last commit (HEAD), the version before this editing session."""
@@ -235,8 +256,25 @@ class LocalEditor:
                     pass
         return self._feedback
 
+    def questions(self) -> dict:
+        """The competency questions' results per module, as the checks engine takes them for readiness. Their
+        SPARQL queries need the whole project loaded, so that happens only when a question has a query."""
+        from .pipeline import load_questions, run_questions
+        from .project import load_project
+
+        questions = load_questions(self.cfg)[0]
+        if any(q.query for q in questions):
+            results = run_questions(load_project(self.cfg))
+            return {m: [{"status": r.status, "data": bool(r.data)} for r in rs] for m, rs in results.items()}
+        out: dict[str, list] = {}
+        for q in questions:
+            out.setdefault(q.module, []).append({"status": "open", "data": bool(q.data)})
+        return out
+
     def changes(self) -> list[dict]:
-        folders = [m.path for m in self.cfg.modules]
+        from .views import VIEWS_DIR, is_view_path
+
+        folders = [m.path for m in self.cfg.modules] + ([VIEWS_DIR] if (self.cfg.root / VIEWS_DIR).is_dir() else [])
         r = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--", *folders],
                            cwd=self.cfg.root, capture_output=True, text=True)
         if r.returncode != 0:
@@ -251,7 +289,7 @@ class LocalEditor:
                 rel = path.relative_to(self.cfg.root.resolve()).as_posix()
             except ValueError:
                 continue
-            if not rel.endswith(".ttl"):
+            if not rel.endswith(".ttl") and not is_view_path(rel):
                 continue
             status = "added" if "?" in code or "A" in code else "removed" if "D" in code else "modified"
             out.append({"path": rel, "status": status})
@@ -332,10 +370,8 @@ def make_handler(editor: LocalEditor, port: int):
                     self.send_header("Location", "/edit/")
                     self.end_headers()
                 elif p == "/edit/settings.json":
-                    from .pipeline import readiness
-                    from .project import load_project
-
-                    self.send_json(settings(editor.cfg, "local", readiness(load_project(editor.cfg))))
+                    # No readiness: the editor works it out with the checks engine, quickly, as files change.
+                    self.send_json(settings(editor.cfg, "local"))
                 elif p == "/edit/snapshot.json":
                     self.send_json(snapshot(editor.cfg))
                 elif p == "/edit/external.json":
@@ -344,6 +380,8 @@ def make_handler(editor: LocalEditor, port: int):
                     self.send_json(editor.read(parse_qs(url.query).get("path", [""])[0]))
                 elif p == "/edit/api/original":
                     self.send_json(editor.original(parse_qs(url.query).get("path", [""])[0]))
+                elif p == "/edit/api/questions":
+                    self.send_json(editor.questions())
                 elif p == "/edit/api/changes":
                     self.send_json({"files": editor.changes()})
                 elif p == "/edit/api/history":

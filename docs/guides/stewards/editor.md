@@ -46,8 +46,57 @@ related terms and links; an ontology gets the *Ontology* tab. A field that a ter
 always shown. Pick a module in the sidebar to see its stage and what it still needs for the next one.
 
 The editor checks while you type: a missing name or definition, a name another term in the module
-already has, a loop in the hierarchy, related terms in the same branch, malformed links. The pull
-request's checks run the full [rules](../../reference/validation-rules.md).
+already has, a loop in the hierarchy, related terms in the same branch, malformed links. After you
+save, it checks the whole project with the same [rules](../../reference/validation-rules.md) as
+`termloom validate` and the pull request's checks, and says when what you saved has a problem. (The
+SHACL rules and competency questions run in the pull request's checks.)
+
+## The Workspace
+
+The editor opens on the **Workspace**: what needs doing in the project, each with a count, worked
+out from the files as they are now, with your changes:
+
+- **Errors to fix** and **Warnings**, and under *Problems by rule* the same grouped by rule;
+- **No definition yet**: terms, classes and properties without a definition;
+- **On their own**: terms and classes with no broader and no narrower ones;
+- **Drafts**, **Open feedback**, **Your changes**;
+- **No name in** each other language, when the project has several.
+
+Click one to see the list in *Find and filter*. *Workspace* in the top bar comes back here. Below
+the queues are the project's saved views and its modules; a module's page says what it still needs
+for its next stage.
+
+## Find and filter
+
+**Find and filter** (in the top bar) lists every term, class, property and individual in a table you
+can narrow down. Tick values on the left: kind, module, status, problems, rule, definition, place in
+the hierarchy, missing language, feedback, your changes. Values of one filter add up (*draft* or
+*approved*); different filters narrow down together (*draft* and *class*). The number next to a
+value is how many you would see if you ticked it. Type in the box above the table to narrow down by
+name, other name, identifier or words of the definition, as in ⌘K. The table stays quick with tens of
+thousands of rows.
+
+**Copy link** gives a link to exactly this list, for an email or chat.
+
+**Save as a view…** keeps the filters under a name, as a small file in the project,
+`views/<name>.json`, so everyone working on it has the view. It is part of your changes, reviewed
+like the others, and listed on the Workspace and in ⌘K. Open a saved view and change its filters to
+**Update this view**. A view file looks like this:
+
+```json
+{
+  "title": "Shipping terms without a definition",
+  "filters": {
+    "module": [
+      "shipping"
+    ],
+    "definition": [
+      "missing"
+    ]
+  },
+  "query": ""
+}
+```
 
 If someone else changed a term while you were editing it, your save is refused and the form shows the
 latest version, so no work is overwritten silently.

@@ -16,6 +16,7 @@ import { MATCH_KINDS, lookupSources, suggestLocal, lookupOutside, matchesOf, map
 import { $, h, clone, toast, notice, day } from "./ui.js";
 import { VirtualList, treeRows, pathsTo } from "./tree.js";
 import { rank, reason } from "./find.js";
+import { FACETS, VALUE_NAMES, facetRows as tableRows, filterRows, facetCounts, queryOrder, queues, viewText, readView, viewPath } from "./facets.js";
 
 const TOKEN_KEY = "termloom-editor-token";
 
@@ -64,6 +65,8 @@ async function main() {
   SHP = new Shapes(V);
   O.setExternal(external);
   snapshotFiles = new Map(Object.entries(snapshot.files));
+  views = new Map(Object.entries(snapshot.views || {}));
+  externalTexts = snapshot.external || {};
   document.title = `Editor · ${S.title}`;
   $("#ed-title").textContent = `${S.title} · Editor`;
   if (S.mode === "local") $("#ed-title").removeAttribute("href");
@@ -116,7 +119,10 @@ async function connect() {
     const info = await B.start();
     canWrite = info.canWrite;
     const overlay = await B.overlay();
-    for (const [path, text] of Object.entries(overlay)) V.setFile(path, text);
+    for (const [path, text] of Object.entries(overlay)) {
+      if (isViewPath(path)) text === null ? views.delete(path) : views.set(path, text);
+      else V.setFile(path, text);
+    }
     await refreshChanges();
     renderState();
     if (B.kind === "github") {
@@ -366,9 +372,38 @@ function route() {
   if (params.table) { setModule(params.table); return renderTable(params.table); }
   if (params.board) { setModule(params.board); return renderBoard(params.board); }
   if (params.mapping) { setModule(params.mapping); return renderMapping(params.mapping, params.with || ""); }
+  if (params.facets !== undefined) return renderFacets(readState(params.facets));
+  if (params.view) {
+    const v = views.has(params.view) ? readView(views.get(params.view)) : null;
+    return v ? renderFacets({ ...v, view: params.view }) : renderMessage("View not found", `There is no saved view "${params.view}".`);
+  }
   if (params.signin !== undefined || hash === "signin") return renderSignIn();
   if (params.module) return renderModule(params.module);
   renderWelcome();
+}
+
+/** What a module still needs for its next stage: readiness `r` ({next, nextLabel, ready, checks}). `live`:
+ * worked out in the editor from the files as they are now (else: as of the published version). */
+function readinessSection(m, r, live) {
+  if (!r || !r.next) return null;
+  const stages = S.stages || {};
+  const keys = STAGE_ORDER.filter((k) => k in stages);
+  const groups = [];
+  for (const k of keys) {
+    const when = k === m.stage ? "this stage" : k === r.next ? "next stage" : "still open";
+    const checks = r.checks.filter((c) => c.stage === k && (when !== "still open" || !c.ok));
+    if (checks.length) groups.push(h("h3", {}, stages[k], " ", h("span", { class: "muted small" }, when)),
+      h("ul", { class: "checks" }, checks.map((c) => h("li", { class: c.ok ? "ok" : c.advice ? "advice" : "todo" },
+        h("span", { class: "mark", "aria-hidden": "true" }, c.ok ? "✓" : c.advice ? "·" : "✗"), c.text,
+        c.detail ? h("span", { class: "muted small" }, ` (${c.detail})`) : null,
+        !c.ok && c.items.length ? h("span", { class: "muted small" }, ` · ${c.items.join(", ")}`) : null))));
+  }
+  const todo = r.checks.filter((c) => !c.ok && !c.advice).length;
+  return h("section", { class: "ed-section" },
+    h("h2", {}, r.ready ? `Ready to become a ${r.nextLabel.toLowerCase()}` : `Before it can become a ${r.nextLabel.toLowerCase()}: ${todo} to do`),
+    ...groups,
+    h("p", { class: "small muted" }, r.ready ? "A maintainer moves the module up by changing its stage in ontology.yaml."
+      : live ? "These checks are of the files as they are now, with your changes." : "These checks are as of the published version."));
 }
 
 /** A module's page: its stage, what the editor offers at that stage, and what it needs for the next one. */
@@ -387,7 +422,6 @@ function renderModule(id) {
     ontology: "everything of a thesaurus, plus classes and properties (the Ontology tab)",
     "knowledge-graph": "everything of an ontology",
   };
-  const r = m.readiness;
   const n = [...V.terms.values()].filter((t) => t.module === id).length;
   const parts = [
     h("h1", {}, m.title),
@@ -396,23 +430,23 @@ function renderModule(id) {
       h("li", { class: i < at ? "done" : i === at ? "current" : null }, stages[k]))),
     h("p", {}, `This module is a `, h("strong", {}, (m.stageLabel || m.stage || "").toLowerCase()), `. The forms offer ${offers[m.stage] || offers.ontology}; fields of later stages appear when a term already uses them.`),
   ];
-  if (r && r.next) {
-    const groups = [];
-    for (const k of keys) {
-      const when = k === m.stage ? "this stage" : k === r.next ? "next stage" : "still open";
-      const checks = r.checks.filter((c) => c.stage === k && (when !== "still open" || !c.ok));
-      if (checks.length) groups.push(h("h3", {}, stages[k], " ", h("span", { class: "muted small" }, when)),
-        h("ul", { class: "checks" }, checks.map((c) => h("li", { class: c.ok ? "ok" : c.advice ? "advice" : "todo" },
-          h("span", { class: "mark", "aria-hidden": "true" }, c.ok ? "✓" : c.advice ? "·" : "✗"), c.text,
-          c.detail ? h("span", { class: "muted small" }, ` (${c.detail})`) : null,
-          !c.ok && c.items.length ? h("span", { class: "muted small" }, ` · ${c.items.join(", ")}`) : null))));
-    }
-    const todo = r.checks.filter((c) => !c.ok && !c.advice).length;
-    parts.push(h("section", { class: "ed-section" },
-      h("h2", {}, r.ready ? `Ready to become a ${r.nextLabel.toLowerCase()}` : `Before it can become a ${r.nextLabel.toLowerCase()}: ${todo} to do`),
-      ...groups,
-      h("p", { class: "small muted" }, r.ready ? "A maintainer moves the module up by changing its stage in ontology.yaml."
-        : "These checks are as of the published version (or, on your computer, the files as they were when the editor started).")));
+  if (m.readiness) parts.push(readinessSection(m, m.readiness, false) || "");
+  else if (at < keys.length - 1) {
+    // Worked out here, with the checks engine, for the files as they are now.
+    const box = h("section", { class: "ed-section", "aria-busy": "true" }, h("p", { class: "muted" }, "Checking what it needs for the next stage…"));
+    parts.push(box);
+    const here = lastHash;
+    (async () => {
+      if (!questionsLoaded && B && B.questions) {
+        try { questionResults = await B.questions(); checksRun = null; } catch { /* without the questions' results */ }
+        questionsLoaded = true;
+      }
+      const result = await projectChecks();
+      if (lastHash !== here || !box.isConnected) return;
+      const raw = result && result.readiness[id];
+      const r = raw && raw.next ? { ...raw, nextLabel: stages[raw.next] || raw.next, ready: raw.checks.every((c) => c.ok || c.advice) } : null;
+      box.replaceWith(r ? readinessSection(m, r, true) : h("p", { class: "muted small" }, "What it needs for the next stage couldn't be worked out in this browser; run termloom status."));
+    })();
   }
   parts.push(h("div", { class: "ed-actions" },
     canWrite ? h("button", { class: "ed-btn primary", type: "button", onclick: () => go(`new=${id}`) }, "+ New term") : null,
@@ -551,17 +585,267 @@ function renderMessage(title, text) {
   $("#ed-content").replaceChildren(h("h1", {}, title), h("p", {}, text));
 }
 
+// -- the Workspace, the Facet table and saved views ---------------------------------------------------
+
+let views = new Map(); // path -> text: the saved views (views/*.json)
+let externalTexts = {}; // path -> Turtle of the external ontologies, which the checks engine needs
+let checksRun = null; // { version, promise }: the engine's last run, kept until a file changes
+let checksWorker = null;
+let rulesInfo = null; // rules.json: what each rule means
+let questionResults = {}; // per module, the competency questions' results [{status, data}], for readiness
+let questionsLoaded = false;
+let rowsCache = null; // { version, issues, changed, rows }
+
+const isViewPath = (p) => /^views\/[a-z0-9][a-z0-9-]*\.json$/.test(p);
+const facetHash = (state) => `facets=${encodeURIComponent(JSON.stringify(state))}`;
+function readState(text) {
+  try { const s = JSON.parse(text); return s && typeof s === "object" ? s : {}; } catch { return {}; }
+}
+
+/** The engine's problems with the files as they are now, and each module's readiness (checks.js, in a
+ * worker): {issues, readiness}, the same as `termloom validate` finds, except the checks that need other
+ * tools (SHACL, competency questions). Null if the browser can't run it. */
+function projectChecks() {
+  if (checksRun && checksRun.version === V.version) return checksRun.promise;
+  const shapeDirs = ((S.shapes && S.shapes.dirs) || []).map((d) => d + "/");
+  const files = {};
+  for (const [p, f] of V.files) if (!shapeDirs.some((d) => p.startsWith(d))) files[p] = f.text;
+  const promise = new Promise((resolve) => {
+    try {
+      if (!checksWorker) {
+        checksWorker = new Worker("checks-worker.js", { type: "module" });
+        checksWorker.onerror = () => { checksWorker = null; resolve(null); };
+      }
+      const id = `${Date.now()}-${Math.random()}`;
+      const answer = (e) => {
+        if (e.data.id !== id) return;
+        checksWorker.removeEventListener("message", answer);
+        resolve(e.data.error ? null : e.data.result);
+      };
+      checksWorker.addEventListener("message", answer);
+      checksWorker.postMessage({ id, payload: { settings: S, files, external: externalTexts, questions: questionResults } });
+    } catch {
+      resolve(null);
+    }
+  });
+  checksRun = { version: V.version, promise };
+  return promise;
+}
+
+async function loadRules() {
+  if (!rulesInfo) rulesInfo = await fetch("rules.json").then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+  return rulesInfo;
+}
+
+/** The Facet table's rows for the files as they are now (kept until a file, the problems or the changes change). */
+function currentRows(issues) {
+  const c = rowsCache;
+  if (c && c.version === V.version && c.issues === issues && c.changed === changed && c.feedback === feedback) return c.rows;
+  const rows = tableRows(V, O, { issues: issues || [], feedback, changed: new Set(changed.keys()) });
+  rowsCache = { version: V.version, issues, changed, feedback, rows };
+  return rows;
+}
+
+/** After a save: the problems the checks find in the saved files, as a notice. They run in a worker, so the
+ * save itself isn't held up; a later save reports for itself. */
+let reports = 0;
+function reportChecks(paths) {
+  const mine = ++reports;
+  projectChecks().then((r) => {
+    if (!r || mine !== reports) return;
+    const found = r.issues.filter((i) => paths.includes(i.file));
+    if (found.length) notice([`Saved, but the checks found ${found.length} problem(s): `, h("ul", {}, found.map((i) => h("li", {}, i.message)))], found.some((i) => i.severity === "error"));
+  });
+}
+
+/** The home screen: what needs doing (queues), the saved views and the modules. */
 function renderWelcome() {
   renderTree();
+  const at = lastHash;
   const counts = {};
   for (const t of V.terms.values()) counts[t.module] = (counts[t.module] || 0) + 1;
+  const todo = h("div", { class: "ed-queues", "aria-busy": "true" }, h("p", { class: "muted" }, "Checking the project…"));
+  const byRule = h("div", {});
+  const saved = h("div", {});
   $("#ed-content").replaceChildren(h("div", { class: "ed-welcome" },
-    h("h1", {}, "Edit the vocabulary"),
-    h("p", { class: "ed-sub" }, B && B.kind === "github"
-      ? "Pick a term on the left, or add a new one. What you save is your own draft, which only you see; nothing changes in the published vocabulary until you submit it for review and a maintainer accepts it."
-      : "Pick a term on the left, or add a new one. Changes are saved straight into the project's files."),
+    h("h1", {}, "Workspace"),
+    h("p", { class: "ed-sub" }, "What needs doing, the saved views and the modules. Press ", h("kbd", {}, `${MOD}K`), " to find anything. ",
+      !B ? "Sign in to make changes." : B.kind === "github"
+        ? "What you save is your own draft, which only you see; nothing changes in the published vocabulary until you submit it for review and a maintainer accepts it."
+        : "Changes are saved straight into the project's files."),
+    h("h2", {}, "To do"), todo, byRule, saved,
+    h("h2", {}, "Modules"),
     h("div", { class: "cards" }, S.modules.map((m) => h("a", { class: "card", href: `#module=${m.id}` },
       h("h3", {}, m.title), h("p", { class: "muted" }, `${m.stageLabel || ""}${m.stageLabel ? " · " : ""}${counts[m.id] || 0} terms${O.classes(m.id).length ? `, ${O.classes(m.id).length} classes` : ""}${m.steward ? ` · steward ${m.steward}` : ""}`))))));
+  const rowsNow = currentRows(checksRun && checksRun.version === V.version && checksRun.done ? checksRun.done : null);
+  drawSavedViews(saved, rowsNow);
+  Promise.all([projectChecks(), loadRules()]).then(([result, rules]) => {
+    const issues = result ? result.issues : null;
+    if (lastHash !== at || !todo.isConnected) return;
+    if (checksRun) checksRun.done = issues;
+    const rows = currentRows(issues);
+    const { queues: qs, rules: rq } = queues(rows, rules, { languages: S.languages });
+    const card = (q) => h("a", { class: ["ed-queue", q.count ? "" : "empty", q.severity || ""].join(" ").trim(), href: "#" + facetHash({ title: q.title, filters: q.filters }) },
+      h("span", { class: "ed-queue-n" }, String(q.count)), h("span", {}, h("strong", {}, q.title), h("small", { class: "muted" }, q.hint)));
+    todo.removeAttribute("aria-busy");
+    todo.replaceChildren(...qs.filter((q) => q.count || ["errors", "definitions"].includes(q.id)).map(card),
+      ...(issues === null ? [h("p", { class: "muted small" }, "The problems couldn't be checked in this browser; run termloom validate.")] : []));
+    byRule.replaceChildren(rq.length ? h("details", { class: "ed-rules" }, h("summary", {}, `Problems by rule (${rq.length})`),
+      h("ul", {}, rq.map((q) => h("li", {}, h("a", { href: "#" + facetHash({ title: q.title, filters: q.filters }) }, q.title),
+        h("small", { class: "muted" }, ` · ${q.count} · ${q.severity} · ${q.hint}`))))) : "");
+    drawSavedViews(saved, rows);
+  });
+}
+
+function drawSavedViews(box, rows) {
+  const list = [...views].map(([path, text]) => [path, readView(text)]).filter(([, v]) => v)
+    .sort((a, b) => a[1].title.localeCompare(b[1].title));
+  if (!list.length) return box.replaceChildren();
+  box.replaceChildren(h("h2", {}, "Saved views"), h("ul", { class: "ed-views" }, list.map(([path, v]) => {
+    const n = filterRows(rows, v.filters, queryOrder(V, O, v.query)).length;
+    return h("li", {}, h("a", { href: `#view=${encodeURIComponent(path)}` }, v.title), h("small", { class: "muted" }, ` · ${n}`),
+      v.description ? h("small", { class: "muted" }, ` · ${v.description}`) : null);
+  })));
+}
+
+const KIND_WORDS = { term: "term", class: "class", object: "relationship", datatype: "value", annotation: "annotation", property: "property", individual: "individual" };
+
+/** The Facet table: every term, class, property and individual, filtered by facets and text. `state`:
+ * {title, filters, query, sort, view (the saved view's path)}. */
+function renderFacets(state) {
+  renderTree();
+  const at = lastHash;
+  const st = { title: state.title || "", filters: state.filters || {}, query: state.query || "", sort: state.sort || "name", view: state.view || "" };
+  let issues = checksRun && checksRun.version === V.version && checksRun.done !== undefined ? checksRun.done : null;
+  const valueName = (facet, v) => (facet === "module" ? moduleTitle(v) : facet === "rule" ? v : (VALUE_NAMES[facet] || {})[v] || v);
+  const head = h("h1", {}, st.title || "Find and filter");
+  const sub = h("p", { class: "ed-sub" });
+  const query = h("input", { class: "ed-input", type: "search", value: st.query, placeholder: "Narrow down: a name, other name, identifier or words of a definition", "aria-label": "Narrow down by text" });
+  const sort = h("select", { class: "ed-input ed-sort", "aria-label": "Sort by" },
+    [["name", "Sort by name"], ["kind", "by kind"], ["module", "by module"], ["status", "by status"], ["severity", "by problems"]]
+      .map(([k, t]) => h("option", { value: k, selected: k === st.sort }, t)));
+  const side = h("aside", { class: "ed-facets", "aria-label": "Filters" });
+  const body = h("div", { class: "ed-ftable-body", tabindex: "-1" });
+  const list = new VirtualList(body, { rowHeight: 34, draw: drawFacetRow });
+  const actions = h("div", { class: "ed-ftable-actions" });
+  $("#ed-content").replaceChildren(h("div", { class: "ed-ftable" }, head, sub,
+    h("div", { class: "ed-ftable-tools" }, query, sort), actions,
+    h("div", { class: "ed-ftable-main" }, side, h("div", { class: "ed-ftable-grid", role: "table", "aria-label": "Results" },
+      h("div", { class: "ed-frow ed-fhead", role: "row" }, ["Name", "Kind", "Module", "Status", "Problems", "Definition"].map((c) => h("span", { role: "columnheader" }, c))),
+      body))));
+
+  function drawFacetRow(r) {
+    const onto = r.kind !== "term";
+    const href = onto ? itemHref(r.key) : `#term=${encodeURIComponent(V.terms.get(r.key)?.id || "")}`;
+    const worst = r.problems.find((p) => p.severity === r.severity);
+    return h("div", { class: "ed-frow", role: "row" },
+      h("span", { role: "cell" }, h("a", { href }, r.name), r.changed ? h("span", { class: "ed-dot", title: "Changed" }, "●") : null, r.feedback ? h("span", { class: "ed-badge", title: `${r.feedback} open feedback` }, String(r.feedback)) : null),
+      h("span", { role: "cell", class: "muted" }, KIND_WORDS[r.kind] || r.kind),
+      h("span", { role: "cell", class: "muted" }, moduleTitle(r.module)),
+      h("span", { role: "cell", class: r.status === "draft" ? "muted" : null }, r.status),
+      h("span", { role: "cell", title: r.problems.map((p) => p.message).join("\n") || null },
+        r.problems.length ? h("span", { class: `ed-sev ${r.severity}` }, `${r.problems.length} ${r.problems.length === 1 ? VALUE_NAMES.severity[r.severity].replace(/s$/, "") : VALUE_NAMES.severity[r.severity]}`) : "",
+        worst ? h("small", { class: "muted" }, ` ${worst.rule}`) : null),
+      h("span", { role: "cell", class: "ed-fdef", title: r.definition || null }, r.definition === null ? "" : r.definition || h("em", { class: "muted" }, "none")));
+  }
+
+  function save(replace) {
+    history.replaceState(null, "", "#" + facetHash({ ...st, view: st.view || undefined }));
+    lastHash = location.hash.slice(1);
+    if (replace !== false) draw();
+  }
+
+  function toggle(facet, value, on) {
+    const now = new Set(st.filters[facet] || []);
+    on ? now.add(value) : now.delete(value);
+    if (now.size) st.filters[facet] = [...now]; else delete st.filters[facet];
+    save();
+  }
+
+  function draw() {
+    const rows = currentRows(issues);
+    const order = queryOrder(V, O, st.query);
+    const shown = filterRows(rows, st.filters, order, st.sort);
+    const counts = facetCounts(rows, st.filters, order);
+    const active = Object.values(st.filters).reduce((n, v) => n + v.length, 0);
+    sub.replaceChildren(`${shown.length} of ${rows.length}`, issues === null ? " · checking for problems…" : "",
+      ...(active || st.query ? [" · ", h("button", { class: "ed-btn link", type: "button", onclick: () => { st.filters = {}; st.query = ""; query.value = ""; save(); } }, "Clear the filters")] : []));
+    side.replaceChildren(...FACETS.map((f) => {
+      const m = counts[f.key];
+      const chosen = new Set(st.filters[f.key] || []);
+      const vals = [...new Set([...(f.values || []).filter((v) => m.has(v)), ...[...m.keys()].sort((a, b) => m.get(b) - m.get(a)), ...chosen])];
+      if (!vals.length || (vals.length === 1 && !chosen.size && f.key !== "kind")) return null;
+      const box = h("fieldset", { class: "ed-facet" }, h("legend", {}, f.title));
+      const many = vals.length > 8 && !chosen.size;
+      vals.forEach((v, i) => box.append(h("label", { class: many && i >= 6 ? "more" : null },
+        h("input", { type: "checkbox", checked: chosen.has(v), onchange: (e) => toggle(f.key, v, e.target.checked) }),
+        h("span", { title: f.key === "rule" && rulesInfo && rulesInfo[v] ? rulesInfo[v].what : null }, valueName(f.key, v)),
+        h("small", { class: "muted" }, String(m.get(v) || 0)))));
+      if (many) box.append(h("button", { class: "ed-btn link", type: "button", onclick: (e) => { box.classList.add("all"); e.target.remove(); } }, `All ${vals.length}…`));
+      return box;
+    }).filter(Boolean));
+    list.show(shown);
+    if (!shown.length) body.querySelector(".ed-vlist").replaceChildren(h("p", { class: "muted", style: "padding: 12px" }, "Nothing matches these filters."));
+    actions.replaceChildren(...[
+      h("button", { class: "ed-btn", type: "button", onclick: copyLink }, "Copy link"),
+      canWrite && B ? h("button", { class: "ed-btn", type: "button", onclick: () => saveView(false) }, st.view ? "Save as a new view…" : "Save as a view…") : null,
+      canWrite && B && st.view ? h("button", { class: "ed-btn primary", type: "button", onclick: () => saveView(true) }, "Update this view") : null].filter(Boolean));
+  }
+
+  async function copyLink() {
+    const url = location.href.split("#")[0] + "#" + facetHash({ ...st, view: undefined });
+    try { await navigator.clipboard.writeText(url); toast("Link copied."); } catch { toast(url); }
+  }
+
+  function saveView(update) {
+    const name = h("input", { class: "ed-input", value: update ? st.title : st.title || "", placeholder: "e.g. Shipping terms without a definition", "aria-label": "Name of the view" });
+    const about = h("input", { class: "ed-input", value: (update && views.has(st.view) ? readView(views.get(st.view))?.description : "") || "", "aria-label": "What it is for (optional)" });
+    const err = h("p", { class: "ed-error", role: "alert" });
+    const ok = h("button", { class: "ed-btn primary", type: "submit" }, update ? "Update the view" : "Save the view");
+    dialog(h("form", { onsubmit: async (e) => {
+      e.preventDefault();
+      const title = name.value.trim();
+      if (!title) { err.textContent = "Give the view a name."; return; }
+      const path = update ? st.view : viewPath(title, new Set(views.keys()));
+      const text = viewText({ title, description: about.value, filters: st.filters, query: st.query });
+      ok.disabled = true;
+      try {
+        const live = await B.read(path);
+        if (live && !update) throw new Error("A view with that name was just saved by someone else. Choose another name.");
+        await B.write(path, text, live ? live.sha : null, `${update ? "Update" : "Save"} the view "${title}"`);
+        views.set(path, text);
+        $("#ed-dialog").close();
+        await refreshChanges();
+        toast(update ? "View updated." : "View saved. Everyone working on the project gets it with your changes.");
+        st.title = title;
+        st.view = path;
+        head.textContent = title;
+        save();
+      } catch (ex) {
+        err.textContent = ex.message;
+        ok.disabled = false;
+      }
+    } },
+    h("h2", {}, update ? "Update this view" : "Save as a view"),
+    h("p", { class: "small muted" }, "A view keeps these filters under a name, as a file in the project (", h("code", {}, update ? st.view : "views/…"), "), so everyone working on it can use it. It is reviewed with your other changes."),
+    h("label", { class: "ed-field" }, h("span", {}, "Name"), name),
+    h("label", { class: "ed-field" }, h("span", {}, "What it is for ", h("span", { class: "muted" }, "(optional)")), about),
+    err, h("div", { class: "ed-actions" }, ok, closeButton())));
+    name.focus();
+  }
+
+  let typing = null;
+  query.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => { st.query = query.value; save(); }, 120); });
+  sort.addEventListener("change", () => { st.sort = sort.value; save(); });
+  draw();
+  if (issues === null) Promise.all([projectChecks(), loadRules()]).then(([result]) => {
+    const found = result ? result.issues : null;
+    if (checksRun) checksRun.done = found;
+    if (lastHash.split("&")[0] !== at.split("&")[0] || !body.isConnected) return;
+    issues = found === null ? [] : found;
+    draw();
+  });
+  else loadRules();
 }
 
 function renderSignIn() {
@@ -946,15 +1230,14 @@ async function save() {
   editor.statusEl.textContent = "Saving…";
   try {
     if (isNew && B.kind === "local" && await B.read(path)) throw new ConflictError(`A file ${path} already exists.`);
-    const result = await B.commit(changes, message);
+    await B.commit(changes, message);
     for (const c of changes) V.setFile(c.path, c.text);
     editor.dirty = false;
     editor.saving = false;
     await refreshChanges();
     toast(isNew ? `Added "${name}".` : moved ? `Moved "${name}" to ${moduleTitle}.` : `Saved "${name}".`);
-    if (result.issues && result.issues.length) {
-      notice([`Saved, but the checks found ${result.issues.length} problem(s): `, h("ul", {}, result.issues.map((i) => h("li", {}, i.message)))], result.issues.some((i) => i.severity === "error"));
-    } else notice("");
+    notice("");
+    reportChecks(changes.map((c) => c.path));
     if (isNew || moved) go(`term=${encodeURIComponent(id)}`);
     else await openTerm(iriValue);
   } catch (e) {
@@ -1230,14 +1513,12 @@ async function commitAll(changes, message, done) {
   const dlg = $("#ed-dialog");
   try {
     const withSha = await Promise.all(changes.map(async (c) => ({ ...c, sha: V.files.has(c.path) ? await blobSha(V.files.get(c.path).text) : null })));
-    const result = (await B.commit(withSha, message)) || {};
+    await B.commit(withSha, message);
     for (const c of withSha) V.setFile(c.path, c.text);
     dlg.close();
     await refreshChanges();
     toast(done);
-    if (result.issues && result.issues.length) {
-      notice([`Saved, but the checks found ${result.issues.length} problem(s): `, h("ul", {}, result.issues.map((i) => h("li", {}, i.message)))], result.issues.some((i) => i.severity === "error"));
-    }
+    reportChecks(withSha.map((c) => c.path));
     route();
     return true;
   } catch (e) {
@@ -1586,11 +1867,11 @@ async function setStatus(iriValue, status) {
     const before = form.status;
     form.status = status;
     const text = V.write(V.applyForm(f.triples, form), f.prefixes);
-    const result = await B.write(t.path, text, live ? live.sha : null, `Change status of "${name}" from ${before || "none"} to ${status}`);
+    await B.write(t.path, text, live ? live.sha : null, `Change status of "${name}" from ${before || "none"} to ${status}`);
     V.setFile(t.path, text);
     await refreshChanges();
     toast(status === "deprecated" ? `"${name}" is deprecated. Say on its form which term replaces it.` : `"${name}" is now ${status}.`);
-    if (result && result.issues && result.issues.some((i) => i.severity === "error")) notice(`Saved, but the checks found problems with "${name}".`, true);
+    reportChecks([t.path]);
   } catch (e) {
     notice(e instanceof ConflictError ? `"${name}" was changed elsewhere in the meantime; try again.` : `Could not change the status: ${e.message}`, true);
   }
@@ -1632,6 +1913,8 @@ function actions() {
   add("New class", () => go(`newclass=${module}`), "", canWrite && hasOntology(module));
   add("New property", () => go(`newproperty=${module}`), "", canWrite && hasOntology(module));
   add("New individual", () => go(`newindividual=${module}`), "", canWrite && O.classes().length > 0);
+  add("Workspace: what needs doing", () => go(""));
+  add("Find and filter every term, class and property", () => go("facets="));
   add("Your changes", showChanges, "", !!B);
   add("Find a term in the sidebar", () => $("#ed-search").focus(), "/");
   for (const m of S.modules) if (m.id !== module) add(`Go to module ${m.title}`, () => go(`module=${m.id}`));
@@ -1693,7 +1976,9 @@ function openPalette() {
     const byId = new Map(S.modules.map((m) => [m.id, m]));
     const mods = find ? rank(q, S.modules.map((m) => [m.id, [m.title], m.id, ""]), (id) => byId.get(id).title, 3).map((x) => byId.get(x.key))
       .map((m) => ({ title: m.title, sub: `module · ${(m.stageLabel || m.stage || "").toLowerCase()}`, run: () => go(`module=${m.id}`) })) : [];
-    hits = [...mods, ...terms, ...items, ...acts].slice(0, 16);
+    const saved = find ? rank(q, [...views].map(([p, t]) => [p, [readView(t)?.title || p], p, readView(t)?.description || ""]),
+      (p) => readView(views.get(p))?.title || p, 3).map((x) => ({ title: readView(views.get(x.key))?.title || x.key, sub: "saved view", run: () => go(`view=${encodeURIComponent(x.key)}`) })) : [];
+    hits = [...mods, ...saved, ...terms, ...items, ...acts].slice(0, 16);
     active = Math.min(active, Math.max(hits.length - 1, 0));
     listEl.replaceChildren(...hits.map((x, n) => h("li", { role: "option", class: n === active ? "active" : null, "aria-selected": String(n === active),
       onmousedown: (e) => { e.preventDefault(); run(x); } },
@@ -2512,15 +2797,14 @@ async function saveItem() {
   editor.statusEl.textContent = "Saving…";
   try {
     if (isNew && B.kind === "local" && await B.read(changes[0].path)) throw new ConflictError(`A file ${changes[0].path} already exists.`);
-    const result = await B.commit(changes, message);
+    await B.commit(changes, message);
     for (const c of changes) V.setFile(c.path, c.text);
     editor.dirty = false;
     editor.saving = false;
     await refreshChanges();
     toast(isNew ? `Added "${name}".` : moved ? `Moved "${name}" to ${moduleTitle(form.module)}.` : `Saved "${name}".`);
-    if (result.issues && result.issues.length) {
-      notice([`Saved, but the checks found ${result.issues.length} problem(s): `, h("ul", {}, result.issues.map((i) => h("li", {}, i.message)))], result.issues.some((i) => i.severity === "error"));
-    } else notice("");
+    notice("");
+    reportChecks(changes.map((c) => c.path));
     if (isNew || moved) go(`${form.kind === "individual" ? "individual" : "class"}=${encodeURIComponent(id)}`);
     else await openItem(target.iri);
   } catch (e) {
@@ -2590,7 +2874,7 @@ async function showChanges() {
   const byPath = new Map([...V.terms.values(), ...O.items.values()].map((t) => [t.path, t]));
   const labelOf = (t) => (V.terms.has(t.iri) ? V.label(t.iri) : O.name(t.iri));
   const hrefOf = (t) => (V.terms.has(t.iri) ? `#term=${encodeURIComponent(t.id)}` : itemHref(t.iri));
-  const fileId = (p) => p.split("/").pop().replace(/\.ttl$/, "");
+  const fileId = (p) => (isViewPath(p) ? `view "${readView(views.get(p) || "")?.title || p}"` : p.split("/").pop().replace(/\.ttl$/, ""));
   const isRemoved = (st) => st === "removed" || st === "deleted";
   // A moved term: its old file is removed and a file with the same name was added in another module.
   const movedFrom = new Map();
@@ -2690,16 +2974,22 @@ async function undo(path) {
       return files.get(p);
     };
     const termsOf = (f) => [...V.termsIn(f.official), ...V.termsIn(f.live && f.live.text)];
-    const terms = new Set(termsOf(await load(path)));
+    const view = isViewPath(path); // a saved view: only its own file
+    const terms = new Set(view ? [] : termsOf(await load(path)));
+    if (view) await load(path);
     const paths = [path];
-    for (const p of changed.keys()) {
-      if (p !== path && termsOf(await load(p)).some((x) => terms.has(x))) paths.push(p);
+    for (const p of view ? [] : changed.keys()) {
+      if (p !== path && !isViewPath(p) && termsOf(await load(p)).some((x) => terms.has(x))) paths.push(p);
     }
     const changes = paths.map((p) => ({ path: p, text: files.get(p).official, sha: files.get(p).live ? files.get(p).live.sha : null }))
       .filter((c) => c.text !== null || c.sha !== null);
-    const names = [...terms].map((x) => (V.terms.has(x) ? V.label(x) : O.items.has(x) ? O.name(x) : x.split(/[/#]/).pop())).join(", ") || path;
+    const viewTitle = view ? readView(files.get(path).live?.text || files.get(path).official || "")?.title : "";
+    const names = view ? `the view "${viewTitle || path}"` : [...terms].map((x) => (V.terms.has(x) ? V.label(x) : O.items.has(x) ? O.name(x) : x.split(/[/#]/).pop())).join(", ") || path;
     if (changes.length) await B.commit(changes, `Undo changes to ${names}`);
-    for (const c of changes) V.setFile(c.path, c.text);
+    for (const c of changes) {
+      if (isViewPath(c.path)) c.text === null ? views.delete(c.path) : views.set(c.path, c.text);
+      else V.setFile(c.path, c.text);
+    }
     await refreshChanges();
     toast(`Undid the changes to ${names}.`);
     showChanges();

@@ -281,3 +281,44 @@ body.ed { min-height: 100vh; display: flex; flex-direction: column; }
 .ed-value .ed-chips { margin: 0; }
 .ed-value:has([aria-invalid]) { border-color: var(--danger, #b42318); }
 .ed-members { columns: 2; margin: 6px 0 10px; }
+
+/* The Workspace: queues of what needs doing, saved views and modules. */
+.ed-queues { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin: 0 0 12px; }
+.ed-queue { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); color: var(--ink); }
+.ed-queue:hover { border-color: var(--accent); text-decoration: none; }
+.ed-queue strong { display: block; font-size: 0.95rem; }
+.ed-queue small { display: block; font-size: 0.8rem; line-height: 1.35; }
+.ed-queue-n { font-size: 1.5rem; font-weight: 700; min-width: 2.2ch; color: var(--accent); line-height: 1.1; font-variant-numeric: tabular-nums; }
+.ed-queue.empty .ed-queue-n { color: var(--muted); }
+.ed-rules { margin: 0 0 16px; font-size: 0.92rem; }
+.ed-rules summary { cursor: pointer; color: var(--muted); }
+.ed-rules ul, .ed-views { margin: 8px 0 0; padding-left: 18px; }
+.ed-welcome h2 { font-size: 1.05rem; margin: 22px 0 10px; }
+
+/* The Facet table: filters on the left, a virtualized table on the right. */
+.ed-ftable-tools { display: flex; gap: 8px; margin: 0 0 8px; }
+.ed-ftable-tools .ed-input { flex: 1; }
+.ed-ftable-tools .ed-sort { flex: 0 0 auto; width: auto; }
+.ed-ftable-actions { display: flex; gap: 8px; margin: 0 0 12px; }
+.ed-ftable-main { display: grid; grid-template-columns: 220px 1fr; gap: 16px; align-items: start; }
+.ed-facets { position: sticky; top: 64px; max-height: calc(100vh - 90px); overflow: auto; font-size: 0.88rem; }
+.ed-facet { border: 0; margin: 0 0 14px; padding: 0; }
+.ed-facet legend { font-size: 0.75rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: 4px; padding: 0; }
+.ed-facet label { display: flex; gap: 6px; align-items: center; padding: 1px 0; cursor: pointer; }
+.ed-facet label span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-facet label small { font-variant-numeric: tabular-nums; }
+.ed-facet label.more { display: none; }
+.ed-facet.all label.more { display: flex; }
+.ed-ftable-grid { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); overflow: hidden; }
+.ed-ftable-body { height: calc(100vh - 290px); min-height: 240px; overflow: auto; }
+.ed-frow { display: grid; grid-template-columns: minmax(140px, 1.3fr) 90px 110px 80px 130px minmax(160px, 2fr); gap: 10px; align-items: center; padding: 0 12px; font-size: 0.9rem; box-sizing: border-box; border-bottom: 1px solid var(--line); }
+.ed-ftable-body .ed-frow { position: absolute; left: 0; right: 0; }
+.ed-frow > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ed-fhead { font-size: 0.75rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); height: 32px; background: var(--bg); }
+.ed-fdef { color: var(--muted); }
+.ed-sev { font-size: 0.8rem; padding: 1px 7px; border-radius: 99px; }
+.ed-sev.error { background: #fde7e5; color: var(--bad); }
+.ed-sev.warning { background: #fff3d6; color: #8a5a00; }
+.ed-sev.info { background: var(--accent-soft); color: var(--accent); }
+.ed-dot { color: var(--warn); font-size: 0.7em; margin-left: 5px; }
+@media (max-width: 900px) { .ed-ftable-main { grid-template-columns: 1fr; } .ed-facets { position: static; max-height: none; } }

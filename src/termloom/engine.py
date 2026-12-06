@@ -34,7 +34,7 @@ def node() -> str:
 
 
 def run(payload: dict) -> dict:
-    result = subprocess.run([node(), str(ENGINE)], input=json.dumps(payload, ensure_ascii=False), capture_output=True,
+    result = subprocess.run([node(), str(ENGINE)], input=json.dumps(payload, ensure_ascii=False), capture_output=True, check=False,
                             text=True, encoding="utf-8")
     if result.returncode != 0:
         lines = result.stderr.strip().splitlines()

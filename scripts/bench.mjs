@@ -6,6 +6,7 @@
 //   node --expose-gc scripts/bench.mjs huge         # one size
 import { Vocabulary } from "../src/termloom/editor/model.js";
 import { Ontology } from "../src/termloom/editor/ontology.js";
+import { facetRows, facetCounts, filterRows } from "../src/termloom/editor/facets.js";
 import { SETTINGS, SIZES, syntheticFiles } from "../tests/js/fixtures/synthetic.mjs";
 
 /** Median milliseconds of `runs` calls of `f`. */
@@ -42,6 +43,10 @@ export function measure([terms, classes, properties]) {
   // The Finder at its slowest: nothing matches a name as typed, so every name is tried with typos and every
   // definition is read; terms, then classes and properties, as the palette does.
   out.finder = ms(() => { V.find("trem nubmer 12x"); O.find("clsas 12x", { external: false }); });
+  // The Facet table: its rows after a save, then a click on a facet value (filter, count, sort).
+  let rows;
+  out.tableRows = ms(() => { rows = facetRows(V, O); });
+  out.tableFilter = ms((i) => { const f = { status: [i % 2 ? "draft" : "approved"], kind: ["term"] }; filterRows(rows, f); facetCounts(rows, f); });
   if (globalThis.gc) { globalThis.gc(); out.heapMB = process.memoryUsage().heapUsed / 1e6; }
   return out;
 }

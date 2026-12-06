@@ -22,6 +22,8 @@ const BUDGETS = {
   open: [50, "opening a class's form"],
   search: [50, "searching the terms"],
   finder: [50, "the Finder, when only a typo or a definition matches"],
+  tableRows: [100, "the Facet table's rows, after a save"],
+  tableFilter: [50, "choosing a value in the Facet table"],
   heapMB: [150, "memory, in MB"],
 };
 

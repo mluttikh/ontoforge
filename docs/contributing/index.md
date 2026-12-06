@@ -56,7 +56,13 @@ are written once, in JavaScript: `src/termloom/editor/checks.js`, with the rules
 `editor/rules.json`. The editor runs them in the browser; `termloom validate`, the website build and CI
 run them with Node.js through `engine.py`. Don't add such a check in Python. Only checks that need other
 tools are Python: SHACL shapes (pyshacl), competency questions (SPARQL), review campaigns and the
-layout of the files (rules marked `"where": "python"` in `rules.json`). `tests/js/engine.test.mjs` checks that the patched indexes always equal a
+layout of the files (rules marked `"where": "python"` in `rules.json`).
+
+The editor runs the same engine in a worker (`checks-worker.js`) on the files as they are, for the
+Workspace, *Find and filter* (`facets.js`), a module's readiness and the problems reported after a
+save. That is why `snapshot.json` carries the external ontologies' Turtle, and why the local server no
+longer validates after each write. `tests/test_engine.py` checks that the editor, given its own
+`settings.json` and `snapshot.json`, finds what `termloom validate` finds. `tests/js/engine.test.mjs` checks that the patched indexes always equal a
 full rebuild.
 
 ### Style

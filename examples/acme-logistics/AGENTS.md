@@ -18,6 +18,7 @@ Configuration is in `ontology.yaml`; the published website is generated from the
   when the team wants that.
 - `shapes/`: SHACL rules every term must satisfy.
 - `reviews/<name>.yaml`: review campaigns (title, deadline, reviewers, which terms).
+- `views/<name>.json`: saved views of the editor's *Find and filter* (title, filters, query); written by the editor.
 - Branches `edit/<user>-<time>` come from the browser editor (one commit per saved term).
 - `dist/`: generated output. Never edit it.
 

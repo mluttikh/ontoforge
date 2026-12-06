@@ -21,6 +21,7 @@ termloom's code and templates, so they match the version they were published wit
 | `vocab/<module>/<id>.ttl` | One term (a `skos:Concept`); with `layout: by-letter`, `vocab/<module>/<letter>/<id>.ttl`. See [File structure](../concepts/file-structure.md); other `.ttl` files work too. |
 | `shapes/*.ttl` | [SHACL rules](../guides/engineers/shacl.md). |
 | `reviews/<name>.yaml` | [Review campaigns](../guides/stewards/reviews.md). |
+| `views/<name>.json` | [Saved views](../guides/stewards/editor.md#find-and-filter) of the editor's *Find and filter*. |
 | `.github/workflows/` | The [workflows](workflows.md). |
 | `.github/ISSUE_TEMPLATE/` | The [issue forms](labels-and-forms.md#issue-forms). |
 | `feedback-bot/` | The optional [feedback bot](../guides/admins/feedback-bot.md). |
