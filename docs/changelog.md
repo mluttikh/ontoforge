@@ -15,6 +15,14 @@ termloom is in early development. It has no releases yet: install it from the `m
   keep read-only, such as "only things that are not a truck", can now be edited. `termloom add-class`
   takes `--rule` and `--defined-as` in the same syntax. See [Add rules](guides/engineers/ontology.md#add-rules)
   and [Full definitions](guides/engineers/ontology.md#full-definitions).
+- **Keys, kinds without overlap, same and different individuals.** A class can be *identified by*
+  properties (`owl:hasKey`, `add-class --key "tracking number"`) and *divided into* kinds without
+  overlap (`owl:disjointUnionOf`, `add-class --divided-into "Road shipment, Rail shipment"`); an
+  individual can be the *same as* or *different from* another (`add-individual --same-as`,
+  `--different-from`). All in the editor and on the website; the consistency checks know that each
+  kind is a kind of the whole, and the new rule `individual-same` catches an individual that is both.
+  The class form also shows `owl:AllDisjointClasses` groups it belongs to. The demo's Shipment is
+  identified by its tracking number.
 - **Limits on values** (OWL datatype restrictions): "whole number, at least 0 and at most 40", "text
   of at most 8 characters", "matching `^ACME-`". On a value property's kind of value
   (`add-property --range "whole number[>= 0, <= 40]"`, or rows under *Kind of value* in the editor),

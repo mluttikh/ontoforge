@@ -64,7 +64,8 @@ def cmd_add_class(args) -> int:
     cfg = _config(args)
     path = add_class(cfg, args.module, args.label or "", id=args.id or "", definition=args.definition or "",
                      subclass_of=args.subclass_of or [], term=args.term or "", status=args.status,
-                     rules=args.rule or [], defined_as=args.defined_as or [])
+                     rules=args.rule or [], defined_as=args.defined_as or [],
+                     keys=args.key or [], divided_into=args.divided_into or [])
     print(f"Added {path.relative_to(cfg.root)}")
     return 0
 
@@ -94,7 +95,8 @@ def cmd_add_individual(args) -> int:
             return 2
         values.append((prop.strip(), value))
     path = add_individual(cfg, args.module, args.label, types=args.type or [], id=args.id or "",
-                          definition=args.definition or "", values=values, status=args.status)
+                          definition=args.definition or "", values=values, status=args.status,
+                          same_as=args.same_as or [], different_from=args.different_from or [])
     print(f"Added {path.relative_to(cfg.root)}")
     return 0
 
@@ -903,6 +905,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--subclass-of", action="append", help="a broader class: id, name, prefix:name or IRI")
     s.add_argument("--rule", action="append", help="what is true of every member, in Manchester syntax, "
                    "e.g. 'hasDriver exactly 1 Person'")
+    s.add_argument("--key", action="append", help="properties whose values together identify a member, "
+                   "separated by commas, e.g. 'tracking number'")
+    s.add_argument("--divided-into", action="append", help="kinds without overlap that make up the class, "
+                   "separated by commas, e.g. 'Road shipment, Rail shipment'")
     s.add_argument("--defined-as", action="append", help="a full definition in Manchester syntax, "
                    "e.g. \"Vehicle and (hasDriver some Person)\"")
     s.add_argument("--status", default="draft", choices=["draft", "approved", "deprecated", "withdrawn"],
@@ -920,6 +926,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--definition", help="what it is")
     s.add_argument("--value", action="append", help="a value: property=value, such as 'max speed=90' or "
                                                     "'operated by=speedy-freight' (repeatable)")
+    s.add_argument("--same-as", action="append", help="the same individual under another name, e.g. in another "
+                   "dataset: id, name, prefix:name or IRI")
+    s.add_argument("--different-from", action="append", help="an individual that is surely not this one")
     s.add_argument("--status", default="draft", choices=["draft", "approved", "deprecated", "withdrawn"],
                    help="its status")
     s.set_defaults(func=cmd_add_individual)

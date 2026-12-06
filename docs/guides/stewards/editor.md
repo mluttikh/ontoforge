@@ -129,7 +129,12 @@ in a sentence what it says.
 `hasShipper some (Shipper or Consignee)`. Type in it: names are suggested as you type (Tab or Enter
 picks one), and a mistake is explained when you pause. **In words** goes back to the rows. Both edit the
 same rule. Rules and definitions you don't change are saved exactly as they were written; parts the
-editor has no rows for, such as datatype facets, are shown in words and kept as they are.
+editor has no rows for are shown in words and kept as they are.
+
+**Identified by** gives a class a key: properties whose values together identify a member, such as
+a shipment's tracking number. **Is divided into** lists kinds that together make up the class
+without overlap: every member is exactly one of them. An individual's form has **Same as**, for the
+same thing under another name, and **Different from**, for individuals that are surely not this one.
 
 ### The graph
 
@@ -226,7 +231,7 @@ and push as usual. *History* comes from Git. *Open feedback* shows when the GitH
 ## What the editor can't do
 
 Change module settings, or annotation properties and axioms about several classes at once (such as
-`owl:AllDisjointClasses` in a module's `_ontology.ttl`): change those in the files or in
+`owl:AllDisjointClasses` in a module's `_ontology.ttl`, which the class's form shows): change those in the files or in
 [Protégé](../engineers/protege.md). Of the SHACL rules, the editor changes only a class's checks on
 data; change the vocabulary's own rules in `shapes/`. Statements the form doesn't show, such as notes or blank nodes written by
 hand, are kept as they are when you save.

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "macros-review.html" import proposal_buttons with context %}
-{% from "macros.html" import history_block, status_badge, ref_list %}
+{% from "macros.html" import history_block, status_badge, ref_list, ref_links %}
 {% block title %}{{ c.label }} · {{ cfg.title }}{% endblock %}
 {% block content %}
 <nav class="crumbs">
@@ -32,6 +32,8 @@
 
     {% if c.kind == "individual" %}
     <p><span class="label">Is a</span> {% for t in c.types %}<a href="{{ t.url }}" title="{{ t.definition }}">{{ t.label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    {% if c.same_as %}<p><span class="label">Same as</span> {{ ref_links(c.same_as) }}</p>{% endif %}
+    {% if c.different_from %}<p><span class="label">Different from</span> {{ ref_links(c.different_from) }}</p>{% endif %}
     {% if c.values %}
     <h2>Values</h2>
     <table class="props">
@@ -50,6 +52,8 @@
       <div><h3>Kinds of {{ c.label }}</h3>{{ ref_list(c.subclasses) }}</div>
       <div><h3>Never also</h3>{{ ref_list(c.disjoint) }}</div>
     </div>
+    {% if c.divisions %}{% for d in c.divisions %}<p><span class="label">Divided into</span> {{ ref_links(d) }} <span class="muted small">(every {{ c.label }} is exactly one of these)</span></p>{% endfor %}{% endif %}
+    {% if c.keys %}{% for k in c.keys %}<p><span class="label">Identified by</span> {{ ref_links(k) }} <span class="muted small">(no two have the same)</span></p>{% endfor %}{% endif %}
     {% if c.rules or c.equivalent %}
     <h2>Rules</h2>
     <p class="muted small">Every {{ c.label }} …</p>

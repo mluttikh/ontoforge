@@ -82,8 +82,8 @@ Writes &lt;module&gt;/_ontology/&lt;Id&gt;.ttl. With --term the class models tha
 
 ```
 termloom add-class --module MODULE [--label LABEL] [--term TERM] [--id ID] [--definition \
-    DEFINITION] [--subclass-of SUBCLASS_OF] [--rule RULE] [--defined-as DEFINED_AS] [--status \
-    {draft,approved,deprecated,withdrawn}]
+    DEFINITION] [--subclass-of SUBCLASS_OF] [--rule RULE] [--key KEY] [--divided-into \
+    DIVIDED_INTO] [--defined-as DEFINED_AS] [--status {draft,approved,deprecated,withdrawn}]
 ```
 
 | Argument | Meaning |
@@ -95,6 +95,8 @@ termloom add-class --module MODULE [--label LABEL] [--term TERM] [--id ID] [--de
 | `--definition` `DEFINITION` | What every member of the class is. |
 | `--subclass-of` `SUBCLASS_OF` | A broader class: id, name, prefix:name or IRI. Can be given more than once. |
 | `--rule` `RULE` | What is true of every member, in Manchester syntax, e.g. 'hasDriver exactly 1 Person'. Can be given more than once. |
+| `--key` `KEY` | Properties whose values together identify a member, separated by commas, e.g. 'tracking number'. Can be given more than once. |
+| `--divided-into` `DIVIDED_INTO` | Kinds without overlap that make up the class, separated by commas, e.g. 'Road shipment, Rail shipment'. Can be given more than once. |
 | `--defined-as` `DEFINED_AS` | A full definition in Manchester syntax, e.g. "Vehicle and (hasDriver some Person)". Can be given more than once. |
 | `--status` `STATUS` | The class's status. One of: `draft`, `approved`, `deprecated`, `withdrawn`. Default: `draft`. |
 
@@ -106,7 +108,8 @@ Writes &lt;module&gt;/_individuals/&lt;id&gt;.ttl, with the IRI individuals.iri 
 
 ```
 termloom add-individual --module MODULE --label LABEL [--type TYPE] [--id ID] \
-    [--definition DEFINITION] [--value VALUE] [--status {draft,approved,deprecated,withdrawn}]
+    [--definition DEFINITION] [--value VALUE] [--same-as SAME_AS] [--different-from \
+    DIFFERENT_FROM] [--status {draft,approved,deprecated,withdrawn}]
 ```
 
 | Argument | Meaning |
@@ -117,6 +120,8 @@ termloom add-individual --module MODULE --label LABEL [--type TYPE] [--id ID] \
 | `--id` `ID` | Identifier (default: made from the name, e.g. road-transport) |
 | `--definition` `DEFINITION` | What it is. |
 | `--value` `VALUE` | A value: property=value, such as 'max speed=90' or 'operated by=speedy-freight' (repeatable) Can be given more than once. |
+| `--same-as` `SAME_AS` | The same individual under another name, e.g. in another dataset: id, name, prefix:name or IRI. Can be given more than once. |
+| `--different-from` `DIFFERENT_FROM` | An individual that is surely not this one. Can be given more than once. |
 | `--status` `STATUS` | Its status. One of: `draft`, `approved`, `deprecated`, `withdrawn`. Default: `draft`. |
 
 ## add-property

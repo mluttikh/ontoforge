@@ -78,7 +78,8 @@ const PREDICATE_WORDS = {
   [STATUS]: "status", [DEPRECATED]: "deprecated", [REPLACED_BY]: "replaced by", [OWL("hasKey")]: "identified by",
 };
 // Statements of an individual that its form's own fields make: everything else (but blank nodes) is a value.
-const INDIVIDUAL_FIELDS = new Set([RDF_TYPE, RDFS("label"), PREF_LABEL, ALT_LABEL, SKOS("definition"), COMMENT, STATUS, DEPRECATED, REPLACED_BY, MODULE_LINK]);
+const INDIVIDUAL_FIELDS = new Set([RDF_TYPE, RDFS("label"), PREF_LABEL, ALT_LABEL, SKOS("definition"), COMMENT, STATUS, DEPRECATED, REPLACED_BY, MODULE_LINK,
+  OWL("sameAs"), OWL("differentFrom")]);
 
 /** All plain texts of `s` for `p`, per language: {lang: [values]}. */
 function groupTexts(g, s, p) {
@@ -149,6 +150,10 @@ const canon = (x) => {
     value: x.how === "value" ? x.value || "" : x.how === "self" ? "" : canon(x.value) };
 };
 const ruleKey = (r) => (r.fixed ? "fixed" : JSON.stringify(canon(r)));
+// Fields whose values are lists of named things, each saved as an RDF list: [statement, kinds of form, fewest items].
+const LIST_FIELDS = { chains: OWL("propertyChainAxiom"), keys: OWL("hasKey"), divisions: OWL("disjointUnionOf") };
+const LIST_KINDS = { chains: ["object"], keys: ["class"], divisions: ["class"] };
+const LIST_MIN = { chains: 2, keys: 1, divisions: 2 };
 const KEYWORD_NAMES = new Set(["and", "or", "not", "some", "only", "value", "min", "max", "exactly", "self", "inverse"]);
 const COUNT_HOWS = ["min", "max", "exactly"];
 /** The named classes and datatypes an expression is made of (not those inside a nested rule). */
@@ -406,8 +411,11 @@ export class Ontology {
       // Property chains whose links are all named properties; others are kept as written.
       rangeLimits: [], // limits on a value property's kind of value: [{ f: "minInclusive", v: term }]
       rangeOrig: null,
-      chains: [],
-      chainsOrig: [], // the statements of each chain as read, to save an unchanged one exactly as it was
+      chains: [], // properties one after the other (owl:propertyChainAxiom)
+      keys: [], // properties that together identify a member (owl:hasKey)
+      divisions: [], // classes a class is divided into (owl:disjointUnionOf)
+      listsOrig: {}, // per field, the statements of each list as read, to save an unchanged one exactly as it was
+      sameAs: individual ? named(OWL("sameAs")) : [], differentFrom: individual ? named(OWL("differentFrom")) : [],
       characteristics: Object.fromEntries(Object.entries(CHARACTERISTICS).map(([k, c]) => [k, types.includes(c.type) && c.kinds.includes(kind)])),
       rules: kind === "class" ? g.objects(s, RDFS("subClassOf")).filter((o) => o.t === "bnode").map((b) => this.ruleOf(g, b)) : [],
       // Individuals: the classes it is a member of, and its values (statements the fields above don't make).
@@ -424,12 +432,13 @@ export class Ontology {
       form.rangeLimits = limited.facets;
       form.rangeOrig = { node: rangeNode, triples: closureOf(triples, rangeNode), key: JSON.stringify([limited.base, limited.facets]) };
     }
-    if (kind === "object") {
-      for (const head of g.objects(s, OWL("propertyChainAxiom"))) {
-        const links = head.t === "bnode" ? g.list(head) : [];
-        if (!links.length || !links.every(isNamed)) continue;
-        form.chains.push(links.map((x) => x.v));
-        form.chainsOrig.push({ key: links.map((x) => x.v).join(" "), node: head, triples: closureOf(triples, head) });
+    for (const [field, p] of Object.entries(LIST_FIELDS)) {
+      if (!LIST_KINDS[field].includes(kind)) continue;
+      for (const head of g.objects(s, p)) {
+        const items = head.t === "bnode" ? g.list(head) : [];
+        if (!items.length || !items.every(isNamed)) continue;
+        form[field].push(items.map((x) => x.v));
+        (form.listsOrig[field] ||= []).push({ key: items.map((x) => x.v).join(" "), node: head, triples: closureOf(triples, head) });
       }
     }
     // Everything about `v` that the fields above don't produce is kept as it is.
@@ -548,7 +557,7 @@ export class Ontology {
       iri: "", isNew: true, kind, typeIri: kind === "class" ? OWL("Class") : kind === "individual" ? NAMED_INDIVIDUAL : KIND_TYPE[kind], module: moduleId, labelPredicate: RDFS("label"),
       types: type ? [type] : [], declared: true, values: [],
       labels: {}, otherNames: {}, definitions: {}, comments: {}, status: "draft", deprecated: false, replacedBy: "", term: "",
-      superclasses: parent ? [parent] : [], equivalent: [], defined: [], disjoint: [], domain: domain ? [domain] : [], range: "", superproperties: [], inverse: "", sameProperties: [], disjointProperties: [], chains: [], rangeLimits: [],
+      superclasses: parent ? [parent] : [], equivalent: [], defined: [], disjoint: [], domain: domain ? [domain] : [], range: "", superproperties: [], inverse: "", sameProperties: [], disjointProperties: [], chains: [], keys: [], divisions: [], sameAs: [], differentFrom: [], rangeLimits: [],
       characteristics: Object.fromEntries(Object.keys(CHARACTERISTICS).map((k) => [k, false])), rules: [], kept: [],
     };
     const t = term && this.V.terms.get(term);
@@ -630,26 +639,31 @@ export class Ontology {
       if (form.inverse && form.kind === "object") add(OWL("inverseOf"), iri(form.inverse));
       for (const p of form.sameProperties || []) add(OWL("equivalentProperty"), iri(p));
       for (const p of form.disjointProperties || []) add(OWL("propertyDisjointWith"), iri(p));
-      if (form.kind === "object") {
-        const unused = [...(form.chainsOrig || [])];
-        for (const chain of form.chains || []) {
-          if (chain.length < 2) continue;
-          const k = unused.findIndex((o) => o.key === chain.join(" "));
-          if (k >= 0) { // unchanged: as it was written
-            const [o] = unused.splice(k, 1);
-            add(OWL("propertyChainAxiom"), o.node);
-            out.push(...o.triples);
-            continue;
-          }
-          let head = bnode();
-          add(OWL("propertyChainAxiom"), head);
-          chain.forEach((p, k) => {
-            out.push([head, iri(NS.rdf + "first"), iri(p)]);
-            const next = k === chain.length - 1 ? iri(NS.rdf + "nil") : bnode();
-            out.push([head, iri(NS.rdf + "rest"), next]);
-            head = next;
-          });
+    }
+    if (form.kind === "individual") {
+      for (const x of form.sameAs || []) add(OWL("sameAs"), iri(x));
+      for (const x of form.differentFrom || []) add(OWL("differentFrom"), iri(x));
+    }
+    for (const [field, p] of Object.entries(LIST_FIELDS)) {
+      if (!LIST_KINDS[field].includes(form.kind)) continue;
+      const unused = [...(form.listsOrig?.[field] || [])];
+      for (const items of form[field] || []) {
+        if (items.length < LIST_MIN[field]) continue;
+        const k = unused.findIndex((o) => o.key === items.join(" "));
+        if (k >= 0) { // unchanged: as it was written
+          const [o] = unused.splice(k, 1);
+          add(p, o.node);
+          out.push(...o.triples);
+          continue;
         }
+        let head = bnode();
+        add(p, head);
+        items.forEach((x, n) => {
+          out.push([head, iri(NS.rdf + "first"), iri(x)]);
+          const next = n === items.length - 1 ? iri(NS.rdf + "nil") : bnode();
+          out.push([head, iri(NS.rdf + "rest"), next]);
+          head = next;
+        });
       }
     }
     return out;
@@ -736,6 +750,15 @@ export class Ontology {
           if (bad) err(field, bad);
         }
       }
+      for (const [k, key] of (form.keys || []).entries()) {
+        if (!key.length) err(`key-${k}`, "Choose the properties that together identify a member, or remove the key.");
+        for (const p of key) if (unknown(p)) err(`key-${k}`, `Unknown property: ${p}`);
+      }
+      for (const [k, parts] of (form.divisions || []).entries()) {
+        if (parts.length < 2) err(`division-${k}`, "Divide the class into two or more classes.");
+        if (parts.includes(self)) err(`division-${k}`, "A class can't be one of its own parts.");
+        for (const c of parts) if (unknown(c)) err(`division-${k}`, `Unknown class: ${c}`);
+      }
       for (const [k, d] of (form.defined || []).entries()) if (d === self) err(`defined-${k}`, "A class is always the same as itself; remove this definition.");
     } else {
       for (const v of form.domain) if (unknown(v)) err("domain", `Unknown class: ${v}`);
@@ -781,6 +804,10 @@ export class Ontology {
     const k = classIndex(this.g);
     const types = form.types || [];
     if (!types.length) err("types", "Say which class it is a member of.");
+    const same = form.sameAs || [], other = form.differentFrom || [];
+    if (same.includes(self)) err("sameAs", "An individual is always the same as itself.");
+    if (other.includes(self)) err("differentFrom", "An individual can't be different from itself.");
+    for (const x of same.filter((y) => other.includes(y))) err("differentFrom", `${this.name(x)} can't be both the same as this individual and different from it.`);
     for (const t of types) if (t.startsWith(this.ns) && this.items.get(t)?.kind !== "class") err("types", `Unknown class: ${this.name(t)}`);
     types.forEach((a, i) => types.slice(i + 1).forEach((b) => {
       if (k.neverOverlap(a, b)) err("types", `It can't be a ${this.name(a)} and a ${this.name(b)}: those never overlap.`);
@@ -902,6 +929,7 @@ export function classIndex(g) {
   for (const [s, p, o] of g.triples) {
     if (s.t === "iri" && o.t === "iri" && p.v === RDFS("subClassOf")) addParent(s.v, o.v);
     if (s.t === "iri" && o.t === "iri" && p.v === OWL("equivalentClass")) { addParent(s.v, o.v); addParent(o.v, s.v); }
+    if (s.t === "iri" && p.v === OWL("disjointUnionOf")) for (const part of g.list(o)) if (part.t === "iri") addParent(part.v, s.v); // each part is a kind of the whole
   }
   const disjoint = new Set();
   const pair = (a, b) => [a, b].sort().join(" ");
@@ -943,6 +971,7 @@ export function unsatisfiable(g, classes, name) {
   for (const [s, p, o] of g.triples) {
     if (s.t === "iri" && o.t === "iri" && p.v === RDFS("subClassOf")) addParent(s.v, o.v);
     if (s.t === "iri" && o.t === "iri" && p.v === OWL("equivalentClass")) { addParent(s.v, o.v); addParent(o.v, s.v); }
+    if (s.t === "iri" && p.v === OWL("disjointUnionOf")) for (const part of g.list(o)) if (part.t === "iri") addParent(part.v, s.v); // each part is a kind of the whole
   }
   const disjoint = new Set();
   const pair = (a, b) => [a, b].sort().join(" ");

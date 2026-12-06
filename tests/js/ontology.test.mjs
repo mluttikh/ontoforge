@@ -202,3 +202,22 @@ test("moving a class to another module keeps its identifier and its rules", () =
   assert.deepEqual(changes.map((c) => [c.path, c.text === null]), [["vocab/people/_ontology/Person.ttl", true], ["vocab/fleet/_ontology/Person.ttl", false]]);
   assert.match(changes[1].text, /rdfs:isDefinedBy t:fleet/);
 });
+
+test("keys and divisions: lists of names, saved exactly as written when unchanged", () => {
+  const { V, O } = setup();
+  const form = O.newForm("fleet", "class");
+  form.labels.en = "Thing on the road";
+  form.definitions.en = "Anything that uses the road.";
+  form.divisions.push([ONS + "Vehicle", ONS + "Person"]);
+  form.keys.push([ONS + "hasDriver"]);
+  assert.deepEqual(O.check(form, "RoadThing").filter((p) => p.level === "error"), []);
+  const [change] = O.fileChanges(null, null, { ...form, iri: ONS + "RoadThing" }, "RoadThing");
+  assert.match(change.text, /owl:disjointUnionOf \( to:Vehicle to:Person \)/);
+  assert.match(change.text, /owl:hasKey \( to:hasDriver \)/);
+  V.setFile(change.path, change.text);
+  const back = O.toForm(ONS + "RoadThing", V.files.get(change.path).triples, "fleet");
+  assert.deepEqual([back.divisions, back.keys, back.kept], [[[ONS + "Vehicle", ONS + "Person"]], [[ONS + "hasDriver"]], []]);
+  assert.equal(V.write(O.applyForm(V.files.get(change.path).triples, back), V.files.get(change.path).prefixes), change.text);
+  back.divisions[0].pop();
+  assert.match(O.check(back, "RoadThing").find((p) => p.field === "division-0").message, /two or more classes/);
+});

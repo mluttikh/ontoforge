@@ -33,4 +33,5 @@ acmeo:Shipment
         ] ;
     adms:status admsstatus:Completed ;
     dcterms:subject acme:shipment ;
+    owl:hasKey ( acmeo:trackingNumber ) ;
     rdfs:isDefinedBy acme:shipping .

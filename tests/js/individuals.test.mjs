@@ -108,3 +108,17 @@ test("a new individual gets its own file and IRI", () => {
   O.reindex();
   assert.equal(O.items.get(INS + "piet").kind, "individual");
 });
+
+test("same as and different from: fields, not values; checked; saved and read back", () => {
+  const { V, O } = setup();
+  const path = "vocab/fleet/_individuals/jan.ttl";
+  const form = O.toForm(INS + "jan", V.files.get(path).triples, "fleet");
+  form.sameAs.push("https://example.org/people/jan-de-vries");
+  form.differentFrom.push(INS + "truck-12");
+  assert.deepEqual(O.check(form, "jan").filter((p) => p.level === "error"), []);
+  V.setFile(path, V.write(O.applyForm(V.files.get(path).triples, form), V.files.get(path).prefixes));
+  const back = O.toForm(INS + "jan", V.files.get(path).triples, "fleet");
+  assert.deepEqual([back.sameAs, back.differentFrom, back.values, back.kept], [["https://example.org/people/jan-de-vries"], [INS + "truck-12"], [], []]);
+  back.differentFrom.push("https://example.org/people/jan-de-vries");
+  assert.match(O.check(back, "jan").find((p) => p.field === "differentFrom").message, /both the same as this individual and different from it/);
+});

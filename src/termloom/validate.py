@@ -110,6 +110,8 @@ RULES: dict[str, tuple[str, str, str]] = {
                          "Correct the value, or the property."),
     "individual-classes": ("error", "An individual is a member of two classes that never overlap, or of a class that "
                            "can never have members.", "Remove one of the classes, or correct the classes."),
+    "individual-same": ("error", "An individual is said to be both the same as another (`owl:sameAs`) and different "
+                        "from it (`owl:differentFrom`).", "Remove one of the two."),
     "individual-fit": ("warning", "An individual uses a property that is meant for another class (its `rdfs:domain`), "
                        "or links to something that isn't of the class the property links to (its `rdfs:range`). A "
                        "reasoner would conclude that it is a member of that class too, which is rarely meant.",
@@ -525,7 +527,7 @@ def _owl_checks(project: LoadedProject, add) -> None:
             continue
         if p in class_preds + prop_preds + (RDFS.range,):
             external_missing(owner, o)
-        elif p == OWL.propertyChainAxiom and isinstance(o, BNode):
+        elif p in (OWL.propertyChainAxiom, OWL.hasKey) and isinstance(o, BNode):
             for m in Collection(g, o):
                 external_missing(owner, m)
                 if in_namespace(cfg, m) and m not in own_props:
@@ -650,6 +652,10 @@ def _individual_checks(project: LoadedProject, add) -> None:
         types = types_of(g, s)
         if not types:
             add("error", "individual-type", s, "is an individual that isn't a member of any class. Add its class.")
+        same = set(g.objects(s, OWL.sameAs)) | set(g.subjects(OWL.sameAs, s))
+        other = set(g.objects(s, OWL.differentFrom)) | set(g.subjects(OWL.differentFrom, s))
+        for o in sorted(same & other, key=str):
+            add("error", "individual-same", s, f"is said to be both the same as {project.curie(o)} and different from it.")
         for t in types:
             if in_namespace(cfg, t) and t not in own_classes:
                 add("error", "unknown-class", s, f"is a member of a class that does not exist: {project.curie(t)}.")

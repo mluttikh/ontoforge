@@ -318,7 +318,7 @@ def test_saving_classes_written_by_hand_loses_nothing(config):
     assert lorry["defined"] == ["to:Vehicle and (hasDriver min 1)"]  # the full definition is edited in the builder
     assert lorry["fixedRules"] == [] and sorted(lorry["rules"]) == [
         "hasDriver some to:Person", 'plate value "XX-01"', "to:Vehicle or to:Person"]
-    assert any(k.startswith("identified by: ") for k in kept)
+    assert not any(k.startswith("identified by: ") for k in kept)  # the key is a field now
     assert 'definition: "Another definition." (English)' in kept
     driver = result["https://example.org/test/ontology/hasDriver"]["kept"]
     assert not any(k.startswith(("follows from", "same as", "nothing has it")) for k in driver)  # now fields

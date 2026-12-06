@@ -1640,6 +1640,7 @@ const FIELD_WORDS = { labels: "name", otherNames: "other names", definitions: "d
   equivalent: "equivalent classes", defined: "full definition", disjoint: "classes it never overlaps with", rules: "rules", status: "status", replacedBy: "replacement",
   term: "term", domain: "used for", range: "value", superproperties: "broader properties", inverse: "other direction",
   characteristics: "characteristics", sameProperties: "same properties", disjointProperties: "properties never together", chains: "chains",
+  keys: "keys", divisions: "kinds it is divided into", sameAs: "same as", differentFrom: "different from",
   kind: "kind", kept: "other statements", types: "classes", values: "values", checks: "checks on data" };
 
 const moduleTitle = (id) => (S.modules.find((m) => m.id === id) || {}).title || id || "";
@@ -1889,7 +1890,9 @@ function renderItemForm() {
       moduleField,
       field("Is a kind of", "Broader classes: every member of this class is also a member of these.", picker(form, "superclasses", { ro, source: SOURCES.class }), "superclasses"),
       field("Exactly the same as", "Classes with exactly the same members, for example the same class in another ontology.", picker(form, "equivalent", { ro, source: SOURCES.class }), "equivalent"),
-      field("Never overlaps with", "Classes that can't share a member with this one: nothing is both.", picker(form, "disjoint", { ro, source: SOURCES.class }), "disjoint")));
+      field("Never overlaps with", "Classes that can't share a member with this one: nothing is both.", picker(form, "disjoint", { ro, source: SOURCES.class }), "disjoint"),
+      disjointGroups(form.iri),
+      divisionsField(form, name)));
     sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Full definition"),
       h("p", { class: "ed-hint" }, `What makes something ${name ? `a ${name}` : "a member"}, and nothing else: for example, "Vehicle and has driver: at least one Person". `
         + "A reasoner then counts everything that fits as a member, even if nobody said so."),
@@ -1901,6 +1904,7 @@ function renderItemForm() {
       ro ? null : h("button", { class: "ed-btn", type: "button", onclick: () => { form.rules.push(newRule()); drawRules(); markDirty(); } }, "+ Add rule"),
       inherited.length ? h("div", { class: "ed-inherited" }, h("h3", {}, "From broader classes"),
         h("ul", {}, inherited.map(([owner, words]) => h("li", {}, words, h("span", { class: "muted small" }, " · from ", h("a", { href: itemHref(owner) }, O.name(owner))))))) : null));
+    sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Identity"), keysField(form, name)));
     if (form.checks) sections.push(checksSection(form, ro, name));
     const members = form.iri ? O.membersOf(form.iri) : [];
     if (members.length || (!form.isNew && canWrite)) {
@@ -1941,7 +1945,7 @@ function renderItemForm() {
       form.kind === "object" ? field("Other direction", "The property that says the same, the other way round: \"carries\" for \"carried by\".", picker(form, "inverse", { single: true, ro, source: SOURCES.property }), "inverse") : null,
       field("Same as", "Properties that mean exactly the same, for example in another ontology: whatever has one has the other.", picker(form, "sameProperties", { ro, source: SOURCES.property }), "sameProperties"),
       field("Never together with", "Properties that never link the same two things: \"parent of\" and \"married to\".", picker(form, "disjointProperties", { ro, source: SOURCES.property }), "disjointProperties"),
-      form.kind === "object" ? chainsField(form, ro) : null));
+      form.kind === "object" ? chainsField(form) : null));
   }
   if (others.length) {
     sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Other languages"),
@@ -2019,7 +2023,10 @@ function individualSections(form, ro, moduleField, field) {
   return [
     h("section", { class: "ed-section" }, h("h2", {}, "What it is"),
       moduleField,
-      field("Is a", "The classes it is a member of: a carrier, a transport mode.", picker(form, "types", { ro, source: SOURCES.class, onchange: () => draw() }), "types")),
+      field("Is a", "The classes it is a member of: a carrier, a transport mode.", picker(form, "types", { ro, source: SOURCES.class, onchange: () => draw() }), "types"),
+      field("Same as", "Other names for the same thing, such as the same individual in another dataset.", picker(form, "sameAs", { ro, source: SOURCES.individual }), "sameAs"),
+      field("Different from", "Individuals that are surely not this one, even if they look alike. Reasoners don't assume that two names mean two things.",
+        picker(form, "differentFrom", { ro, source: SOURCES.individual }), "differentFrom")),
     h("section", { class: "ed-section" }, h("h2", {}, "Values"),
       h("p", { class: "ed-hint" }, "What is known about it: a property, and its value. A relationship links to another individual."),
       rows, hints,
@@ -2038,28 +2045,65 @@ function ontoProblems() {
     ? { ...p, level: "warning", message: `${p.message} (This was already so before your change.)` } : p));
 }
 
-/** "Follows from": property chains. "has vehicle, then has driver" for "has driver of shipment" says: if a
- * shipment has a vehicle, and that vehicle has a driver, the shipment has that driver too. */
-function chainsField(form, ro) {
-  const box = h("div", { class: "ed-rules", dataset: { field: "chains" } });
-  const name = (form.labels[S.defaultLanguage] || "").trim() || "this property";
-  const draw = () => box.replaceChildren(...form.chains.map((chain, k) => {
+/** Groups of classes that never overlap (owl:AllDisjointClasses in a module's _ontology.ttl) with `v` in them. */
+function disjointGroups(v) {
+  if (!v) return null;
+  const groups = [];
+  for (const x of O.g.subjects(NS.rdf + "type", { t: "iri", v: NS.owl + "AllDisjointClasses" })) {
+    for (const m of O.g.objects(x, NS.owl + "members")) {
+      const members = O.g.list(m).filter((c) => c.t === "iri").map((c) => c.v);
+      if (members.includes(v)) groups.push(members.filter((c) => c !== v));
+    }
+  }
+  return groups.length ? h("p", { class: "ed-hint" }, "Also never overlaps, in a group of classes written in the module's _ontology.ttl: ",
+    groups.map((g, i) => [i ? "; " : "", g.map((c, j) => [j ? ", " : "", itemHref(c) ? h("a", { href: itemHref(c) }, O.name(c)) : O.name(c)])])) : null;
+}
+
+/** A field of lists, each a row of chips: chains (properties one after the other), keys (properties that
+ * together identify a member) and divisions (the classes a class is divided into). `say(list)` puts a row
+ * in words. */
+function listsField(form, key, { label, hint, source, repeat = false, what, add, say, empty }) {
+  const box = h("div", { class: "ed-rules" });
+  const prefix = { chains: "chain", keys: "key", divisions: "division" }[key];
+  const draw = () => box.replaceChildren(...form[key].map((_, k) => {
     const words = h("p", { class: "ed-expr-words muted small" });
-    const say = () => {
-      const names = chain.map((p) => O.name(p));
-      words.textContent = names.length < 2 ? "Choose two or more properties, in order."
-        : `Means: if A ${names.map((n, i) => `${i ? `, and ${String.fromCharCode(65 + i)} ` : ""}${n} ${String.fromCharCode(66 + i)}`).join("")}, then A ${name} ${String.fromCharCode(65 + names.length)}.`;
-    };
-    say();
-    return h("div", { class: "ed-expr", dataset: { field: `chain-${k}` } },
-      h("div", { class: "ed-chain" }, picker(form.chains, k, { ro, repeat: true, source: SOURCES.property, onchange: () => { say(); markDirty(); } })),
-      h("div", { class: "ed-expr-foot" }, words, ro ? null : h("button", { class: "ed-btn link", type: "button", "aria-label": "Remove chain",
-        onclick: () => { form.chains.splice(k, 1); draw(); markDirty(); } }, "Remove")));
+    const update = () => { words.textContent = say(form[key][k]); }; // the picker replaces the list: read it afresh
+    update();
+    return h("div", { class: "ed-expr", dataset: { field: `${prefix}-${k}` } },
+      h("div", { class: key === "chains" ? "ed-chain" : null }, picker(form[key], k, { ro: editor.readOnly, repeat, source, onchange: () => { update(); markDirty(); } })),
+      h("div", { class: "ed-expr-foot" }, words, editor.readOnly ? null : h("button", { class: "ed-btn link", type: "button", "aria-label": `Remove ${what}`,
+        onclick: () => { form[key].splice(k, 1); draw(); markDirty(); } }, "Remove")));
   }));
   draw();
-  return h("div", { class: "ed-field", dataset: { field: "chains" } }, h("span", {}, "Follows from"),
-    h("span", { class: "ed-hint" }, "Properties one after the other that imply this one: \"has vehicle\", then \"has driver\" gives a shipment's driver."),
-    box, ro ? null : h("button", { class: "ed-btn", type: "button", onclick: () => { form.chains.push([]); draw(); markDirty(); } }, "+ Add a chain"));
+  return h("div", { class: "ed-field", dataset: { field: key } }, h("span", {}, label), h("span", { class: "ed-hint" }, hint),
+    box, form[key].length || editor.readOnly ? null : empty ? h("span", { class: "muted small" }, empty) : null,
+    editor.readOnly ? null : h("button", { class: "ed-btn", type: "button", onclick: () => { form[key].push([]); draw(); markDirty(); } }, add));
+}
+
+/** "Follows from": property chains. "has vehicle, then has driver" for "has driver of shipment" says: if a
+ * shipment has a vehicle, and that vehicle has a driver, the shipment has that driver too. */
+function chainsField(form) {
+  const name = (form.labels[S.defaultLanguage] || "").trim() || "this property";
+  const L = (i) => String.fromCharCode(65 + i);
+  return listsField(form, "chains", { label: "Follows from", what: "chain", add: "+ Add a chain", source: SOURCES.property, repeat: true,
+    hint: "Properties one after the other that imply this one: \"has vehicle\", then \"has driver\" gives a shipment's driver.",
+    say: (chain) => (chain.length < 2 ? "Choose two or more properties, in order."
+      : `Means: if A ${chain.map((p, i) => `${i ? `, and ${L(i)} ` : ""}${O.name(p)} ${L(i + 1)}`).join("")}, then A ${name} ${L(chain.length)}.`) });
+}
+
+/** "Identified by": keys (owl:hasKey). */
+function keysField(form, name) {
+  return listsField(form, "keys", { label: "Identified by", what: "key", add: "+ Add a key", source: SOURCES.property,
+    hint: "Properties whose values together identify a member: two members with the same values are the same thing.",
+    say: (key) => (!key.length ? "Choose one or more properties." : `Means: no two different ${name || "members"}s have the same ${key.map((p) => O.name(p)).join(" and ")}.`) });
+}
+
+/** "Is divided into": a disjoint union (owl:disjointUnionOf). */
+function divisionsField(form, name) {
+  return listsField(form, "divisions", { label: "Is divided into", what: "division", add: "+ Divide into kinds", source: SOURCES.class,
+    hint: "Kinds that together make up this class, without overlap: every member is exactly one of them.",
+    say: (parts) => (parts.length < 2 ? "Choose two or more classes."
+      : `Means: every ${name || "member"} is exactly one of ${parts.map((c) => O.name(c)).join(", ")}; each of them is a kind of ${name || "this class"}.`) });
 }
 
 // -- the class-expression builder -----------------------------------------------------------------------

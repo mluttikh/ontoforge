@@ -59,6 +59,10 @@ class Classes:
             if isinstance(a, URIRef) and isinstance(b, URIRef):
                 self.parents.setdefault(a, set()).add(b)
                 self.parents.setdefault(b, set()).add(a)
+        for whole, m in g.subject_objects(OWL.disjointUnionOf):  # each part is a kind of the whole
+            for part in _members(g, m):
+                if isinstance(whole, URIRef) and isinstance(part, URIRef):
+                    self.parents.setdefault(part, set()).add(whole)
         self.disjoint: set[frozenset] = set()
         for a, b in g.subject_objects(OWL.disjointWith):
             if isinstance(a, URIRef) and isinstance(b, URIRef) and a != b:

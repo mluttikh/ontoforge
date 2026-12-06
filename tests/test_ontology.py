@@ -364,3 +364,33 @@ def test_a_value_property_with_limits(model):
     assert not issues(model)
     with pytest.raises(OntologyError, match="Only kinds of value have limits"):
         add_property(model, "fleet", "boss", range="Person[>= 1]")
+
+
+def test_keys_divisions_and_same_or_different_individuals(model, tmp_path):
+    """add-class --key / --divided-into; add-individual --same-as / --different-from; validate and the website."""
+    from rdflib.collection import Collection
+
+    from termloom.site import SiteBuilder
+
+    root = model.root
+    add_class(model, "fleet", "Van", definition="A small truck.", subclass_of=["Vehicle"])
+    assert main(["-C", str(root), "add-class", "--module", "fleet", "--label", "Road vehicle", "--definition", "Any vehicle.",
+                 "--divided-into", "Truck, Van", "--key", "has weight"]) == 0
+    g = Graph().parse(root / ONTO / "RoadVehicle.ttl")
+    s = URIRef(OT + "RoadVehicle")
+    assert list(Collection(g, g.value(s, OWL.disjointUnionOf))) == [URIRef(OT + "Truck"), URIRef(OT + "Van")]
+    assert list(Collection(g, g.value(s, OWL.hasKey))) == [URIRef(OT + "hasWeight")]
+    with pytest.raises(OntologyError, match="two or more classes"):
+        add_class(model, "fleet", "Odd", divided_into=["Truck"])
+    for label, extra in (("Jan", []), ("Piet", ["--different-from", "jan", "--same-as", "https://example.org/people/piet"])):
+        assert main(["-C", str(root), "add-individual", "--module", "fleet", "--label", label, "--type", "Person", *extra]) == 0
+    assert not issues(model)
+    out = tmp_path / "site"
+    SiteBuilder(load_project(model), out).build()
+    page = (out / "o/RoadVehicle.html").read_text()
+    assert 'Divided into</span> <a href="../o/Truck.html"' in page and 'Identified by</span> <a href="../o/hasWeight.html"' in page
+    piet = next((out / "i").glob("piet*.html")).read_text()
+    assert "Different from</span> <a href=" in piet and "Same as</span>" in piet and "<h2>Values</h2>" not in piet
+    ind = root / "vocab/fleet/_individuals/piet.ttl"
+    ind.write_text(ind.read_text().replace("owl:differentFrom", "owl:sameAs <https://example.org/test/id/jan> ;\n    owl:differentFrom"))
+    assert ("individual-same", "error") in issues(model)

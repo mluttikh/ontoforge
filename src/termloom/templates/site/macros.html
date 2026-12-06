@@ -25,6 +25,10 @@
 </ul>
 {% endmacro %}
 
+{% macro ref_links(refs) -%}
+{% for r in refs %}{% if r.url %}<a href="{{ r.url }}" title="{{ r.definition }}">{{ r.label }}</a>{% else %}{{ r.label }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}
+{%- endmacro %}
+
 {% macro ref_list(refs, empty="None") %}
 {% if refs %}<ul class="refs">{% for r in refs %}<li><a href="{{ r.url }}" title="{{ r.definition }}">{{ r.label }}</a></li>{% endfor %}</ul>{% else %}<p class="muted">{{ empty }}</p>{% endif %}
 {% endmacro %}

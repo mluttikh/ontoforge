@@ -107,6 +107,10 @@ class OntoView:
     same_properties: list[Ref] = field(default_factory=list)
     disjoint_properties: list[Ref] = field(default_factory=list)
     chains: list[list[Ref]] = field(default_factory=list)  # properties one after the other that imply this one
+    keys: list[list[Ref]] = field(default_factory=list)  # a class's keys: properties that together identify a member
+    divisions: list[list[Ref]] = field(default_factory=list)  # the kinds a class is divided into (disjoint union)
+    same_as: list[Ref] = field(default_factory=list)  # an individual's other names
+    different_from: list[Ref] = field(default_factory=list)
     types: list[Ref] = field(default_factory=list)  # an individual's classes
     values: list[dict] = field(default_factory=list)  # an individual's values: {"prop": Ref, "value": Ref | str}
     members: list[Ref] = field(default_factory=list)  # a class's individuals
@@ -377,7 +381,9 @@ class SiteBuilder:
 
             v.types = refs(types_of(g, s))
             skip = {RDF.type, RDFS.label, SKOS.prefLabel, SKOS.altLabel, SKOS.definition, RDFS.comment, MODULE_LINK,
-                    ADMS.status, OWL.deprecated, SKOS.note, SKOS.changeNote, SKOS.scopeNote}
+                    ADMS.status, OWL.deprecated, SKOS.note, SKOS.changeNote, SKOS.scopeNote, OWL.sameAs, OWL.differentFrom}
+            v.same_as = refs(set(g.objects(s, OWL.sameAs)) | set(g.subjects(OWL.sameAs, s)))
+            v.different_from = refs(set(g.objects(s, OWL.differentFrom)) | set(g.subjects(OWL.differentFrom, s)))
             for p, o in sorted(g.predicate_objects(s), key=lambda x: (self.onto_label(x[0]).lower(), str(x[1]))):
                 if p in skip or isinstance(o, BNode):
                     continue
@@ -399,6 +405,9 @@ class SiteBuilder:
                 if s in members:
                     disjoint |= set(members) - {s}
             v.disjoint = refs(disjoint)
+            named_lists = lambda p: [[self.ref(m, root) for m in _members(g, x)] for x in sorted(g.objects(s, p), key=str)  # noqa: E731
+                                     if isinstance(x, BNode) and all(isinstance(m, URIRef) for m in _members(g, x))]
+            v.keys, v.divisions = named_lists(OWL.hasKey), named_lists(OWL.disjointUnionOf)
             v.path = self.class_path(s, root)
             seen = {}
             for owner in [s, *[x for x in self.ancestors(s)]]:

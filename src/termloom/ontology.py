@@ -365,7 +365,8 @@ def _write(config: Config, g: Graph, path):
 
 def add_class(config: Config, module_id: str, name: str = "", *, id: str = "", definition: str = "",
               subclass_of: list[str] | None = None, term: str = "", status: str = "draft",
-              rules: list[str] | None = None, defined_as: list[str] | None = None):
+              rules: list[str] | None = None, defined_as: list[str] | None = None,
+              keys: list[str] | None = None, divided_into: list[str] | None = None):
     """Add a class in its own file. With `term`, the class models that term: it gets the term's names
     and definitions (in every language) unless given, and links to it with dcterms:subject. `rules` (what
     is true of every member) and `defined_as` (a full definition) are class expressions in Manchester
@@ -403,6 +404,19 @@ def add_class(config: Config, module_id: str, name: str = "", *, id: str = "", d
         g.add((s, RDFS.subClassOf, write_expression(g, refs.expression(text), is_dt)))
     for text in defined_as or []:
         g.add((s, OWL.equivalentClass, write_expression(g, refs.expression(text), is_dt)))
+    for text in keys or []:  # properties that together identify a member: "tracking number"
+        head = BNode()
+        Collection(g, head, [refs.prop(x) for x in text.split(",") if x.strip()])
+        g.add((s, OWL.hasKey, head))
+    for text in divided_into or []:  # kinds without overlap that make up the class: "Road, Rail, Sea"
+        parts = [refs.cls(x) for x in text.split(",") if x.strip()]
+        if len(parts) < 2:
+            raise OntologyError(f"Divide a class into two or more classes, separated by commas: '{text}'.")
+        if s in parts:
+            raise OntologyError("A class can't be one of its own parts.")
+        head = BNode()
+        Collection(g, head, parts)
+        g.add((s, OWL.disjointUnionOf, head))
     return _write(config, g, path)
 
 
@@ -541,7 +555,8 @@ def literal_for(value: str, datatype) -> Literal:
 
 
 def add_individual(config: Config, module_id: str, name: str, *, types: list[str], id: str = "",
-                   definition: str = "", values: list[tuple[str, str]] | None = None, status: str = "draft"):
+                   definition: str = "", values: list[tuple[str, str]] | None = None, status: str = "draft",
+                   same_as: list[str] | None = None, different_from: list[str] | None = None):
     """Add an individual (a named member of classes) in its own file. `values`: (property, value) pairs; the
     value of a relationship is another individual (id, name, prefix:id or IRI), else a value of the
     property's kind."""
@@ -585,5 +600,8 @@ def add_individual(config: Config, module_id: str, name: str, *, types: list[str
             g.add((s, prop, target))
         else:
             g.add((s, prop, literal_for(value, data.value(prop, RDFS.range))))
+    for p, refs_ in ((OWL.sameAs, same_as), (OWL.differentFrom, different_from)):
+        for ref in refs_ or []:
+            g.add((s, p, refs._iri(ref) or refs.individual(ref)))
     return _write(config, g, path)
 

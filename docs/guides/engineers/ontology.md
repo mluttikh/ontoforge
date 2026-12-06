@@ -159,6 +159,32 @@ termloom validate
 In the editor, **Full definition** on a class's form builds one with the same rows and groups as rules.
 Use full definitions with care: anything that fits is counted as a member, also by accident.
 
+## Keys, and kinds without overlap
+
+A **key** (`owl:hasKey`) names the properties whose values together identify a member: two lots
+with the same lot number are the same lot. A class **divided into** kinds (`owl:disjointUnionOf`)
+says that every member is exactly one of them: each kind is a kind of the class, no two overlap, and
+there are no others.
+
+<!-- test -->
+```bash
+termloom add-property --module beans --label "lot number" --domain "Coffee bean" --range text \
+    --definition "The number the farm gives a lot of beans."
+termloom add-class --module beans --label "Washed bean" --subclass-of "Green bean" \
+    --definition "Green beans whose fruit was washed off before drying."
+termloom add-class --module beans --label "Natural bean" --subclass-of "Green bean" \
+    --definition "Green beans dried inside the fruit."
+termloom add-class --module beans --label "Processed bean" --subclass-of "Green bean" \
+    --definition "Green beans after processing at the farm." \
+    --divided-into "Washed bean, Natural bean" --key "lot number"
+termloom validate
+```
+
+Separate several properties of one key, or the kinds, with commas; repeat the option for a second
+key. In the editor they are **Identified by** and **Is divided into** on the class's form. Groups
+of classes that never overlap written as `owl:AllDisjointClasses` in a module's `_ontology.ttl` are
+shown on each class's form; change them in the file.
+
 ## Add individuals
 
 An individual is one particular thing, rather than a kind of thing: the roast level *Dark roast*, the
@@ -175,7 +201,9 @@ termloom add-individual --module beans --label "Finca La Esperanza" --type Farm 
 Each individual has a file in the module's `_individuals/` folder, named after its identifier
 (`dark-roast.ttl`), and is an `owl:NamedIndividual` and a member of its classes. `--value property=value`
 gives it a value: an individual's identifier for a relationship, otherwise a text, number or date
-that fits the property's kind of value. In the [editor](../stewards/editor.md#classes-and-properties),
+that fits the property's kind of value. `--same-as` names the same thing elsewhere, such as in another
+dataset (`owl:sameAs`), and `--different-from` an individual that is surely another one
+(`owl:differentFrom`): reasoners don't assume that two names mean two things. In the [editor](../stewards/editor.md#classes-and-properties),
 **+ Individual** on a class starts one, and the form offers the properties meant for its classes.
 
 Individuals get their own namespace, so their web addresses never clash with those of terms or
