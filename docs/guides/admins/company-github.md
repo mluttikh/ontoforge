@@ -94,6 +94,11 @@ access can't use `actions/setup-python` unless the admin has filled the runner's
 `HTTPS_PROXY` and `NO_PROXY` variables work; for a company certificate authority set `SSL_CERT_FILE`
 and `PIP_CERT` on the runner.
 
+**The Reasoner workflow**, if a project switches it on, also needs Java 11+ and ROBOT's `robot.jar`,
+which it downloads from GitHub and checks against its checksum. Runners without internet access: set
+`TERMLOOM_SETUP_JAVA` to `false` and install Java on the runner, and put `robot.jar` on an internal server,
+with `ROBOT_JAR_URL` and its `ROBOT_JAR_SHA256`.
+
 **IP allow lists.** If the enterprise restricts access by IP address, GitHub's standard hosted
 runners can't reach the repository. Use self-hosted runners or larger runners with static IP
 addresses, and set `TERMLOOM_RUNS_ON`.

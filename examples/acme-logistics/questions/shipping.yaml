@@ -27,3 +27,12 @@
   data: examples/shipments.ttl
 
 - question: Which shipments contain dangerous goods?
+
+- question: Which transport modes can a shipment use?
+  query: SELECT ?mode WHERE { ?mode a acmeo:TransportMode }
+  expect: [road, rail, sea, air]
+
+- question: Which shipments go by road?
+  query: SELECT ?s WHERE { ?s acmeo:usesTransportMode acmeid:road }
+  expect: [https://example.org/acme/data/S-1001]
+  data: examples/shipments.ttl

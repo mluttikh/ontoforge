@@ -71,11 +71,20 @@ class TidyPlan:
 def home(config: Config, data: Graph, s) -> tuple[Path | None, str]:
     """The home file of subject `s` (relative to the project root), or None with the reason."""
     from .config import ID_PATTERN
-    from .ontology import in_namespace, is_class, local_id, module_of, property_kind
+    from .ontology import INDIVIDUALS_DIR, in_namespace, individual_id, is_class, is_individual, local_id, module_of, property_kind
 
     for m in config.modules:
         if s == URIRef(config.scheme_iri(m.id)):
             return Path(m.path) / SCHEME_FILE, ""
+    if (s, RDF.type, SKOS.Concept) not in data and is_individual(config, data, s) \
+            and not (is_class(data, s) or property_kind(data, s)):
+        rid = individual_id(config, s)
+        if not ID_PATTERN.fullmatch(rid):
+            return None, "its identifier can't be a file name"
+        module = module_of(config, data, s)
+        if module is None:
+            return None, "it has no module (rdfs:isDefinedBy)"
+        return Path(module.path) / INDIVIDUALS_DIR / f"{rid}.ttl", ""
     if (s, RDF.type, SKOS.Concept) not in data and (is_class(data, s) or property_kind(data, s)):
         if not in_namespace(config, s):
             return None, f"it is a class or property outside the ontology's namespace ({config.ontology_ns})"
@@ -87,7 +96,7 @@ def home(config: Config, data: Graph, s) -> tuple[Path | None, str]:
             return None, "it has no module (rdfs:isDefinedBy)"
         return Path(module.path) / ONTOLOGY_DIR / f"{rid}.ttl", ""
     if (s, RDF.type, SKOS.Concept) not in data:
-        return None, "not a term, class, property or module; termloom doesn't place these"
+        return None, "not a term, class, property, individual or module; termloom doesn't place these"
     iri = str(s)
     if not iri.startswith(config.base_iri):
         return None, f"its identifier isn't under {config.base_iri}"

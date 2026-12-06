@@ -19,7 +19,7 @@ from urllib.parse import urlencode
 from jinja2 import Environment, PackageLoader, select_autoescape
 from markupsafe import Markup
 from rdflib import Graph, Literal, URIRef
-from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS
+from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS, XSD
 
 from . import __version__
 from .config import STAGES, Config, Module
@@ -71,7 +71,7 @@ class ConceptView:
 
 
 KIND_NAMES = {"class": "Class", "object": "Relationship (object property)", "datatype": "Value (datatype property)",
-              "annotation": "Annotation property", "property": "Property"}
+              "annotation": "Annotation property", "property": "Property", "individual": "Individual"}
 
 
 @dataclass
@@ -103,13 +103,16 @@ class OntoView:
     superproperties: list[Ref] = field(default_factory=list)
     subproperties: list[Ref] = field(default_factory=list)
     inverse: list[Ref] = field(default_factory=list)
+    types: list[Ref] = field(default_factory=list)  # an individual's classes
+    values: list[dict] = field(default_factory=list)  # an individual's values: {"prop": Ref, "value": Ref | str}
+    members: list[Ref] = field(default_factory=list)  # a class's individuals
     source: str = ""
     file: str = ""
     notes: list[str] = field(default_factory=list)
 
     @property
     def url(self) -> str:
-        return f"o/{self.slug}.html"
+        return f"{'i' if self.kind == 'individual' else 'o'}/{self.slug}.html"
 
     @property
     def kind_name(self) -> str:
@@ -158,6 +161,10 @@ class SiteBuilder:
         self.classes = classes(self.cfg, self.g)
         self.properties = properties(self.cfg, self.g)
         self.onto_slugs = {r: str(r)[len(self.cfg.ontology_ns):] for r in self.classes + self.properties}
+        from .ontology import individual_id, individuals
+
+        self.individuals = [i for i in individuals(self.cfg, self.g) if i not in self.onto_slugs]
+        self.ind_slugs = {i: individual_id(self.cfg, i) for i in self.individuals}
         self.slugs = self._make_slugs()
         self.narrower = self._narrower_index()
         self.version = _git_version(self.cfg.root)
@@ -204,6 +211,10 @@ class SiteBuilder:
         return idx
 
     def ref(self, node, root: str) -> Ref:
+        if node in self.ind_slugs:
+            return Ref(label=self.onto_label(node), url=root + f"i/{self.ind_slugs[node]}.html", iri=str(node),
+                       definition=self._text(node, SKOS.definition) or self._text(node, RDFS.comment),
+                       status=status_of(self.g, node))
         if node in self.onto_slugs:
             return Ref(label=self.onto_label(node), url=root + f"o/{self.onto_slugs[node]}.html", iri=str(node),
                        definition=self._text(node, SKOS.definition) or self._text(node, RDFS.comment),
@@ -342,11 +353,11 @@ class SiteBuilder:
 
         root, g = "../", self.g
         refs = lambda nodes: self.sort_refs([self.ref(n, root) for n in set(nodes) if isinstance(n, URIRef)])  # noqa: E731
-        kind = "class" if is_class(g, s) else property_kind(g, s)
+        kind = "individual" if s in self.ind_slugs else "class" if is_class(g, s) else property_kind(g, s)
         texts = lambda p: {(o.language or ""): str(o) for o in g.objects(s, p) if isinstance(o, Literal)}  # noqa: E731
         file = self.p.file_of(s)
         v = OntoView(
-            iri=str(s), curie=self.p.curie(s), slug=self.onto_slugs[s], label=self.onto_label(s), kind=kind,
+            iri=str(s), curie=self.p.curie(s), slug=self.ind_slugs.get(s) or self.onto_slugs[s], label=self.onto_label(s), kind=kind,
             module=module_of(self.cfg, g, s),
             definition=self._text(s, SKOS.definition) or self._text(s, RDFS.comment),
             labels=texts(RDFS.label), definitions=texts(SKOS.definition) or texts(RDFS.comment),
@@ -356,7 +367,20 @@ class SiteBuilder:
             file=str(file.relative_to(self.cfg.root)) if file else "",
             notes=[str(n) for p in (SKOS.note, SKOS.changeNote, SKOS.scopeNote) for n in g.objects(s, p)],
         )
-        if kind == "class":
+        if kind == "individual":
+            from .ontology import DATATYPE_NAMES, MODULE_LINK, types_of
+            from .namespaces import ADMS
+
+            v.types = refs(types_of(g, s))
+            skip = {RDF.type, RDFS.label, SKOS.prefLabel, SKOS.altLabel, SKOS.definition, RDFS.comment, MODULE_LINK,
+                    ADMS.status, OWL.deprecated, SKOS.note, SKOS.changeNote, SKOS.scopeNote}
+            for p, o in sorted(g.predicate_objects(s), key=lambda x: (self.onto_label(x[0]).lower(), str(x[1]))):
+                if p in skip or isinstance(o, BNode):
+                    continue
+                value = self.ref(o, root) if isinstance(o, URIRef) else (
+                    f"{o}" + (f" ({DATATYPE_NAMES[o.datatype]})" if o.datatype in DATATYPE_NAMES and o.datatype != XSD.string else ""))
+                v.values.append({"prop": self.ref(p, root), "value": value})
+        elif kind == "class":
             parents = list(g.objects(s, RDFS.subClassOf))
             v.superclasses = refs(parents)
             v.rules = sorted((self.in_words(b, root) for b in parents if isinstance(b, BNode)), key=str)
@@ -380,6 +404,9 @@ class SiteBuilder:
                                    "inherited": self.ref(owner, root) if owner != s else None}
             v.properties = sorted(seen.values(), key=lambda d: (d["inherited"] is not None, d["ref"].label.lower()))
             v.used_by = refs(p for p in g.subjects(RDFS.range, s) if p in self.onto_slugs)
+            from .ontology import types_of
+
+            v.members = refs(i for i in self.individuals if any(t == s or s in self.ancestors(t) for t in types_of(g, i)))
         else:
             v.domain = [self.in_words(d, root) for d in sorted(g.objects(s, RDFS.domain), key=str)]
             v.range = [self.in_words(r, root) for r in sorted(g.objects(s, RDFS.range), key=str)]
@@ -495,6 +522,9 @@ class SiteBuilder:
             g.add((b, SKOS.narrower, c))
         for c, s in self.g.subject_objects(SKOS.topConceptOf):
             g.add((s, SKOS.hasTopConcept, c))
+        if self.cfg.version:
+            for s in self.g.subjects(RDF.type, SKOS.ConceptScheme):
+                g.add((s, OWL.versionInfo, Literal(self.cfg.version)))
         if self.onto_slugs:
             from .ontology import header
 
@@ -531,7 +561,7 @@ class SiteBuilder:
                 counts[v.status or "unknown"] = counts.get(v.status or "unknown", 0) + 1
             modules.append({"module": m, "count": len(members), "statuses": counts})
 
-        onto = {s: self.onto_view(s) for s in self.classes + self.properties}
+        onto = {s: self.onto_view(s) for s in self.classes + self.properties + self.individuals}
         for item in modules:
             m = item["module"]
             item["classes"] = sum(1 for o in onto.values() if o.is_class and o.module and o.module.id == m.id)
@@ -548,12 +578,14 @@ class SiteBuilder:
             m = item["module"]
             sheet = f"downloads/{m.id}.xlsx"  # the module's terms, to change in Excel and import again
             (self.out / sheet).write_bytes(write_xlsx(export(self.p, [m.id]), column_help(self.cfg)))
-            props = sorted((o for o in onto.values() if not o.is_class and o.module and o.module.id == m.id),
-                           key=lambda o: o.label.lower())
+            props = sorted((o for o in onto.values() if not o.is_class and o.kind != "individual" and o.module
+                            and o.module.id == m.id), key=lambda o: o.label.lower())
+            inds = sorted((o for o in onto.values() if o.kind == "individual" and o.module and o.module.id == m.id),
+                          key=lambda o: o.label.lower())
             self.render("module.html", f"m/{m.id}.html", module=m, tree=self.tree(m, "../"), count=item["count"],
                         readiness=ready.get(m.id), questions=questions.get(m.id, []),
                         statuses=item["statuses"], scheme_definition=self._text(URIRef(self.cfg.scheme_iri(m.id)), SKOS.definition),
-                        class_tree=self.class_tree(m, "../"), n_classes=item["classes"], properties=props,
+                        class_tree=self.class_tree(m, "../"), n_classes=item["classes"], properties=props, individuals=inds,
                         sheet=sheet)
         for s, o in onto.items():
             change = self.preview.by_subject.get(o.iri) if self.preview else None
@@ -581,11 +613,11 @@ class SiteBuilder:
             write_editor(self.cfg, self.out / "edit", ready)
         return len(views)
 
-    def write_downloads(self) -> list[dict]:
-        d = self.out / "downloads"
+    def write_downloads(self, d: Path | None = None, name: str = "") -> list[dict]:
+        d = d or self.out / "downloads"
         d.mkdir(parents=True, exist_ok=True)
         g = self.published_graph()
-        name = self.cfg.prefix
+        name = name or self.cfg.prefix
         files = []
         ttl = serialize(g, self.p.prefixes, self.cfg.languages)
         (d / f"{name}.ttl").write_text(ttl, encoding="utf-8")

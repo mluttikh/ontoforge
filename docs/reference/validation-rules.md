@@ -9,6 +9,7 @@
 | --- | --- | --- | --- |
 | `syntax` | error | A file can't be read as Turtle. | Fix the line the message names. `termloom fmt` then rewrites the file neatly. |
 | `shape` | error or warning | A term breaks one of the SHACL rules in `shapes/`; the rule's own message says which (for example a missing definition or status). | Add or correct what the message names. |
+| `reasoner` | error | Reported by `termloom reason`, not `validate`: the OWL reasoner found a class that can never have members, or a contradiction in the ontology and its individuals. The message gives the reasons, the statements that together cause it. | Change or remove one of the statements the message lists; usually the newest one is the mistake. |
 | `one-name-per-language` | error | A term has more than one preferred name in the same language. | Keep one name; make the others synonyms (`skos:altLabel`). |
 | `synonym-equals-name` | error | A synonym is the same as the term's own name. | Remove the synonym. |
 | `duplicate-name` | error | Two terms in the same module have the same name in the same language. | Rename one, or merge them and deprecate the other. |
@@ -26,7 +27,7 @@
 | `foreign-iri` | warning | A term's identifier doesn't start with the project's `base_iri`. | Use an identifier under `base_iri`, or check `base_iri` in `ontology.yaml`. |
 | `related-and-broader` | warning | Two terms are both related and in the same branch of the hierarchy, which SKOS doesn't allow. | Keep either the related link or the hierarchy. |
 | `split-definition` | warning | One term is described in more than one file. | Keep one file per term. |
-| `wrong-folder` | warning | A term, class or property is stored in one module's folder but belongs to another module. | Move the file (`termloom tidy` does), or correct `skos:inScheme` or `rdfs:isDefinedBy`. |
+| `wrong-folder` | warning | A term, class, property or individual is stored in one module's folder but belongs to another module. | Move the file (`termloom tidy` does), or correct `skos:inScheme` or `rdfs:isDefinedBy`. |
 | `class-name` | error | A class or property has no name (`rdfs:label`, or `skos:prefLabel`) in the default language. | Add an `rdfs:label`. |
 | `class-definition` | warning | A class or property has no definition (`skos:definition` or `rdfs:comment`). | Add a definition: for a class, what every member of it is. |
 | `class-module` | error | A class or property doesn't say which module it belongs to. | Add `rdfs:isDefinedBy` with the module's IRI (`termloom add-class` and `add-property` do). |
@@ -40,6 +41,12 @@
 | `concept-as-class` | warning | A resource is both a term (`skos:Concept`) and a class or property. | Keep them apart: `termloom add-class --term &lt;id&gt;` makes a class that is linked to the term. |
 | `unknown-external` | warning | A class or property refers to a class or property of an external ontology (`external` in `ontology.yaml`) that it doesn't have, often a typo. | Check the name, for example in the editor, which offers the external ontology's classes. |
 | `class-namespace` | warning | A class or property has an identifier under `base_iri` but outside the ontology's namespace (`ontology.iri`). | Give it an identifier in the ontology's namespace. |
+| `individual-name` | error | An individual has no name (`rdfs:label`) in the default language. | Add an `rdfs:label`. |
+| `individual-type` | error | An individual isn't said to be a member of any class. | Add its class (`a acmeo:Carrier`); `termloom add-individual --type` does. |
+| `individual-module` | error | An individual doesn't say which module it belongs to. | Add `rdfs:isDefinedBy` with the module's IRI (`termloom add-individual` does). |
+| `individual-value` | error | An individual has a value that doesn't fit its property: text for a relationship, a link for a value property, a value that isn't of the property's kind (such as "abc" for a number), or a link to an individual that doesn't exist. | Correct the value, or the property. |
+| `individual-classes` | error | An individual is a member of two classes that never overlap, or of a class that can never have members. | Remove one of the classes, or correct the classes. |
+| `individual-fit` | warning | An individual uses a property that is meant for another class (its `rdfs:domain`), or links to something that isn't of the class the property links to (its `rdfs:range`). A reasoner would conclude that it is a member of that class too, which is rarely meant. | Use another property, or add the class to the individual if it really is one. |
 | `ontology-header` | warning | A file contains an `owl:Ontology` header. | Remove it: termloom makes the header from `ontology` in `ontology.yaml` when publishing. |
 | `circular-definition` | warning | A term's definition uses the term's own name, so it explains nothing to someone who doesn't know it yet. | Say what kind of thing it is and what sets it apart, in other words. |
 | `compound-name` | info | A term's name contains *and*, *or* or */*, which often means it covers two things. | If it does, make two terms; if it is one thing, ignore this. |

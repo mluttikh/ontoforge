@@ -18,7 +18,7 @@ from .namespaces import STATUSES
 
 EDITOR_DIR = Path(__file__).parent / "editor"
 SITE_STATIC = Path(__file__).parent / "templates" / "site" / "static"
-EDITOR_FILES = ["index.html", "app.js", "ui.js", "model.js", "ontology.js", "backends.js", "turtle.js", "sheet.js", "bulk.js", "graph.js", "lookup.js", "editor.css"]
+EDITOR_FILES = ["index.html", "app.js", "ui.js", "model.js", "ontology.js", "backends.js", "turtle.js", "sheet.js", "bulk.js", "graph.js", "lookup.js", "shapes.js", "editor.css"]
 
 
 def settings(config: Config, mode: str, readiness: dict | None = None) -> dict:
@@ -40,6 +40,9 @@ def settings(config: Config, mode: str, readiness: dict | None = None) -> dict:
         "languageNames": {lang: LANGUAGE_NAMES.get(lang, lang) for lang in config.languages},
         "prefixes": config.all_prefixes(),
         "ontologyNs": config.ontology_ns,
+        "individualsNs": config.individuals_ns,
+        # SHACL rules: their folders (new rules for a class go in the first) and the namespace of new shapes.
+        "shapes": {"dirs": [d.strip("/") for d in config.shapes], "ns": config.base_iri + "shapes/"},
         "datatypeNames": {str(k): v for k, v in DATATYPE_NAMES.items()},
         "datatypeChoices": [[str(DATATYPES[n]), n] for n in ("text", "language text", "number", "whole number",
                                                              "yes/no", "date", "date and time", "time",
@@ -64,13 +67,12 @@ def settings(config: Config, mode: str, readiness: dict | None = None) -> dict:
 
 
 def module_files(config: Config) -> list[Path]:
-    """Every file in the module folders. The editor changes only term files, but reads the others too, for
-    instance to see that a class models a term."""
+    """Every file in the module folders, and the SHACL rules. The editor changes term, ontology and shape
+    files, and reads the others too, for instance to see that a class models a term."""
     files = []
-    for m in config.modules:
-        folder = config.root / m.path
+    for folder in [config.root / m.path for m in config.modules] + [config.root / d for d in config.shapes]:
         if folder.is_dir():
-            files += sorted(folder.rglob("*.ttl"))
+            files += sorted(p for p in folder.rglob("*.ttl") if p not in files)
     return files
 
 
@@ -126,19 +128,25 @@ class LocalEditor:
 
     def resolve(self, rel: str) -> Path:
         """Only term and ontology files may be read or written: .ttl files inside a module folder, but not the
-        module's other own files (_scheme.ttl). Ontology files: _ontology/<Id>.ttl and _ontology.ttl."""
+        module's other own files (_scheme.ttl). Ontology files: _ontology/<Id>.ttl, _ontology.ttl and
+        _individuals/<id>.ttl."""
         from .config import reserved_name
+        from .ontology import INDIVIDUALS_DIR
         from .tidy import ONTOLOGY_DIR, ONTOLOGY_FILE
 
         root = self.cfg.root.resolve()
         path = (root / rel).resolve()
+        for folder in ((root / d.strip("/")).resolve() for d in self.cfg.shapes):  # SHACL rules
+            if path.suffix == ".ttl" and folder in path.parents:
+                return path
         for folder in ((root / m.path).resolve() for m in self.cfg.modules):
             if path.suffix != ".ttl" or folder not in path.parents:
                 continue
             parts = path.relative_to(folder).parts
-            if not reserved_name(parts[0]) or (parts[0] == ONTOLOGY_DIR and len(parts) == 2) or parts == (ONTOLOGY_FILE,):
+            if not reserved_name(parts[0]) or (parts[0] in (ONTOLOGY_DIR, INDIVIDUALS_DIR) and len(parts) == 2) \
+                    or parts == (ONTOLOGY_FILE,):
                 return path
-        raise EditError(403, f"Not a term or ontology file of this project: {rel}")
+        raise EditError(403, f"Not a term, ontology or SHACL file of this project: {rel}")
 
     def read(self, rel: str) -> dict:
         path = self.resolve(rel)

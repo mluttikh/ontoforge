@@ -93,7 +93,8 @@ def test_opening_and_saving_a_term_changes_nothing():
                        capture_output=True, text=True, check=True)
     result = json.loads(r.stdout)
     assert result["terms"] == 39
-    assert result["ontology"] == 18
+    assert result["ontology"] == 22  # 18 classes and properties, 4 individuals
+    assert "shapes/vocabulary.ttl" in payload["files"]  # the SHACL rules, which classes' checks edit
     assert result["differences"] == []
 
 
@@ -150,7 +151,7 @@ def test_local_editor_reads_and_writes_term_files(local_server, config):
 
 def test_local_editor_refuses_other_files_and_sites(local_server):
     ok = {"X-Termloom": "1"}
-    for path in ("ontology.yaml", "../../etc/passwd.ttl", "shapes/vocabulary.ttl"):
+    for path in ("ontology.yaml", "../../etc/passwd.ttl", "shapes/notes.md"):
         assert call(local_server + "/edit/api/file", "PUT", {"path": path, "text": "", "sha": None}, ok)[0] == 403
         assert call(local_server + "/edit/api/file?path=" + path)[0] == 403
     # Without the header that other websites can't send, nothing is written.
@@ -237,7 +238,7 @@ def test_local_editor_moves_deletes_and_puts_back_in_one_go(local_server, config
     assert call(local_server + "/edit/api/changes")[1]["files"] == []
 
     # Module files and other folders stay out of reach.
-    for path in ("vocab/fleet/_scheme.ttl", "vocab/fleet/_ontology/sub/Truck.ttl", "shapes/vocabulary.ttl"):
+    for path in ("vocab/fleet/_scheme.ttl", "vocab/fleet/_ontology/sub/Truck.ttl", "shapes/notes.md"):
         assert call(local_server + "/edit/api/commit", "POST", {"changes": [{"path": path, "text": None, "sha": None}]}, ok)[0] == 403
     assert call(local_server + "/edit/api/commit", "POST", {"changes": []}, ok)[0] == 400
     assert call(local_server + "/edit/api/commit", "POST", {"changes": undo})[0] == 403  # no X-Termloom header

@@ -1,0 +1,17 @@
+{
+  "comment": "Values checked against datatypes, by termloom.ontology.fits (Python) and fits() in editor/ontology.js. Both run these.",
+  "cases": [
+    ["integer", "42", true], ["integer", "-7", true], ["integer", "4.5", false], ["integer", "", false],
+    ["nonNegativeInteger", "0", true], ["nonNegativeInteger", "-1", false], ["positiveInteger", "0", false], ["positiveInteger", "12", true],
+    ["decimal", "412.5", true], ["decimal", ".5", true], ["decimal", "1e3", false], ["decimal", "abc", false],
+    ["double", "1e3", true], ["double", "INF", true], ["float", "1.5E-2", true],
+    ["boolean", "true", true], ["boolean", "0", true], ["boolean", "yes", false], ["boolean", "True", false],
+    ["date", "2026-12-06", true], ["date", "2026-13-01", false], ["date", "2026-02-31", true], ["date", "06-12-2026", false], ["date", "2026-12-06Z", true],
+    ["dateTime", "2026-12-06T09:30:00", true], ["dateTime", "2026-12-06T24:00:00", false], ["dateTime", "2026-12-06 09:30:00", false], ["dateTime", "2026-12-06T09:30:00.5+01:00", true],
+    ["time", "09:30:00", true], ["time", "9:30", false],
+    ["gYear", "2026", true], ["gYear", "26", false],
+    ["duration", "P1Y2M", true], ["duration", "PT36H", true], ["duration", "P", false], ["duration", "PT", false], ["duration", "1 day", false],
+    ["anyURI", "https://example.org/a", true], ["anyURI", "has space", false],
+    ["string", "anything at all", true]
+  ]
+}

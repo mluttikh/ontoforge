@@ -11,7 +11,7 @@ ROOT = Path(__file__).parents[1]
 
 
 def test_every_rule_validate_can_report_is_described():
-    source = (ROOT / "src/termloom/validate.py").read_text() + (ROOT / "src/termloom/pipeline.py").read_text()
+    source = "".join((ROOT / "src/termloom" / f).read_text() for f in ("validate.py", "pipeline.py", "cli.py"))
     used = set(re.findall(r'(?:add\(\s*(?:"(?:error|warning|info)"|severity),\s*|Issue\([A-Z_ ]+(?:if[^,]+)?,\s*)"([a-z-]+)"', source))
     assert used, "found no rules"
     assert used == set(validate.RULES), (used ^ set(validate.RULES))
@@ -22,9 +22,9 @@ def test_every_setting_load_config_reads_is_described():
 
     source = inspect.getsource(config.load_config)
     scopes = {"raw": "", "m": "modules[].", "gh": "github.", "site": "site.", "fb": "feedback.", "onto": "ontology.",
-              "e": "external[].", "lk": "lookups.", "ai": "ai."}
-    used = {scopes[v] + k for v, k in re.findall(r'\b(raw|m|gh|site|fb|onto|e|lk|ai)(?:\.get\(|\[)"([a-z_]+)"', source)}
-    used -= {"github", "site", "feedback", "modules", "ontology", "external", "lookups", "ai"}
+              "e": "external[].", "lk": "lookups.", "ai": "ai.", "ind": "individuals."}
+    used = {scopes[v] + k for v, k in re.findall(r'\b(raw|m|gh|site|fb|onto|e|lk|ai|ind)(?:\.get\(|\[)"([a-z_]+)"', source)}
+    used -= {"github", "site", "feedback", "modules", "ontology", "external", "lookups", "ai", "individuals"}
     documented = {k for k, _, _ in config.SETTINGS}
     assert used == documented, (used ^ documented)
 

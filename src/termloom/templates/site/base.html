@@ -37,7 +37,7 @@
 {% block content %}{% endblock %}
 </main>
 <footer class="wrap foot">
-  <span>{{ cfg.title }}{% if version %} · version {{ version }}{% endif %} · built {{ built }}</span>
+  <span>{{ cfg.title }}{% if cfg.version %} · version {{ cfg.version }}{% if version %} ({{ version }}){% endif %}{% elif version %} · version {{ version }}{% endif %} · built {{ built }}</span>
   <span><a href="{{ root }}feedback.html">How to give feedback</a> · made with termloom {{ tool_version }}</span>
 </footer>
 </body>

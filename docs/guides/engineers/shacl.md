@@ -81,11 +81,55 @@ shapes:DutchName
     ] .
 ```
 
+## Checks on data for a class
+
+The rules above check the vocabulary. SHACL is just as useful for the data that uses your ontology:
+what a shipment, a roasted bean or an order must contain to be accepted. termloom calls these a
+class's **checks on data**, and the [editor](../stewards/editor.md#classes-and-properties) edits them
+on the class's form, a line per property:
+
+- the property, and how many values it needs: *at least* and *at most*;
+- the class of its values, or the kind of value (text, a number, a date, ...);
+- under *More*: the only values allowed, a pattern the text must match, the message shown when data
+  fails, and whether failing refuses the data, warns, or is only noted.
+
+*Start from the rules* drafts the checks from the class's [rules](ontology.md#add-rules) and the
+properties meant for it: *exactly 1 Shipper* becomes *at least 1, at most 1, Shipper*. Rules and
+checks look alike but differ. A rule says what is true, and a reasoner draws conclusions from it: a
+shipment without a shipper still has one, nobody wrote it down. A check catches data that is
+incomplete or wrong.
+
+The editor saves them as a node shape with `sh:targetClass`, in `shapes/<Class>.ttl`, or in the file
+that already has the class's node shape:
+
+```turtle
+shapes:Shipment
+    a sh:NodeShape ;
+    sh:targetClass acmeo:Shipment ;
+    sh:property [
+        sh:path acmeo:trackingNumber ;
+        sh:datatype xsd:string ;
+        sh:maxCount 1 ;
+        sh:message "needs one tracking number such as ACME-1001."@en ;
+        sh:minCount 1 ;
+        sh:pattern "^ACME-[0-9]+$"
+    ] .
+```
+
+What the form has no field for (`sh:name`, `sh:uniqueLang`, a path of several steps, ...) is kept as
+it is when you save. Write those by hand.
+
 ## Try it
 
 ```bash
-termloom validate
+termloom validate                                 # the vocabulary, the ontology and its individuals
+termloom validate --data examples/shipments.ttl   # data against the classes' checks
 ```
 
-The rules are also published with the website (`downloads/<prefix>-shapes.ttl`), so others can
-check their data against them. `shapes` in `ontology.yaml` lists the folders to read.
+`--data` takes Turtle, JSON-LD, N-Triples or RDF/XML files. The ontology and its individuals are
+mixed in, so a check for *Transport mode* accepts `acmeid:road`, and a check for *Party* accepts a
+*Carrier*. Only problems with the things the files describe are reported.
+
+The rules are also published with the website (`downloads/<prefix>-shapes.ttl`) and with every
+[release](releases.md), so others can check their data against them. `shapes` in `ontology.yaml` lists
+the folders to read.

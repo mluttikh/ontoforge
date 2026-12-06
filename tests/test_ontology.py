@@ -284,3 +284,17 @@ def test_the_editor_finds_the_same_problems(model, content):
     script = Path(__file__).parent / "js" / "consistency_parity.mjs"
     r = subprocess.run(["node", str(script)], input=json.dumps(payload), capture_output=True, text=True, check=True)
     assert json.loads(r.stdout) == python and python
+
+
+def test_value_patterns_match_the_shared_cases():
+    """The editor checks values with the same patterns (tests/js/values.test.mjs runs these cases too)."""
+    import json
+    from pathlib import Path
+
+    from rdflib.namespace import XSD
+
+    from termloom.ontology import fits
+
+    cases = json.loads((Path(__file__).parent / "value-cases.json").read_text())["cases"]
+    wrong = [(dt, v) for dt, v, ok in cases if fits(v, XSD[dt]) != ok]
+    assert not wrong

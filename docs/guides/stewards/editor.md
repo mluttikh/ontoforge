@@ -78,6 +78,15 @@ shows the module's classes as a tree and its properties as a list. They have for
 - **A property**: a *relationship* (it links to things of a class) or a *value* (text, a number, a
   date, ...), which classes it is used for, and its characteristics: *at most one value*,
   *identifies*, *passes along* (transitive), *both ways* (symmetric) and *never both ways*.
+- **An individual**: one particular thing, such as the transport mode *Road*. Its classes (*Is a*),
+  and its values, a property and a value per line. A relationship links to another individual; a
+  value must fit the property, so a date looks like `2026-12-06`. The properties meant for its
+  classes are offered first.
+
+A class's form also has **Checks on data**: what data about its members must contain to be accepted,
+such as *tracking number: at least 1, at most 1, text*, with a pattern and a message under *More*.
+*Start from the rules* drafts them from the class's rules. They are saved as SHACL rules in `shapes/`;
+see [Checks on data for a class](../engineers/shacl.md#checks-on-data-for-a-class).
 
 Both have other names and a comment, besides the name and definition.
 
@@ -90,7 +99,7 @@ editor keeps whichever the file uses. A problem that was already in the file, su
 class that isn't in the project, is shown as a warning and doesn't stop you from saving.
 
 On a term's form, **Model as a class** starts a class with the term's names and definitions. On a
-class, **+ Property** starts a property used for that class. Moving, deleting and undoing work as
+class, **+ Property** starts a property used for that class, and **+ Individual** a member of it. Moving, deleting and undoing work as
 for terms.
 
 While you type, the editor checks that the class can still have members. It explains it when not,
@@ -195,5 +204,6 @@ and push as usual. *History* comes from Git. *Open feedback* shows when the GitH
 
 Change module settings, or annotation properties and axioms about several classes at once (such as
 `owl:AllDisjointClasses` in a module's `_ontology.ttl`): change those in the files or in
-[Protégé](../engineers/protege.md). SHACL rules are read-only. Statements the form doesn't show, such as notes or blank nodes written by
+[Protégé](../engineers/protege.md). Of the SHACL rules, the editor changes only a class's checks on
+data; change the vocabulary's own rules in `shapes/`. Statements the form doesn't show, such as notes or blank nodes written by
 hand, are kept as they are when you save.

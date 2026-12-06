@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from rdflib import BNode, Graph, Literal, URIRef
-from rdflib.namespace import RDF, SKOS, XSD
+from rdflib.namespace import RDF, RDFS, SKOS, XSD
 
 from .namespaces import SH
 from .pipeline import MANY_TOP_TERMS, stage_checks
@@ -26,6 +26,10 @@ RULES: dict[str, tuple[str, str, str]] = {
     "shape": ("error or warning", "A term breaks one of the SHACL rules in `shapes/`; the rule's own message says "
               "which (for example a missing definition or status).",
               "Add or correct what the message names."),
+    "reasoner": ("error", "Reported by `termloom reason`, not `validate`: the OWL reasoner found a class that can "
+                 "never have members, or a contradiction in the ontology and its individuals. The message gives "
+                 "the reasons, the statements that together cause it.",
+                 "Change or remove one of the statements the message lists; usually the newest one is the mistake."),
     "one-name-per-language": ("error", "A term has more than one preferred name in the same language.",
                               "Keep one name; make the others synonyms (`skos:altLabel`)."),
     "synonym-equals-name": ("error", "A synonym is the same as the term's own name.", "Remove the synonym."),
@@ -56,8 +60,8 @@ RULES: dict[str, tuple[str, str, str]] = {
     "related-and-broader": ("warning", "Two terms are both related and in the same branch of the hierarchy, which "
                             "SKOS doesn't allow.", "Keep either the related link or the hierarchy."),
     "split-definition": ("warning", "One term is described in more than one file.", "Keep one file per term."),
-    "wrong-folder": ("warning", "A term, class or property is stored in one module's folder but belongs to another "
-                     "module.", "Move the file (`termloom tidy` does), or correct `skos:inScheme` or `rdfs:isDefinedBy`."),
+    "wrong-folder": ("warning", "A term, class, property or individual is stored in one module's folder but belongs to "
+                     "another module.", "Move the file (`termloom tidy` does), or correct `skos:inScheme` or `rdfs:isDefinedBy`."),
     "class-name": ("error", "A class or property has no name (`rdfs:label`, or `skos:prefLabel`) in the default language.",
                    "Add an `rdfs:label`."),
     "class-definition": ("warning", "A class or property has no definition (`skos:definition` or `rdfs:comment`).",
@@ -89,6 +93,22 @@ RULES: dict[str, tuple[str, str, str]] = {
                          "Check the name, for example in the editor, which offers the external ontology's classes."),
     "class-namespace": ("warning", "A class or property has an identifier under `base_iri` but outside the "
                         "ontology's namespace (`ontology.iri`).", "Give it an identifier in the ontology's namespace."),
+    "individual-name": ("error", "An individual has no name (`rdfs:label`) in the default language.",
+                        "Add an `rdfs:label`."),
+    "individual-type": ("error", "An individual isn't said to be a member of any class.",
+                        "Add its class (`a acmeo:Carrier`); `termloom add-individual --type` does."),
+    "individual-module": ("error", "An individual doesn't say which module it belongs to.",
+                          "Add `rdfs:isDefinedBy` with the module's IRI (`termloom add-individual` does)."),
+    "individual-value": ("error", "An individual has a value that doesn't fit its property: text for a relationship, "
+                         "a link for a value property, a value that isn't of the property's kind (such as \"abc\" "
+                         "for a number), or a link to an individual that doesn't exist.",
+                         "Correct the value, or the property."),
+    "individual-classes": ("error", "An individual is a member of two classes that never overlap, or of a class that "
+                           "can never have members.", "Remove one of the classes, or correct the classes."),
+    "individual-fit": ("warning", "An individual uses a property that is meant for another class (its `rdfs:domain`), "
+                       "or links to something that isn't of the class the property links to (its `rdfs:range`). A "
+                       "reasoner would conclude that it is a member of that class too, which is rarely meant.",
+                       "Use another property, or add the class to the individual if it really is one."),
     "ontology-header": ("warning", "A file contains an `owl:Ontology` header.",
                         "Remove it: termloom makes the header from `ontology` in `ontology.yaml` when publishing."),
     # Checks that depend on the module's stage (pipeline.py); see Concepts > The ontology pipeline.
@@ -152,6 +172,7 @@ def validate(project: LoadedProject) -> list[Issue]:
     _skos_checks(project, add)
     _structure_checks(project, add)
     _owl_checks(project, add)
+    _individual_checks(project, add)
     stage_checks(project, add)
     _case_checks(project, issues, rel)
     _layout_checks(project, issues, rel)
@@ -237,16 +258,14 @@ def _layout_checks(project: LoadedProject, issues: list, rel) -> None:
 
 
 # -- SHACL ------------------------------------------------------------------
-def _shacl(project: LoadedProject, add) -> None:
-    if len(project.shapes) == 0:
-        return
+def _shacl_results(data: Graph, shapes: Graph, ont: Graph | None = None):
+    """(focus, severity, message, path) for every SHACL result, each once."""
     from pyshacl import validate as shacl_validate
 
     from .turtle import keep_literals
 
-    _, report, _ = shacl_validate(
-        project.data, shacl_graph=project.shapes, inference="none", allow_warnings=True, advanced=True
-    )
+    _, report, _ = shacl_validate(data, shacl_graph=shapes, ont_graph=ont, inference="none", allow_warnings=True,
+                                  advanced=True)
     keep_literals()  # pyshacl switches rdflib back to rewriting literals
     seen = set()
     for result in report.subjects(RDF.type, SH.ValidationResult):
@@ -254,12 +273,53 @@ def _shacl(project: LoadedProject, add) -> None:
         severity = _SEVERITY.get(report.value(result, SH.resultSeverity), ERROR)
         msgs = [str(m) for m in report.objects(result, SH.resultMessage)]
         path = report.value(result, SH.resultPath)
-        text = msgs[0] if msgs else f"does not meet the rule for {project.curie(path) if path else 'this term'}"
-        key = (str(focus), text)
-        if key in seen:
+        if (str(focus), tuple(msgs), str(path)) in seen:
             continue
-        seen.add(key)
-        add(severity, "shape", focus, text)
+        seen.add((str(focus), tuple(msgs), str(path)))
+        yield focus, severity, msgs[0] if msgs else "", path
+
+
+def _shacl(project: LoadedProject, add) -> None:
+    if len(project.shapes) == 0:
+        return
+    seen = set()
+    for focus, severity, text, path in _shacl_results(project.data, project.shapes):
+        text = text or f"does not meet the rule for {project.curie(path) if path else 'this term'}"
+        if (str(focus), text) not in seen:
+            seen.add((str(focus), text))
+            add(severity, "shape", focus, text)
+
+
+def check_data(project: LoadedProject, paths: list[Path]) -> list[Issue]:
+    """Data files (Turtle, JSON-LD, N-Triples, ...) against the SHACL rules: the classes' checks on data. The
+    ontology and the vocabulary are mixed in, so sh:class knows the class hierarchy and what the individuals
+    are. Only problems with things a data file describes are reported, not those of the vocabulary itself."""
+    from rdflib.util import guess_format
+
+    issues: list[Issue] = []
+    for path in paths:
+        where = str(path)
+        g = Graph()
+        try:
+            g.parse(path, format=guess_format(str(path)) or "turtle")
+        except Exception as e:  # noqa: BLE001 - any parser error is the file's problem
+            issues.append(Issue(ERROR, "syntax", f"The file could not be read: {e}", "", where))
+            continue
+        if len(project.shapes) == 0:
+            continue
+        described = set(g.subjects())
+
+        def name(node) -> str:
+            label = g.value(node, RDFS.label) or g.value(node, SKOS.prefLabel)
+            short = project.curie(node) if isinstance(node, URIRef) else "a thing without a name"
+            return f"{label} ({short})" if label else short
+
+        for focus, severity, text, rpath in _shacl_results(g, project.shapes, project.data):
+            if focus not in described:
+                continue
+            text = text or f"does not meet the rule for {project.curie(rpath) if rpath else 'it'}"
+            issues.append(Issue(severity, "shape", f"{name(focus)}: {text}", str(focus), where))
+    return issues
 
 
 # -- SKOS quality rules -------------------------------------------------------
@@ -397,7 +457,7 @@ def _named_owner(g, node):
 
 def _owl_checks(project: LoadedProject, add) -> None:
     from rdflib.collection import Collection
-    from rdflib.namespace import OWL, RDFS
+    from rdflib.namespace import OWL
 
     from .ontology import (CONCEPT_LINK, MODULE_LINK, PROPERTY_KINDS, classes, in_namespace, is_class, properties,
                            property_kind)
@@ -528,6 +588,89 @@ def _owl_checks(project: LoadedProject, add) -> None:
     for s in sorted(set(g.subjects(RDF.type, OWL.Ontology)), key=str):
         add("warning", "ontology-header", s, "is an ontology header (owl:Ontology) in the files. termloom makes the "
             "header from 'ontology' in ontology.yaml when publishing; set the title and imports there and remove it.")
+
+
+# -- individuals ------------------------------------------------------------------
+def _individual_checks(project: LoadedProject, add) -> None:
+    """Individuals: named, typed, in a module, with values that fit their properties. The editor makes the
+    same checks while you type (check() for individuals in editor/ontology.js)."""
+    from rdflib.namespace import OWL
+
+    from .consistency import Classes, find
+    from .ontology import (CONCEPT_LINK, MODULE_LINK, classes, in_namespace, individuals, is_class, property_kind,
+                           types_of, value_problem)
+
+    cfg, g = project.config, project.data
+    own = individuals(cfg, g)
+    if not own:
+        return
+    lang = cfg.default_language
+    own_set, own_classes = set(own), set(classes(cfg, g))
+    schemes = {URIRef(cfg.scheme_iri(m.id)): m for m in cfg.modules}
+    k = Classes(g)
+    never = {p.cls: p.text for p in find(g, sorted(own_classes, key=str), project.label)}
+    skip = {RDF.type, RDFS.label, SKOS.prefLabel, SKOS.altLabel, SKOS.definition, RDFS.comment, MODULE_LINK,
+            CONCEPT_LINK, OWL.sameAs, OWL.differentFrom, RDFS.seeAlso}
+
+    def members(s) -> set:
+        return {c for t in types_of(g, s) for c in k.up(t)}
+
+    for s in own:
+        if not any(isinstance(o, Literal) and o.language in (lang, None)
+                   for p in (RDFS.label, SKOS.prefLabel) for o in g.objects(s, p)):
+            add("error", "individual-name", s, f"is an individual without a name (rdfs:label) in '{lang}'.")
+        types = types_of(g, s)
+        if not types:
+            add("error", "individual-type", s, "is an individual that isn't a member of any class. Add its class.")
+        for t in types:
+            if in_namespace(cfg, t) and t not in own_classes:
+                add("error", "unknown-class", s, f"is a member of a class that does not exist: {project.curie(t)}.")
+        mods = [schemes[o] for o in g.objects(s, MODULE_LINK) if o in schemes]
+        if len(mods) != 1:
+            add("error", "individual-module", s, "is an individual that needs exactly one module: rdfs:isDefinedBy "
+                "with the module's IRI.")
+        files = project.subject_files.get(s, [])
+        if files and len(mods) == 1:
+            folder = cfg.module_for_path(files[0])
+            if folder is not None and folder != mods[0]:
+                add("warning", "wrong-folder", s, f"is stored in the '{folder.title}' folder but belongs to "
+                    f"'{mods[0].title}'.")
+        mine = members(s)
+        clash = next(((a, b) for i, a in enumerate(types) for b in types[i + 1:] if k.never_overlap(a, b)), None)
+        if clash:
+            add("error", "individual-classes", s, f"is a {project.label(clash[0])} and a {project.label(clash[1])}, "
+                "which never overlap.")
+        for t in types:
+            if t in never or any(c in never for c in k.up(t)):
+                add("error", "individual-classes", s, f"is a {project.label(t)}, which can never have members; see "
+                    "that class's problem.")
+        for p, o in sorted(g.predicate_objects(s), key=lambda x: (str(x[0]), str(x[1]))):
+            if p in skip or str(p).startswith((str(SKOS), "http://www.w3.org/ns/adms#", str(OWL))):
+                continue
+            kind = property_kind(g, p)
+            pname = project.label(p)
+            if kind == "object" and isinstance(o, Literal):
+                add("error", "individual-value", s, f"has the text \"{o}\" as {pname}, which links to things.")
+                continue
+            if kind == "datatype" and isinstance(o, URIRef):
+                add("error", "individual-value", s, f"has a link as {pname}, which holds a value.")
+                continue
+            if isinstance(o, Literal):
+                problem = value_problem(o, g.value(p, RDFS.range)) if kind == "datatype" else ""
+                if problem:
+                    add("error", "individual-value", s, f"has a {pname} that {problem}.")
+            elif isinstance(o, URIRef) and str(o).startswith(cfg.individuals_ns) and o not in own_set:
+                add("error", "individual-value", s, f"links as {pname} to an individual that does not exist: "
+                    f"{project.curie(o)}.")
+            domains = [d for d in g.objects(p, RDFS.domain) if isinstance(d, URIRef)]
+            if domains and types and not all(d in mine for d in domains):
+                need = ", ".join(project.label(d) for d in domains if d not in mine)
+                add("warning", "individual-fit", s, f"uses {pname}, which is meant for a {need}, but isn't one.")
+            rng = g.value(p, RDFS.range)
+            if kind == "object" and isinstance(rng, URIRef) and is_class(g, rng) and o in own_set and types_of(g, o) \
+                    and rng not in members(o):
+                add("warning", "individual-fit", s, f"has {project.label(o)} as {pname}, which links to a "
+                    f"{project.label(rng)}; {project.label(o)} isn't one.")
 
 
 # -- reporting ------------------------------------------------------------------

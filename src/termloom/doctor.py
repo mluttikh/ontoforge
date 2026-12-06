@@ -29,6 +29,7 @@ WORKFLOWS = {
     "review-campaigns.yml": "Review campaigns",
     "accept-suggestion.yml": "Accept suggestion",
     "notify-senders.yml": "Notify senders",
+    "release.yml": "Release",
 }
 # Branch rules and what they mean for publishing to gh-pages with signed, forward-only API commits.
 RULES_FINE = {

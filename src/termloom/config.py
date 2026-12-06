@@ -29,10 +29,14 @@ SETTINGS: list[tuple[str, str, str]] = [
     ("base_iri", "(required)", "Start of every term's identifier: a term's IRI is `base_iri` + its id. Must end with "
      "`/` or `#`. Choose it once; changing it later changes every identifier."),
     ("prefix", "(required)", "Short name for `base_iri` in Turtle files and messages, such as `acme` in `acme:pallet`."),
+    ("version", '""', "The version of the last release, such as `1.2.0`. `termloom release prepare` sets it; it is "
+     "published as `owl:versionInfo`. See [Releases](../guides/engineers/releases.md)."),
     ("languages", "[en]", "Languages of names and definitions. The first is the default; the others are "
      "translations."),
     ("prefixes", "{}", "Extra prefixes for links to other vocabularies, such as `wd: http://www.wikidata.org/entity/`."),
     ("shapes", "[shapes]", "Folders with SHACL rules that every term must satisfy."),
+    ("reasoner", '""', "`hermit` or `elk`: the OWL reasoner `termloom reason` uses, and with it the *Reasoner* "
+     "workflow checks every pull request. Off by default. See [Run a reasoner](../guides/engineers/reasoner.md)."),
     ("github.repo", '""', "The repository as `owner/name`. Enables the feedback buttons, history links and the "
      "editor on the website."),
     ("github.branch", "main", "The branch the website is published from and pull requests go to."),
@@ -46,6 +50,10 @@ SETTINGS: list[tuple[str, str, str]] = [
     ("ontology.iri", "<base_iri>ontology/", "Namespace of the ontology's classes and properties: a class's IRI is "
      "this + its id, e.g. `…/def/ontology/Pallet`. Must end with `/` or `#`. Choose it before adding the first "
      "class."),
+    ("individuals.iri", "<base_iri>id/", "Namespace of the ontology's individuals (named things, such as a "
+     "particular carrier or a transport mode): an individual's IRI is this + its id. When `base_iri` ends with "
+     "`/def/`, the default is the `/id/` next to it, as is usual. Must end with `/` or `#`."),
+    ("individuals.prefix", "<prefix>id", "Short name for `individuals.iri`, such as `acmeid` in `acmeid:speedy-freight`."),
     ("ontology.prefix", "<prefix>o", "Short name for `ontology.iri`, such as `acmeo` in `acmeo:Pallet`."),
     ("ontology.title", "<title> ontology", "The ontology's name, in the generated `owl:Ontology` header."),
     ("ontology.imports", "[]", "IRIs of other ontologies this one imports (`owl:imports`), such as "
@@ -95,7 +103,7 @@ class ConfigError(Exception):
 LAYOUTS = ("flat", "by-letter")
 
 # Names starting with this, directly in a module folder, are module-level files and folders:
-# _scheme.ttl now; for OWL later _ontology.ttl and _ontology/<Id>.ttl. They never hold terms, so
+# _scheme.ttl, _ontology.ttl, _ontology/<Id>.ttl and _individuals/<id>.ttl. They never hold terms, so
 # term ids may not start with it. See tidy.py and docs/concepts/file-structure.md.
 RESERVED_PREFIX = "_"
 
@@ -194,6 +202,12 @@ class FeedbackConfig:
 
 
 @dataclass
+class IndividualsConfig:
+    iri: str = ""  # namespace of individuals; "" = <base_iri>id/ (or .../id/ next to a base_iri ending in /def/)
+    prefix: str = ""  # "" = <prefix>id
+
+
+@dataclass
 class OntologyConfig:
     iri: str = ""  # namespace of classes and properties; "" = <base_iri>ontology/
     prefix: str = ""  # "" = <prefix>o
@@ -259,6 +273,8 @@ class Config:
     base_iri: str
     prefix: str
     description: str = ""
+    version: str = ""  # of the last release
+    reasoner: str = ""  # hermit or elk; "" means the Reasoner workflow skips its check
     languages: list[str] = field(default_factory=lambda: ["en"])
     prefixes: dict[str, str] = field(default_factory=dict)
     modules: list[Module] = field(default_factory=list)
@@ -268,6 +284,7 @@ class Config:
     site_publishing: str = "branch"  # branch: gh-pages branch with previews; actions: official site only
     feedback: FeedbackConfig = field(default_factory=FeedbackConfig)
     ontology: OntologyConfig = field(default_factory=OntologyConfig)
+    individuals: IndividualsConfig = field(default_factory=IndividualsConfig)
     external: list[External] = field(default_factory=list)
     lookups: Lookups = field(default_factory=Lookups)
     ai: AIConfig = field(default_factory=AIConfig)
@@ -280,6 +297,17 @@ class Config:
     @property
     def ontology_prefix(self) -> str:
         return self.ontology.prefix or self.prefix + "o"
+
+    @property
+    def individuals_ns(self) -> str:
+        """Namespace of the individuals."""
+        if self.individuals.iri:
+            return self.individuals.iri
+        return self.base_iri[:-4] + "id/" if self.base_iri.endswith("/def/") else self.base_iri + "id/"
+
+    @property
+    def individuals_prefix(self) -> str:
+        return self.individuals.prefix or self.prefix + "id"
 
     @property
     def ontology_iri(self) -> str:
@@ -322,6 +350,7 @@ class Config:
         merged.update(self.prefixes)
         merged[self.prefix] = self.base_iri
         merged.setdefault(self.ontology_prefix, self.ontology_ns)
+        merged.setdefault(self.individuals_prefix, self.individuals_ns)
         for e in self.external:
             merged.setdefault(e.prefix, e.namespace)
         return merged
@@ -398,6 +427,12 @@ def load_config(root: Path | None = None) -> Config:
         raise ConfigError("ontology.iri must end with '/' or '#'")
     if (ontology.iri or base_iri + "ontology/") == base_iri:
         raise ConfigError("ontology.iri must differ from base_iri, so classes and terms can't get the same IRI")
+    ind = raw.get("individuals") or {}
+    individuals = IndividualsConfig(iri=str(ind.get("iri", "") or ""), prefix=str(ind.get("prefix", "") or ""))
+    if individuals.iri and not individuals.iri.endswith(("/", "#")):
+        raise ConfigError("individuals.iri must end with '/' or '#'")
+    if individuals.iri in (base_iri, ontology.iri or base_iri + "ontology/"):
+        raise ConfigError("individuals.iri must differ from base_iri and ontology.iri")
     external = []
     for e in raw.get("external") or []:
         if not isinstance(e, dict) or not e.get("prefix") or not e.get("namespace"):
@@ -421,12 +456,17 @@ def load_config(root: Path | None = None) -> Config:
                           "ANTHROPIC_API_KEY; never put the key itself in ontology.yaml")
     if ai_config.provider == "openai" and not ai_config.model:
         raise ConfigError("ai.model is required for the 'openai' provider")
+    reasoner = str(raw.get("reasoner") or "").strip().lower()
+    if reasoner not in ("", "hermit", "elk"):
+        raise ConfigError(f"reasoner must be 'hermit' or 'elk', not '{reasoner}'")
     return Config(
         root=root,
         title=str(raw["title"]),
         base_iri=base_iri,
         prefix=str(raw["prefix"]),
         description=str(raw.get("description", "")),
+        version=str(raw.get("version") or "").strip(),
+        reasoner=reasoner,
         languages=[str(x) for x in raw.get("languages") or ["en"]],
         prefixes={str(k): str(v) for k, v in (raw.get("prefixes") or {}).items()},
         modules=modules,
@@ -440,6 +480,7 @@ def load_config(root: Path | None = None) -> Config:
                                 turnstile_site_key=str(fb.get("turnstile_site_key", "") or ""),
                                 notify=bool(fb.get("notify", False))),
         ontology=ontology,
+        individuals=individuals,
         external=external,
         lookups=Lookups(wikidata=bool(lk.get("wikidata", False)), vocabularies=vocabularies),
         ai=ai_config,

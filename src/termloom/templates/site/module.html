@@ -14,7 +14,7 @@
 </div>
 {% if tree %}{{ render_tree(tree) }}{% else %}<p class="muted">No terms yet.</p>{% endif %}
 {% if sheet and tree %}<p class="muted small">Easier in a spreadsheet? <a href="{{ root }}{{ sheet }}" download>Download the terms for Excel</a>, change them or add new ones, and send the file to {{ module.steward or "the vocabulary's maintainers" }}. Changed cells are imported as one proposed change.</p>{% endif %}
-{% if class_tree or properties %}
+{% if class_tree or properties or individuals %}
 <h2 id="classes">Ontology</h2>
 <p class="muted">{{ n_classes }} classes · {{ properties|length }} properties. Classes say what things are and what they have; they model the terms above.</p>
 {% if class_tree %}<h3>Classes</h3>{{ render_tree(class_tree) }}{% endif %}
@@ -25,6 +25,17 @@
   <tbody>
   {% for p in properties %}
     <tr><td><a href="{{ root }}{{ p.url }}" title="{{ p.definition }}">{{ p.label }}</a></td><td>{{ p.domain|join(", ") if p.domain else "anything" }}</td><td>{{ p.range|join(", ") if p.range else "anything" }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% if individuals %}
+<h3>Individuals</h3>
+<table class="props">
+  <thead><tr><th>Individual</th><th>Is a</th></tr></thead>
+  <tbody>
+  {% for i in individuals %}
+    <tr><td><a href="{{ root }}{{ i.url }}" title="{{ i.definition }}">{{ i.label }}</a></td><td>{% for t in i.types %}{{ t.label }}{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>
   {% endfor %}
   </tbody>
 </table>

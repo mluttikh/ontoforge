@@ -3,7 +3,7 @@
 
 # Company variables
 
-Repository or organisation variables (Settings → Secrets and variables → Actions → Variables). Every workflow reads them, so no workflow file needs editing.
+Repository or organisation variables (Settings → Secrets and variables → Actions → Variables). The workflows read them, so no workflow file needs editing.
 
 | Variable | Meaning |
 | --- | --- |
@@ -11,5 +11,8 @@ Repository or organisation variables (Settings → Secrets and variables → Act
 | `PIP_INDEX_URL` | Internal package index (Artifactory, Nexus, ...). |
 | `TERMLOOM_RUNS_ON` | Runner as JSON, e.g. ["self-hosted", "linux"]. |
 | `TERMLOOM_SETUP_PYTHON` | "false" on runners that already have Python 3.11+. |
+| `TERMLOOM_SETUP_JAVA` | "false" on runners that already have Java 11+ (Reasoner workflow). |
+| `ROBOT_JAR_URL` | Where to download robot.jar instead, such as an internal mirror (Reasoner workflow). |
+| `ROBOT_JAR_SHA256` | The SHA-256 checksum of the robot.jar at ROBOT_JAR_URL (Reasoner workflow). |
 
 Inside a workflow, termloom also reads GitHub's own `GITHUB_API_URL`, `GITHUB_REPOSITORY` and the `GITHUB_TOKEN` the workflow passes to it. On a computer it uses `GITHUB_TOKEN` or `GH_TOKEN`, or the GitHub CLI's login. The usual `HTTPS_PROXY`, `NO_PROXY` and `SSL_CERT_FILE` work too.

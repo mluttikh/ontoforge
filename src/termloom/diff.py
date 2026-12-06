@@ -125,7 +125,7 @@ def _field_name(project: LoadedProject, p) -> str:
 
 
 def _entity(project: LoadedProject, s) -> str:
-    from .ontology import is_class, property_kind
+    from .ontology import is_class, is_individual, property_kind
 
     types = set(project.data.objects(s, RDF.type))
     if SKOS.ConceptScheme in types:
@@ -136,6 +136,8 @@ def _entity(project: LoadedProject, s) -> str:
         return "class"
     if property_kind(project.data, s):
         return "property"
+    if is_individual(project.config, project.data, s):
+        return "individual"
     return "resource"
 
 

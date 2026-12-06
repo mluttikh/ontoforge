@@ -1,0 +1,48 @@
+name: Release
+
+# When a change that sets a new version in ontology.yaml (termloom release prepare) is merged, this
+# creates the tag and the GitHub release, with the release files (Turtle, JSON-LD, CSV, SHACL rules)
+# and the release notes from CHANGELOG.md. It does nothing when the version was released already.
+on:
+  push:
+    branches: [main]
+    paths: [ontology.yaml]
+  workflow_dispatch:
+
+permissions:
+  contents: write  # to create the tag and the release
+
+concurrency:
+  group: release
+
+env:
+  # Company settings, as repository or organisation variables (Settings > Secrets and variables >
+  # Actions > Variables); see README.md:
+  #   TERMLOOM_SPEC          what to install, e.g. "termloom==0.2.0" from an internal mirror
+  #   PIP_INDEX_URL          internal package index (Artifactory, Nexus, ...)
+  #   TERMLOOM_RUNS_ON       runner as JSON, e.g. ["self-hosted", "linux"]
+  #   TERMLOOM_SETUP_PYTHON  "false" on runners that already have Python 3.11+
+  TERMLOOM_SPEC: ${{ vars.TERMLOOM_SPEC || '__TERMLOOM_SPEC__' }}
+  PIP_INDEX: ${{ vars.PIP_INDEX_URL }}
+
+jobs:
+  release:
+    runs-on: ${{ fromJSON(vars.TERMLOOM_RUNS_ON || '"ubuntu-latest"') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        if: vars.TERMLOOM_SETUP_PYTHON != 'false'
+        with:
+          python-version: "3.12"
+      - name: Install termloom
+        run: |
+          python3 -m venv "$RUNNER_TEMP/termloom"
+          if [ -n "$PIP_INDEX" ]; then export PIP_INDEX_URL="$PIP_INDEX"; fi
+          "$RUNNER_TEMP/termloom/bin/python" -m pip install --quiet "$TERMLOOM_SPEC"
+          echo "$RUNNER_TEMP/termloom/bin" >> "$GITHUB_PATH"
+      - name: Release the new version
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if ! grep -q '^version:' ontology.yaml; then echo "No version in ontology.yaml yet."; exit 0; fi
+          termloom release publish

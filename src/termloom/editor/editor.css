@@ -117,6 +117,19 @@ body.ed { min-height: 100vh; display: flex; flex-direction: column; }
 .ed-form .ed-rule .ed-count-input { width: 4.5em; flex: 0 0 4.5em; }
 .ed-count-input[hidden] { display: none; }
 .ed-rule [aria-invalid], .ed-rule:has([aria-invalid]) { border-color: var(--danger, #b42318); }
+/* Checks on data (SHACL): a rule-like row, with "More" below it. */
+.ed-checklist { display: grid; gap: 8px; margin: 8px 0 10px; }
+.ed-check-row { border: 1px solid var(--line); border-radius: 8px; }
+.ed-check-row > .ed-rule { border: 0; }
+.ed-check-row:has([aria-invalid]) { border-color: var(--danger, #b42318); }
+.ed-inline { display: inline-flex; align-items: center; gap: 6px; }
+.ed-check-more { padding: 0 8px 8px; }
+.ed-check-more > summary { cursor: pointer; color: var(--muted); }
+.ed-check-more[open] { display: grid; gap: 8px; }
+.ed-check-more .ed-inline, .ed-allowed { display: grid; grid-template-columns: 9.5em 1fr; align-items: center; gap: 8px; }
+.ed-form .ed-check-more select { width: auto; justify-self: start; padding: 7px 8px; font: inherit; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+.ed-allowed .ed-chips { margin: 0; }
+.ed-actions-inline { display: flex; gap: 8px; flex-wrap: wrap; }
 .ed-inherited h3 { font-size: 0.9rem; margin: 14px 0 4px; }
 .ed-inherited ul, .ed-classes { margin: 4px 0 10px; padding-left: 20px; }
 .ed-check { display: flex; align-items: center; gap: 6px; margin: 8px 0 14px; }
@@ -218,3 +231,10 @@ body.ed { min-height: 100vh; display: flex; flex-direction: column; }
 .ed-ai-results ul { margin: 4px 0 0; padding-left: 18px; }
 .ed-ai-results li { margin: 4px 0; }
 .ed-tag.ai { background: #efe7fb; color: #5b2a9e; border-color: #d9c6f5; }
+
+/* An individual's values: a property and a value per row, as the rules of a class. */
+.ed-values { display: grid; gap: 8px; margin: 8px 0 10px; }
+.ed-value { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.ed-value .ed-chips { margin: 0; }
+.ed-value:has([aria-invalid]) { border-color: var(--danger, #b42318); }
+.ed-members { columns: 2; margin: 6px 0 10px; }

@@ -80,6 +80,40 @@ Run `termloom fmt` afterwards. The website and the pull-request summary put rule
 date: exactly 1*. Axioms about several classes at once, such as `owl:AllDisjointClasses`, go in the
 module's `_ontology.ttl`.
 
+## Add individuals
+
+An individual is one particular thing, rather than a kind of thing: the roast level *Dark roast*, the
+farm *Finca La Esperanza*. Use them for the values a code list allows, and for things everyone refers
+to. (Data about everyday batches belongs in your systems, not in the ontology.)
+
+```bash
+termloom add-individual --module beans --label "Dark roast" --type RoastLevel \
+    --definition "Roasted until the beans are dark brown and oily."
+termloom add-individual --module beans --label "Finca La Esperanza" --type Farm \
+    --value "altitude=1650"
+```
+
+Each individual has a file in the module's `_individuals/` folder, named after its identifier
+(`dark-roast.ttl`), and is an `owl:NamedIndividual` and a member of its classes. `--value property=value`
+gives it a value: an individual's identifier for a relationship, otherwise a text, number or date
+that fits the property's kind of value. In the [editor](../stewards/editor.md#classes-and-properties),
+**+ Individual** on a class starts one, and the form offers the properties meant for its classes.
+
+Individuals get their own namespace, so their web addresses never clash with those of terms or
+classes. By default it is `<base_iri>id/` (or `…/id/` next to a `base_iri` that ends in `/def/`), with
+the prefix `<prefix>id`:
+
+```yaml
+individuals:
+  iri: https://data.example.com/id/   # default: see above
+  prefix: rstid                       # default: prefix + "id"
+```
+
+`termloom validate` checks individuals too: that each is a member of a class that exists, isn't a
+member of two classes that never overlap, and has values that fit their properties. A date must look
+like `2026-12-06`, a relationship must link to an individual, and a property meant for another class
+is a warning. The website has a page for every individual, and class pages list their members.
+
 ## Check it
 
 `termloom validate` checks the ontology along with the terms: every class and property needs a name,
@@ -100,8 +134,8 @@ It also finds classes that can never have members, and says why, without a reaso
 ERROR    Roasted bean (rsto:RoastedBean): can never have members: roast date must have at least 2, and at most 1 (from Coffee bean).  [vocab/beans/_ontology/RoastedBean.ttl]
 ```
 
-These are the mistakes people make by hand. A full OWL reasoner, such as HermiT in Protégé, finds
-every case.
+These are the mistakes people make by hand. A full OWL reasoner finds every case: see
+[Run a reasoner](reasoner.md).
 
 ## On the website
 
@@ -128,6 +162,8 @@ ontology:
   prefix: rsto                                  # default: prefix + "o"
   title: Roastery ontology                      # default: the title + " ontology"
   imports: [https://schema.org/]                # owl:imports in the header
+individuals:
+  iri: https://data.example.com/id/             # default: base_iri + "id/"
 ```
 
 Choose `iri` once, before you publish: like term identifiers, class identifiers are permanent.

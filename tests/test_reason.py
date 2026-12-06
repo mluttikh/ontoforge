@@ -1,0 +1,126 @@
+"""termloom reason: ROBOT's explanations in sentences. tests/reasoner/*.md are real ROBOT 1.9 output."""
+
+import os
+import shutil
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+from termloom.config import load_config
+from termloom.project import load_project
+from termloom.reason import ReasonError, parse_explanations, reason, reasoner_input, robot_command, sentence
+
+HERE = Path(__file__).parent
+DEMO = HERE.parent / "examples" / "acme-logistics"
+
+
+def said(name: str) -> list[list[str]]:
+    return [[sentence(a) for a in e.axioms] for e in parse_explanations((HERE / "reasoner" / name).read_text())]
+
+
+def test_explanations_of_classes_without_members_in_sentences():
+    found = parse_explanations((HERE / "reasoner" / "unsatisfiable.md").read_text())
+    assert [e.subject.rsplit("/", 1)[1] for e in found] == ["RoboDriver", "Lorry"]  # not the "Axiom Impact" part
+    assert said("unsatisfiable.md") == [
+        ["every Robot driver is a Truck", "every Truck is a Vehicle", "every Robot driver is a Person",
+         "nothing is both a Person and a Vehicle"],
+        ["every Lorry has a rule, has driver: at least one Truck", "the values of has driver are always a Person",
+         "every Truck is a Vehicle", "nothing is both a Person and a Vehicle"]]
+
+
+def test_counts_only_and_not_in_sentences():
+    assert said("counts.md") == [
+        ["every Big truck is a Truck", "every Truck has a rule, has wheel: at most 2 Vehicle",
+         "every Big truck has a rule, has wheel: at least 4 Vehicle"],
+        ["every Self-driving truck is a Truck", "every Truck has a rule, has driver: only Person",
+         "every Self-driving truck has a rule, has driver: at least one Vehicle", "nothing is both a Person and a Vehicle"],
+        ["Duo is exactly Vehicle and not Truck", "every Duo is a Truck"]]
+
+
+def test_a_contradiction_in_sentences():
+    assert said("inconsistent.md") == [[
+        "nothing is both a Person and a Vehicle", "Truck 12 drives Truck 7", "Truck 12 is a Truck",
+        "whatever has drives is a Person", "every Truck is a Vehicle"]]
+
+
+def test_other_axioms_in_sentences():
+    x = lambda n: f"[{n}](https://example.org/{n.replace(' ', '')})"  # noqa: E731
+    assert sentence(f"{x('weight')} {x('Item')}") != ""  # never fails on an unknown shape
+    assert sentence(f"Functional: {x('max load')}") == "max load has at most one value"
+    assert sentence(f"{x('Truck 12')} {x('max load')} \"40\"^^xsd:decimal") == "Truck 12 max load 40"
+    assert sentence(f"{x('carries')} InverseOf {x('carried by')}") == "carries is the other direction of carried by"
+    assert sentence(f"DisjointClasses: {x('Air')}, {x('Road')}, {x('Sea')}") == "no two of Air, Road and Sea have a member in common"
+    assert sentence(f"{x('Box')} SubClassOf {x('Thing')}", {"https://example.org/Box": "Crate"}) == "every Crate is a Thing"
+
+
+def test_dates_are_plain_text_for_the_reasoner(tmp_path):
+    shutil.copytree(DEMO, tmp_path / "demo", ignore=shutil.ignore_patterns("_site", "dist"))
+    text = reasoner_input(load_project(load_config(tmp_path / "demo")))
+    assert "xsd:date" not in text  # HermiT refuses datatypes outside OWL 2's
+    assert "acmeo:shippedOn" in text and "rdfs:range rdfs:Literal" in text
+    assert "owl:Ontology" in text
+
+
+def fake_robot(tmp_path: Path, reason_log: str, explanation: str) -> str:
+    """A stand-in for the robot script: `reason` prints the log and fails if there is one; `explain` writes
+    the given explanation file."""
+    script = tmp_path / "robot"
+    script.write_text(f"""#!{sys.executable}
+import shutil, sys
+args = sys.argv[1:]
+if args[0] == "reason":
+    print({reason_log!r}, file=sys.stderr)
+    sys.exit(1 if {reason_log!r} else 0)
+shutil.copy({explanation!r}, args[args.index("--explanation") + 1])
+""")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return str(script)
+
+
+def test_reason_runs_robot_and_puts_its_findings_in_sentences(tmp_path):
+    shutil.copytree(DEMO, tmp_path / "demo", ignore=shutil.ignore_patterns("_site", "dist"))
+    project = load_project(load_config(tmp_path / "demo"))
+    assert reason(project, robot=fake_robot(tmp_path, "", "")) == []
+    log = "ERROR org.obolibrary.robot.ReasonerHelper - There are 2 unsatisfiable classes in the ontology."
+    findings = reason(project, "elk", fake_robot(tmp_path, log, str(HERE / "reasoner" / "unsatisfiable.md")))
+    assert [f.kind for f in findings] == ["unsatisfiable", "unsatisfiable"]
+    assert findings[0].message.startswith("Robot driver: can never have members (ELK), because: every Robot driver is a Truck;")
+    log = "ERROR org.obolibrary.robot.ReasonerHelper - The ontology is inconsistent."
+    [f] = reason(project, robot=fake_robot(tmp_path, log, str(HERE / "reasoner" / "inconsistent.md")))
+    assert f.kind == "inconsistent" and f.message.startswith("The ontology contradicts itself (HermiT), because: nothing is both")
+    with pytest.raises(ReasonError, match="Unknown reasoner"):
+        reason(project, "pellet", robot=fake_robot(tmp_path, "", ""))
+
+
+def test_without_robot_it_says_where_to_get_it(monkeypatch, tmp_path):
+    monkeypatch.delenv("ROBOT_JAR", raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(ReasonError, match="github.com/ontodev/robot/releases"):
+        robot_command()
+    with pytest.raises(ReasonError, match="There is no file"):
+        robot_command(str(tmp_path / "robot.jar"))
+
+
+@pytest.mark.skipif(not os.environ.get("ROBOT_JAR"), reason="needs ROBOT: set ROBOT_JAR (and JAVA_HOME)")
+def test_a_real_reasoner_finds_and_explains(tmp_path, capsys):
+    from termloom.cli import main
+
+    demo = tmp_path / "demo"
+    shutil.copytree(DEMO, demo, ignore=shutil.ignore_patterns("_site", "dist"))
+
+    def run(*args):
+        code = main(["-C", str(demo), *args])
+        return code, capsys.readouterr().out
+
+    assert run("reason")[0] == 0
+    shipper = demo / "vocab/shipping/_ontology/Shipper.ttl"
+    shipper.write_text(shipper.read_text().replace("    a owl:Class ;\n", "    a owl:Class ;\n    owl:disjointWith acmeo:Party ;\n", 1))
+    code, out = run("reason", "--reasoner", "elk")
+    assert code == 1
+    assert "Shipper (acmeo:Shipper): can never have members (ELK), because: every Shipper is a Party; nothing is both a Party and a Shipper." in out
+    assert run("add-individual", "--module", "shipping", "--label", "Acme Shipping", "--type", "Shipper")[0] == 0
+    code, out = run("reason")
+    assert code == 1
+    assert "The ontology contradicts itself (HermiT), because: Acme Shipping is a Shipper;" in out

@@ -13,9 +13,11 @@ Every project has one `ontology.yaml` in its root folder. Unknown keys are ignor
 | `description` | `""` | One or two sentences about the vocabulary, shown on the website's home page. |
 | `base_iri` | (required) | Start of every term's identifier: a term's IRI is `base_iri` + its id. Must end with `/` or `#`. Choose it once; changing it later changes every identifier. |
 | `prefix` | (required) | Short name for `base_iri` in Turtle files and messages, such as `acme` in `acme:pallet`. |
+| `version` | `""` | The version of the last release, such as `1.2.0`. `termloom release prepare` sets it; it is published as `owl:versionInfo`. See [Releases](../guides/engineers/releases.md). |
 | `languages` | `[en]` | Languages of names and definitions. The first is the default; the others are translations. |
 | `prefixes` | `{}` | Extra prefixes for links to other vocabularies, such as `wd: http://www.wikidata.org/entity/`. |
 | `shapes` | `[shapes]` | Folders with SHACL rules that every term must satisfy. |
+| `reasoner` | `""` | `hermit` or `elk`: the OWL reasoner `termloom reason` uses, and with it the *Reasoner* workflow checks every pull request. Off by default. See [Run a reasoner](../guides/engineers/reasoner.md). |
 
 ## GitHub
 
@@ -106,6 +108,9 @@ feedback:
 
 # Folders with SHACL rules that every term must satisfy.
 shapes: [shapes]
+
+# The OWL reasoner of termloom reason and the Reasoner workflow: hermit, or elk for very large ontologies.
+reasoner: hermit
 
 # Extra prefixes for links to other vocabularies, e.g.  wd: http://www.wikidata.org/entity/
 prefixes: {}

@@ -31,6 +31,9 @@ feedback:
 # Folders with SHACL rules that every term must satisfy.
 shapes: [shapes]
 
+# The OWL reasoner of termloom reason and the Reasoner workflow: hermit, or elk for very large ontologies.
+reasoner: hermit
+
 # Extra prefixes for links to other vocabularies, e.g.  wd: http://www.wikidata.org/entity/
 prefixes: {}
 

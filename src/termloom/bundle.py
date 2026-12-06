@@ -14,7 +14,7 @@ from rdflib import BNode, Graph, URIRef
 from rdflib.namespace import OWL, RDF, SKOS
 
 from .config import Config, Module
-from .ontology import is_class, module_of, property_kind
+from .ontology import is_class, is_individual, module_of, property_kind
 from .fmt import prefixes_for
 from .project import IGNORED_DIRS
 from .turtle import parse_turtle, serialize
@@ -180,7 +180,8 @@ def split(config: Config, edited: Graph | str, modules: list[str] | None = None,
         name = _curie(config, s)
         if s in scheme_module:
             path = config.root / scheme_module[s].path / SCHEME_FILE
-        elif (s, RDF.type, SKOS.Concept) not in edited and (is_class(edited, s) or property_kind(edited, s)):
+        elif (s, RDF.type, SKOS.Concept) not in edited and (is_class(edited, s) or property_kind(edited, s)
+                                                             or is_individual(config, edited, s)):
             target, why = home(config, edited, s)
             if target is None:
                 result.problems.append(f"{name}: {why}.")
@@ -203,7 +204,7 @@ def split(config: Config, edited: Graph | str, modules: list[str] | None = None,
                 continue
             path = config.root / targets[0].term_file(cid)
         else:
-            result.problems.append(f"{name} is neither a term, a class, a property nor a module, so it has no "
+            result.problems.append(f"{name} is neither a term, a class, a property, an individual nor a module, so it has no "
                                    "file to go into. Remove it, or add it to a file by hand.")
             continue
         new_files.setdefault(path, []).append(s)

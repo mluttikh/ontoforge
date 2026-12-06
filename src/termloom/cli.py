@@ -80,6 +80,23 @@ def cmd_add_property(args) -> int:
     return 0
 
 
+def cmd_add_individual(args) -> int:
+    from .ontology import add_individual
+
+    cfg = _config(args)
+    values = []
+    for v in args.value or []:
+        prop, sep, value = v.partition("=")
+        if not sep:
+            print(f"Error: write a value as property=value, not '{v}'.", file=sys.stderr)
+            return 2
+        values.append((prop.strip(), value))
+    path = add_individual(cfg, args.module, args.label, types=args.type or [], id=args.id or "",
+                          definition=args.definition or "", values=values, status=args.status)
+    print(f"Added {path.relative_to(cfg.root)}")
+    return 0
+
+
 def cmd_import_csv(args) -> int:
     from .authoring import import_csv
 
@@ -194,7 +211,20 @@ def cmd_validate(args) -> int:
     from .validate import ERROR, WARNING, format_issues, validate
 
     cfg = _config(args)
-    issues = validate(load_project(cfg))
+    if args.data:
+        from .validate import check_data
+
+        missing = [f for f in args.data if not Path(f).is_file()]
+        if missing:
+            print(f"Error: there is no file {missing[0]}.", file=sys.stderr)
+            return 1
+        issues = check_data(load_project(cfg), [Path(f) for f in args.data])
+        if not issues:
+            n = len(args.data)
+            print(f"The data meets the checks: {n} file{'s' if n != 1 else ''}.")
+            return 0
+    else:
+        issues = validate(load_project(cfg))
     print(format_issues(issues, args.format))
     if any(i.severity == ERROR for i in issues):
         return 1
@@ -299,7 +329,7 @@ def _build(args):
             cfg.site_url = f"{official}{preview_path(number)}/"
     builder = SiteBuilder(project, out, preview=preview)
     n = builder.build()
-    extra = f" and {builder.ontology_pages} class and property pages" if builder.ontology_pages else ""
+    extra = f" and {builder.ontology_pages} ontology pages (classes, properties, individuals)" if builder.ontology_pages else ""
     print(f"Built {n} term pages{extra} in {out}")
     return out
 
@@ -739,6 +769,77 @@ def cmd_suggest(args) -> int:
     return 0
 
 
+def cmd_reason(args) -> int:
+    from .project import load_project
+    from .reason import REASONERS, ReasonError, reason
+    from .validate import ERROR, Issue, format_issues
+
+    cfg = _config(args)
+    which = args.reasoner or cfg.reasoner or "hermit"
+    try:
+        findings = reason(load_project(cfg), which, args.robot or "", args.timeout)
+    except ReasonError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 2
+    if not findings:
+        print(f"{REASONERS[which]} found no problems: every class can have members, and nothing contradicts.")
+        return 0
+    issues = [Issue(ERROR, "reasoner", f.message, f.focus, f.file) for f in findings]
+    print(format_issues(issues, args.format))
+    return 1
+
+
+def cmd_release(args) -> int:
+    from . import release
+
+    cfg = _config(args)
+    if args.action == "prepare":
+        if not args.version:
+            print("Give the new version: termloom release prepare 1.2.0" + (f" (now {cfg.version})" if cfg.version else ""),
+                  file=sys.stderr)
+            return 2
+        try:
+            done = release.prepare(cfg, args.version)
+        except (release.ReleaseError, RuntimeError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        print(f"Version {done.version}" + (f" (was {done.previous})" if done.previous else "") + ". Release notes:\n")
+        print(done.notes)
+        print("Changed " + " and ".join(str(f.relative_to(cfg.root)) for f in done.files) + ". Edit the notes if you like, "
+              f"then open a pull request. When it is merged, the Release workflow creates {done.tag} with the release files.")
+        return 0
+    from .project import load_project
+
+    if not cfg.version:
+        print("No version yet: run 'termloom release prepare 1.0.0' first.", file=sys.stderr)
+        return 1
+    project = load_project(cfg)
+    if project.errors:
+        print("Some files can't be read; run 'termloom validate'.", file=sys.stderr)
+        return 1
+    out = Path(args.out).resolve() if args.out else cfg.root / "dist" / "release"
+    files = release.write_files(project, out)
+    notes_path = Path(args.notes).resolve() if args.notes else out.parent / "release-notes.md"
+    notes_path.write_text(release.section(cfg, cfg.version) or f"Version {cfg.version}.\n", encoding="utf-8")
+    tag = release.tag_name(cfg, cfg.version)
+    for f in files:
+        print(f"Wrote {f}")
+    print(f"Wrote {notes_path}")
+    if args.action == "publish":
+        from .github_api import GitHubAPI, GitHubError
+
+        try:
+            made = release.publish(cfg, GitHubAPI.from_env(cfg), files, notes_path.read_text(encoding="utf-8"),
+                                   os.environ.get("GITHUB_SHA", ""))
+        except GitHubError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        print(f"Released {tag}: {made['html_url']}" if made else f"{tag} was released already; nothing to do.")
+    else:
+        print(f"Tag: {tag}")
+    return 0
+
+
 def cmd_doctor(args) -> int:
     from .doctor import FAIL, Doctor, login, render
 
@@ -802,6 +903,21 @@ def build_parser() -> argparse.ArgumentParser:
                    help="the class's status")
     s.set_defaults(func=cmd_add_class)
 
+    s = sub.add_parser("add-individual", help="add an individual (a named member of a class) to a module's ontology",
+                       description="Writes <module>/_individuals/<id>.ttl, with the IRI individuals.iri + id. For "
+                                   "named things the ontology itself needs, such as transport modes or units.")
+    s.add_argument("--module", required=True, help="module the individual belongs to")
+    s.add_argument("--label", required=True, help="its name, e.g. Road transport")
+    s.add_argument("--type", action="append", help="a class it is a member of: id, name, prefix:name or IRI "
+                                                   "(repeatable; at least one)")
+    s.add_argument("--id", help="identifier (default: made from the name, e.g. road-transport)")
+    s.add_argument("--definition", help="what it is")
+    s.add_argument("--value", action="append", help="a value: property=value, such as 'max speed=90' or "
+                                                    "'operated by=speedy-freight' (repeatable)")
+    s.add_argument("--status", default="draft", choices=["draft", "approved", "deprecated", "withdrawn"],
+                   help="its status")
+    s.set_defaults(func=cmd_add_individual)
+
     s = sub.add_parser("add-property", help="add an OWL property to a module's ontology",
                        description="Writes <module>/_ontology/<id>.ttl. An object property links things (a truck "
                                    "has a driver); a datatype property holds a value (a pallet has a weight).")
@@ -856,6 +972,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--format", default="text", choices=["text", "github", "markdown", "json"],
                    help="text for people, github for annotations in workflows, markdown for comments, json for tools")
     s.add_argument("--strict", action="store_true", help="fail on warnings too")
+    s.add_argument("--data", nargs="+", metavar="FILE", help="check these data files against the SHACL rules (the "
+                   "classes' checks on data) instead of checking the ontology")
     s.set_defaults(func=cmd_validate)
 
     s = sub.add_parser("readiness", help="what each module still needs for its next stage (vocabulary, taxonomy, ..., "
@@ -945,6 +1063,28 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--dry-run", action="store_true", help="only show what would change")
     s.add_argument("--check", action="store_true", help="like --dry-run, but fail if anything would change; for CI")
     s.set_defaults(func=cmd_tidy)
+
+    s = sub.add_parser("release", help="prepare a release (version and release notes), write the release files, "
+                                       "or publish them as a GitHub release")
+    s.add_argument("action", choices=["prepare", "files", "publish"],
+                   help="prepare: set the version and write the release notes; files: write the release files; "
+                        "publish: write them and create the GitHub release and tag, unless it exists (in a workflow)")
+    s.add_argument("version", nargs="?", help="prepare: the new version, such as 1.2.0")
+    s.add_argument("--out", help="files: the folder for the release files (default: dist/release)")
+    s.add_argument("--notes", help="files: where to write the release notes (default: next to the folder)")
+    s.set_defaults(func=cmd_release)
+
+    s = sub.add_parser("reason", help="run a full OWL reasoner (HermiT or ELK, through ROBOT) and explain in "
+                                      "sentences which classes can never have members, and contradictions")
+    s.add_argument("--reasoner", choices=["hermit", "elk"],
+                   help="hermit handles all of OWL; elk is much faster on very large ontologies but ignores some "
+                        "rules (default: reasoner in ontology.yaml, else hermit)")
+    s.add_argument("--robot", help="robot.jar, or the robot script (default: the ROBOT_JAR environment variable, "
+                                   "else robot on the PATH)")
+    s.add_argument("--timeout", type=int, default=600, help="seconds the reasoner may take (default 600)")
+    s.add_argument("--format", default="text", choices=["text", "github", "markdown", "json"],
+                   help="as for validate")
+    s.set_defaults(func=cmd_reason)
 
     s = sub.add_parser("suggest", help="ask AI for drafts (definitions, synonyms, translations, broader terms, "
                                        "duplicates, new terms from a document, competency questions) to review; "

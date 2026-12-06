@@ -7,6 +7,25 @@ termloom is in early development. It has no releases yet: install it from the `m
 
 ### Added
 
+- **Releases.** `termloom release prepare 1.2.0` sets `version` in `ontology.yaml` and writes the
+  release notes in sentences to `CHANGELOG.md` (what is new, changed and removed since the last
+  release), as a change for a pull request. When it is merged, the new **Release** workflow creates the
+  Git tag and a GitHub release with one Turtle file, JSON-LD, CSV and the SHACL rules. The version is
+  published as `owl:versionInfo` and `owl:versionIRI`. See [Make a release](guides/engineers/releases.md).
+- **Individuals**: particular things such as the transport mode *Road*, in the module's
+  `_individuals/` folder, with their own namespace (new setting `individuals`). `termloom
+  add-individual`, a form in the editor with values that are checked while you type, a page on the
+  website, and new validation rules (`individual-type`, `individual-value`, `individual-fit`, ...). See
+  [Add individuals](guides/engineers/ontology.md#add-individuals).
+- **Checks on data, editable in the editor.** A class's form edits its SHACL rules: how many values a
+  property needs, of which class or kind, the values allowed, a pattern and a message. *Start from the
+  rules* drafts them from the class's rules. `termloom validate --data FILE` checks data against them.
+  See [Checks on data for a class](guides/engineers/shacl.md#checks-on-data-for-a-class).
+- **`termloom reason`**: a full OWL reasoner (HermiT or ELK, through ROBOT), which explains in sentences
+  which classes can never have members and why, and contradictions. With `reasoner` in
+  `ontology.yaml`, the new **Reasoner** workflow runs it on every pull request. See
+  [Run a reasoner](guides/engineers/reasoner.md).
+
 - **AI suggestions, off by default.** With `ai` in `ontology.yaml` (Anthropic, or any
   OpenAI-compatible server, including one in your own network), `termloom suggest` drafts
   definitions, other names, translations, broader terms, possible duplicates, new terms from a

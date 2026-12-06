@@ -4,8 +4,9 @@
 // personal branch, and "Submit for review" opens a pull request.
 
 import { Vocabulary, LINK_KINDS, slugify } from "./model.js";
-import { Ontology, KIND_NAMES, CHARACTERISTICS, classId, propertyId } from "./ontology.js";
+import { Ontology, KIND_NAMES, CHARACTERISTICS, classId, propertyId, classIndex } from "./ontology.js";
 import { NS } from "./turtle.js";
+import { Shapes, SEVERITIES } from "./shapes.js";
 import { LocalBackend, GitHubBackend, ConflictError, blobSha } from "./backends.js";
 import { exportSheet, columnHelp, writeXlsx, toCsv, readTable, planImport, sentence } from "./sheet.js";
 import { mergePlan, moveBranchPlan, replacePlan, branchOf } from "./bulk.js";
@@ -18,6 +19,7 @@ const TOKEN_KEY = "termloom-editor-token";
 let S; // settings
 let V; // vocabulary
 let O; // its ontology
+let SHP; // its SHACL rules ("checks on data")
 let side = "terms"; // what the sidebar shows: terms or ontology
 let B = null; // backend, null while not signed in
 let canWrite = false;
@@ -56,6 +58,7 @@ async function main() {
   ]);
   V = new Vocabulary(S, snapshot.files);
   O = new Ontology(V);
+  SHP = new Shapes(V);
   O.setExternal(external);
   snapshotFiles = new Map(Object.entries(snapshot.files));
   document.title = `Editor · ${S.title}`;
@@ -283,7 +286,7 @@ function route() {
   lastHash = hash;
   const params = Object.fromEntries(hash.split("&").filter(Boolean).map((kv) => kv.split("=").map(decodeURIComponent)));
   editor = null;
-  const onto = ["class", "newclass", "newproperty", "onto", "graph"].some((k) => params[k] !== undefined);
+  const onto = ["class", "newclass", "newproperty", "individual", "newindividual", "onto", "graph"].some((k) => params[k] !== undefined);
   if (onto || params.term || params.new || params.table || params.board || params.mapping || params.module) setSide(onto ? "ontology" : "terms");
   if (params.module) setModule(params.module);
   if (params.onto) { setModule(params.onto); return renderOntoWelcome(params.onto); }
@@ -298,6 +301,15 @@ function route() {
     return openNewItem(params.newclass, "class", { parent: params.under ? S.ontologyNs + params.under : "", term: params.term ? S.baseIri + params.term : "" });
   }
   if (params.newproperty) { setModule(params.newproperty); return openNewItem(params.newproperty, "object", { domain: params.domain ? S.ontologyNs + params.domain : "" }); }
+  if (params.individual) {
+    const item = O.items.get(S.individualsNs + params.individual) || O.items.get(params.individual);
+    if (item && item.module) setModule(item.module);
+    return item && item.kind === "individual" ? openItem(item.iri) : renderMessage("Not found", `There is no individual "${params.individual}".`);
+  }
+  if (params.newindividual) {
+    setModule(params.newindividual);
+    return openNewItem(params.newindividual, "individual", { type: params.type ? S.ontologyNs + params.type : "" });
+  }
   if (params.term) {
     const t = V.terms.get(S.baseIri + params.term) || V.terms.get(params.term);
     if (t && t.module) setModule(t.module);
@@ -1497,6 +1509,7 @@ function actions() {
   add(`${title}: graph of the classes`, () => go(`graph=${module}`), "", hasOntology(module));
   add("New class", () => go(`newclass=${module}`), "", canWrite && hasOntology(module));
   add("New property", () => go(`newproperty=${module}`), "", canWrite && hasOntology(module));
+  add("New individual", () => go(`newindividual=${module}`), "", canWrite && O.classes().length > 0);
   add("Your changes", showChanges, "", !!B);
   add("Find a term in the sidebar", () => $("#ed-search").focus(), "/");
   for (const m of S.modules) if (m.id !== module) add(`Go to module ${m.title}`, () => go(`module=${m.id}`));
@@ -1582,11 +1595,11 @@ const KIND_HINT = { object: "Links one thing to another, such as a shipment to i
 const FIELD_WORDS = { labels: "name", otherNames: "other names", definitions: "definition", comments: "comment", superclasses: "broader classes",
   equivalent: "equivalent classes", disjoint: "classes it never overlaps with", rules: "rules", status: "status", replacedBy: "replacement",
   term: "term", domain: "used for", range: "value", superproperties: "broader properties", inverse: "other direction",
-  characteristics: "characteristics", kind: "kind", kept: "other statements" };
+  characteristics: "characteristics", kind: "kind", kept: "other statements", types: "classes", values: "values", checks: "checks on data" };
 
 const moduleTitle = (id) => (S.modules.find((m) => m.id === id) || {}).title || id || "";
-const itemHref = (v) => (O.items.has(v) ? `#class=${encodeURIComponent(O.items.get(v).id)}` : null);
-const what = (kind) => (kind === "class" ? "class" : "property");
+const itemHref = (v) => (O.items.has(v) ? `#${O.items.get(v).kind === "individual" ? "individual" : "class"}=${encodeURIComponent(O.items.get(v).id)}` : null);
+const what = (kind) => (kind === "class" ? "class" : kind === "individual" ? "individual" : "property");
 
 const SOURCES = {
   term: { placeholder: "Type to find a term", find: (q) => V.search(q, 12), label: (i) => V.label(i),
@@ -1595,6 +1608,8 @@ const SOURCES = {
     sub: (i) => (O.items.has(i) ? moduleTitle(O.items.get(i).module) : O.externalTitle(i)), href: itemHref, expand: (t) => O.expand(t) },
   property: { placeholder: "Type to find a property", find: (q) => O.search(q, { kinds: ["object", "datatype", "annotation", "property"], limit: 12 }),
     label: (i) => O.name(i), sub: (i) => (O.items.has(i) ? KIND_NAMES[O.items.get(i).kind] : O.externalTitle(i)), href: itemHref, expand: (t) => O.expand(t) },
+  individual: { placeholder: "Type to find an individual", find: (q) => O.search(q, { kinds: ["individual"], limit: 12, external: false }), label: (i) => O.name(i),
+    sub: (i) => (O.items.has(i) ? O.items.get(i).types.map((t) => O.name(t)).join(", ") : ""), href: itemHref, expand: (t) => O.expand(t) },
   // The value of a rule: a class, or a kind of value (text, number, date, ...).
   value: { placeholder: "Type a class, or text, number, date…", label: (i) => O.name(i), href: itemHref, expand: (t) => O.expand(t),
     find: (q) => [...S.datatypeChoices.filter(([, n]) => n.includes(q.trim().toLowerCase())).map(([v]) => v), ...O.search(q, { kinds: ["class"], limit: 10 })],
@@ -1609,7 +1624,7 @@ function setSide(s) {
   $("#ed-tab-onto").setAttribute("aria-selected", String(s === "ontology"));
   for (const id of ["ed-new", "ed-table", "ed-board"]) $("#" + id).hidden = s !== "terms";
   for (const id of ["ed-new-class", "ed-new-property", "ed-graph"]) $("#" + id).hidden = s !== "ontology";
-  $("#ed-search").placeholder = s === "terms" ? "Find a term…" : "Find a class or property…";
+  $("#ed-search").placeholder = s === "terms" ? "Find a term…" : "Find a class, property or individual…";
   $("#ed-search").setAttribute("aria-label", $("#ed-search").placeholder.replace("…", ""));
 }
 
@@ -1627,7 +1642,7 @@ function renderOntoTree() {
     const hits = O.search(q);
     box.replaceChildren(hits.length
       ? h("ul", {}, hits.map((i) => h("li", {}, link(i), h("small", { class: "muted" }, ` · ${KIND_NAMES[O.items.get(i).kind]}, ${moduleTitle(O.items.get(i).module)}`))))
-      : h("p", { class: "muted small" }, "No classes or properties found."));
+      : h("p", { class: "muted small" }, "Nothing found."));
     return;
   }
   const seen = new Set();
@@ -1643,26 +1658,30 @@ function renderOntoTree() {
   };
   const roots = O.roots(module);
   const props = O.sorted(O.properties(module).map((p) => p.iri));
+  const inds = O.sorted(O.individuals(module).map((p) => p.iri));
   box.replaceChildren(
     h("h3", { class: "ed-tree-head" }, "Classes"),
     roots.length ? h("ul", {}, roots.map(branch)) : h("p", { class: "muted small" }, "No classes yet."),
     h("h3", { class: "ed-tree-head" }, "Properties"),
     props.length ? h("ul", {}, props.map((v) => h("li", {}, link(v), h("small", { class: "muted" }, " · " + KIND_NAMES[O.items.get(v).kind].toLowerCase()))))
-      : h("p", { class: "muted small" }, "No properties yet."));
+      : h("p", { class: "muted small" }, "No properties yet."),
+    inds.length ? h("h3", { class: "ed-tree-head" }, "Individuals") : null,
+    inds.length ? h("ul", {}, inds.map((v) => h("li", {}, link(v), h("small", { class: "muted" }, " · " + O.items.get(v).types.map((t) => O.name(t)).join(", "))))) : null);
   box.querySelector("a.current")?.scrollIntoView({ block: "nearest" });
 }
 
 function renderOntoWelcome(moduleId) {
   renderTree();
-  const n = O.classes(moduleId).length, p = O.properties(moduleId).length;
+  const n = O.classes(moduleId).length, p = O.properties(moduleId).length, ni = O.individuals(moduleId).length;
   $("#ed-content").replaceChildren(h("div", { class: "ed-welcome" },
     h("h1", {}, `Ontology of ${moduleTitle(moduleId)}`),
-    h("p", { class: "ed-sub" }, n || p ? `${n} classes and ${p} properties. Pick one on the left, or add a new one.`
+    h("p", { class: "ed-sub" }, n || p ? `${n} classes, ${p} properties${ni ? ` and ${ni} individuals` : ""}. Pick one on the left, or add a new one.`
       : "No classes or properties yet. A class describes a kind of thing that data can be about; a property, what that data says about it."),
     h("p", {}, "The terms say what words mean. The ontology says how the data is shaped: which kinds of things there are (classes), how they link and which values they have (properties), and the rules they follow, such as \"every shipment has exactly one shipper\". A class usually models a term: open the term and choose ", h("em", {}, "Model as a class"), "."),
     h("div", { class: "ed-actions" },
       canWrite ? h("a", { class: "ed-btn primary", href: `#newclass=${encodeURIComponent(moduleId)}` }, "+ New class") : null,
       canWrite ? h("a", { class: "ed-btn", href: `#newproperty=${encodeURIComponent(moduleId)}` }, "+ New property") : null,
+      canWrite && n ? h("a", { class: "ed-btn", href: `#newindividual=${encodeURIComponent(moduleId)}` }, "+ New individual") : null,
       n ? h("a", { class: "ed-btn", href: `#graph=${encodeURIComponent(moduleId)}` }, "Show as a graph") : null)));
 }
 
@@ -1720,8 +1739,22 @@ async function openItem(v) {
     return renderMessage(`Could not load the ${what(item.kind)}`, e.message);
   }
   const form = O.toForm(v, file.triples, item.module);
-  const editable = form.kind === "class" || form.kind === "object" || form.kind === "datatype";
-  editor = { onto: true, form, original: clone(form), file, id: item.id, dirty: false, readOnly: !canWrite || !!file.error || !editable };
+  let shapeSha = null;
+  if (form.kind === "class") {
+    try {
+      const found = SHP.find(v);
+      if (found && B) { // its checks as they are now, so a change made elsewhere isn't overwritten
+        const live = await B.read(found.path);
+        if (live && live.text !== V.files.get(found.path).text) V.setFile(found.path, live.text);
+        shapeSha = live ? live.sha : null;
+      }
+    } catch (e) {
+      return renderMessage("Could not load the class's checks", e.message);
+    }
+    form.checks = SHP.toForm(v, item.id);
+  }
+  const editable = ["class", "object", "datatype", "individual"].includes(form.kind);
+  editor = { onto: true, form, original: clone(form), file, id: item.id, dirty: false, shapeSha, readOnly: !canWrite || !!file.error || !editable };
   renderItemForm();
   if (file.error) notice(`This file can't be changed here: ${file.error}`, true);
   else if (!editable) notice(`${KIND_NAMES[form.kind]} properties can't be changed in the editor; change the file instead.`);
@@ -1729,9 +1762,10 @@ async function openItem(v) {
 
 function openNewItem(moduleId, kind, opts) {
   const form = O.newForm(moduleId, kind, opts);
+  if (kind === "class") form.checks = { path: "", node: null, rows: [], isNew: true };
   const name = form.labels[S.defaultLanguage] || "";
   editor = { onto: true, form, original: null, file: { path: "", sha: null, text: "", prefixes: {}, triples: [] },
-    id: name ? (kind === "class" ? classId(name) : propertyId(name)) : "", idTouched: false, dirty: !!name, readOnly: !canWrite };
+    id: name ? (kind === "class" ? classId(name) : kind === "individual" ? slugify(name) : propertyId(name)) : "", idTouched: false, dirty: !!name, readOnly: !canWrite };
   renderItemForm();
 }
 
@@ -1740,11 +1774,12 @@ function renderItemForm() {
   const lang = S.defaultLanguage;
   const ro = editor.readOnly;
   const isClass = form.kind === "class";
+  const isIndividual = form.kind === "individual";
   const name = form.labels[lang] || "";
   // Other languages, and texts without a language tag (common in files written elsewhere).
   const untagged = ["labels", "definitions", "comments"].some((k) => form[k][""]) || (form.otherNames[""] || []).length;
   const others = [...S.languages.filter((l) => l !== lang), ...(untagged ? [""] : [])];
-  const toId = isClass ? classId : propertyId;
+  const toId = isClass ? classId : isIndividual ? slugify : propertyId;
 
   const text = (fieldName, l, opts = {}) => {
     const props = { class: "ed-input", value: form[fieldName][l] || "", disabled: ro, name: `${fieldName}-${l}`,
@@ -1778,22 +1813,24 @@ function renderItemForm() {
   const statusHelp = { draft: "Still being worked on.", approved: "Agreed and ready to use.", deprecated: "No longer to be used.", withdrawn: "Taken back; it was never right." };
   const hint = h("p", { class: "ed-hint" }, statusHelp[form.status] || "");
   const replaced = h("div", { hidden: form.status !== "deprecated" },
-    field("Replaced by", `The ${what(form.kind)} to use instead.`, picker(form, "replacedBy", { single: true, ro, source: isClass ? SOURCES.class : SOURCES.property }), "replacedBy"));
+    field("Replaced by", `The ${what(form.kind)} to use instead.`, picker(form, "replacedBy", { single: true, ro, source: isClass ? SOURCES.class : isIndividual ? SOURCES.individual : SOURCES.property }), "replacedBy"));
   const moduleField = S.modules.length > 1 ? field("Module", form.isNew ? "" : "Moving keeps the identifier, so data that uses it stays valid.",
     h("select", { disabled: ro, name: "module", onchange: (e) => { form.module = e.target.value; markDirty(); } },
       S.modules.map((m) => h("option", { value: m.id, selected: m.id === form.module }, m.title))), "module") : null;
 
   const sections = [];
   sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Name and meaning"),
-    isClass ? null : field("Kind", "", h("select", { disabled: ro || !form.isNew, name: "kind", onchange: (e) => { form.kind = e.target.value; form.typeIri = NS.owl + (form.kind === "object" ? "ObjectProperty" : "DatatypeProperty"); form.range = ""; markDirty(); renderItemForm(); } },
+    isClass || isIndividual ? null : field("Kind", "", h("select", { disabled: ro || !form.isNew, name: "kind", onchange: (e) => { form.kind = e.target.value; form.typeIri = NS.owl + (form.kind === "object" ? "ObjectProperty" : "DatatypeProperty"); form.range = ""; markDirty(); renderItemForm(); } },
       ["object", "datatype"].map((k) => h("option", { value: k, selected: k === form.kind }, `${KIND_NAMES[k]}: ${KIND_HINT[k].split(",")[0].toLowerCase()}`))), "kind"),
-    field("Name", isClass ? "A kind of thing, in the singular: Shipment, Pallet." : "What it says about a thing: has carrier, gross weight.", text("labels", lang), "label"),
+    field("Name", isClass ? "A kind of thing, in the singular: Shipment, Pallet." : isIndividual ? "The name of this one thing: Speedy Freight, Road transport." : "What it says about a thing: has carrier, gross weight.", text("labels", lang), "label"),
     field("Other names", "Other names people use for it. Press Enter after each.", chips(form, lang, ro, "otherNames"), "otherNames"),
-    field("Definition", isClass ? "What every member of this class is." : "What the property means.", text("definitions", lang, { long: true }), "definition"),
+    field(isIndividual ? "Description" : "Definition", isClass ? "What every member of this class is." : isIndividual ? "What it is, if the name doesn't say." : "What the property means.", text("definitions", lang, { long: true }), "definition"),
     field("Comment", "Notes for people who use it in data: how, and when not.", text("comments", lang, { long: true, rows: 2 }), "comments"),
     isClass ? field("Models the term", "The term in the vocabulary that this class puts into data. Its name and definition are a good start.", picker(form, "term", { single: true, ro, source: SOURCES.term }), "term") : null));
 
-  if (isClass) {
+  if (isIndividual) {
+    sections.push(...individualSections(form, ro, moduleField, field));
+  } else if (isClass) {
     const rulesBox = h("div", { class: "ed-rules", dataset: { field: "rules" } });
     const drawRules = () => rulesBox.replaceChildren(...form.rules.map((r, k) => ruleRow(r, k, ro, () => { form.rules.splice(k, 1); drawRules(); markDirty(); })));
     drawRules();
@@ -1809,6 +1846,14 @@ function renderItemForm() {
       ro ? null : h("button", { class: "ed-btn", type: "button", onclick: () => { form.rules.push({ prop: "", how: "some", n: 1, value: "" }); drawRules(); markDirty(); } }, "+ Add rule"),
       inherited.length ? h("div", { class: "ed-inherited" }, h("h3", {}, "From broader classes"),
         h("ul", {}, inherited.map(([owner, words]) => h("li", {}, words, h("span", { class: "muted small" }, " · from ", h("a", { href: itemHref(owner) }, O.name(owner))))))) : null));
+    if (form.checks) sections.push(checksSection(form, ro, name));
+    const members = form.iri ? O.membersOf(form.iri) : [];
+    if (members.length || (!form.isNew && canWrite)) {
+      sections.push(h("section", { class: "ed-section" }, h("h2", {}, "Individuals"),
+        h("p", { class: "ed-hint" }, `Named members of this class${name ? ` (particular ${name}s)` : ""}, such as the values a code list allows.`),
+        members.length ? h("ul", { class: "ed-members" }, members.map((v) => h("li", {}, h("a", { href: itemHref(v) }, O.name(v))))) : h("p", { class: "muted small" }, "None yet."),
+        !form.isNew && canWrite ? h("a", { class: "ed-btn", href: `#newindividual=${encodeURIComponent(form.module)}&type=${encodeURIComponent(editor.id)}` }, "+ Individual") : null));
+    }
   } else {
     const rangeControl = form.kind === "datatype"
       ? h("select", { disabled: ro, name: "range", onchange: (e) => { form.range = e.target.value; markDirty(); } },
@@ -1849,9 +1894,10 @@ function renderItemForm() {
       list));
   }
 
-  const view = form.isNew ? null : h("a", { href: S.siteUrl ? `${S.siteUrl}o/${encodeURIComponent(editor.id)}.html` : `../o/${encodeURIComponent(editor.id)}.html`, target: "_blank", rel: "noopener", class: "small" }, "View on the website");
+  const page = `${isIndividual ? "i" : "o"}/${encodeURIComponent(editor.id)}.html`;
+  const view = form.isNew ? null : h("a", { href: S.siteUrl ? S.siteUrl + page : "../" + page, target: "_blank", rel: "noopener", class: "small" }, "View on the website");
   $("#ed-content").replaceChildren(h("form", { class: "ed-form", onsubmit: (e) => { e.preventDefault(); saveItem(); } },
-    h("h1", {}, form.isNew ? `New ${isClass ? "class" : "property"} in ${moduleTitle(form.module)}` : name || editor.id),
+    h("h1", {}, form.isNew ? `New ${what(form.kind)} in ${moduleTitle(form.module)}` : name || editor.id),
     h("p", { class: "ed-sub" }, form.isNew ? "Fill in at least a name; a definition helps everyone."
       : [`${KIND_NAMES[form.kind]} · ${moduleTitle(form.module)}`, view ? " · " : "", view]),
     form.isNew ? null : feedbackSection(form.iri),
@@ -1867,11 +1913,54 @@ function renderItemForm() {
   renderTree();
 }
 
+/** An individual's form: the classes it is a member of, and its values (a property and a value per row).
+ * Properties meant for its classes are offered first. */
+function individualSections(form, ro, moduleField, field) {
+  const rows = h("div", { class: "ed-values", dataset: { field: "values" } });
+  const k = classIndex(O.g);
+  const mine = () => new Set(form.types.flatMap((t) => k.up(t)));
+  const suggested = () => O.sorted(O.properties().filter((p) => ["object", "datatype"].includes(p.kind)
+    && O.g.objects({ t: "iri", v: p.iri }, NS.rdfs + "domain").some((d) => mine().has(d.v))
+    && !form.values.some((x) => x.prop === p.iri)).map((p) => p.iri));
+  const rangeOf = (prop) => (O.g.objects({ t: "iri", v: prop }, NS.rdfs + "range").find((o) => o.t === "iri") || {}).v || "";
+  const valueControl = (x) => {
+    const kind = O.items.get(x.prop)?.kind;
+    if (kind === "object" || (x.o && x.o.t === "iri")) {
+      const box = { v: x.o && x.o.t === "iri" ? x.o.v : "" };
+      return picker(box, "v", { single: true, ro, source: SOURCES.individual, onchange: () => { x.o = box.v ? { t: "iri", v: box.v } : null; markDirty(); } });
+    }
+    const dt = (x.o && x.o.dt) || (rangeOf(x.prop) && O.isDatatype(rangeOf(x.prop)) && rangeOf(x.prop) !== NS.xsd + "string" ? rangeOf(x.prop) : "");
+    const kindName = dt ? S.datatypeNames[dt] || dt.split("#").pop() : "text";
+    return h("input", { class: "ed-input", value: x.o ? x.o.v : "", disabled: ro, "aria-label": `Value (${kindName})`, placeholder: kindName,
+      oninput: (e) => { x.o = { t: "lit", v: e.target.value.trim(), lang: (x.o && x.o.lang) || "", dt }; markDirty(); } });
+  };
+  const draw = () => {
+    rows.replaceChildren(...form.values.map((x, i) => h("div", { class: "ed-value", dataset: { field: `value-${i}` } },
+      h("div", { class: "ed-rule-prop" }, picker(x, "prop", { single: true, ro, source: SOURCES.property, onchange: () => { x.o = null; draw(); markDirty(); } })),
+      h("div", { class: "ed-rule-value" }, x.prop ? valueControl(x) : h("span", { class: "muted small" }, "Choose a property first")),
+      ro ? null : h("button", { class: "ed-btn link", type: "button", "aria-label": "Remove value", onclick: () => { form.values.splice(i, 1); draw(); markDirty(); } }, "Remove"))));
+    const offer = ro ? [] : suggested();
+    hints.replaceChildren(...(offer.length ? ["For its classes: ", ...offer.flatMap((p, i) => [i ? ", " : "",
+      h("button", { class: "ed-btn link", type: "button", onclick: () => { form.values.push({ prop: p, o: null }); draw(); markDirty(); } }, O.name(p))])] : []));
+  };
+  const hints = h("p", { class: "ed-hint" });
+  draw();
+  return [
+    h("section", { class: "ed-section" }, h("h2", {}, "What it is"),
+      moduleField,
+      field("Is a", "The classes it is a member of: a carrier, a transport mode.", picker(form, "types", { ro, source: SOURCES.class, onchange: () => draw() }), "types")),
+    h("section", { class: "ed-section" }, h("h2", {}, "Values"),
+      h("p", { class: "ed-hint" }, "What is known about it: a property, and its value. A relationship links to another individual."),
+      rows, hints,
+      ro ? null : h("button", { class: "ed-btn", type: "button", onclick: () => { form.values.push({ prop: "", o: null }); draw(); markDirty(); } }, "+ Add value")),
+  ];
+}
+
 /** The problems of the open class or property. Errors that were already there before this change (in a
  * file written elsewhere) don't block saving: they are warnings, so people can still fix other things. */
 function ontoProblems() {
   const file = editor.form.isNew ? null : editor.file;
-  const problems = O.check(editor.form, editor.id, file);
+  const problems = [...O.check(editor.form, editor.id, file), ...(editor.form.checks ? SHP.check(editor.form.checks, O) : [])];
   if (!editor.original) return problems;
   if (!editor.before) editor.before = new Set(O.check(editor.original, editor.id, file).filter((p) => p.level === "error").map((p) => p.message));
   return problems.map((p) => (p.level === "error" && editor.before.has(p.message)
@@ -1894,6 +1983,81 @@ function ruleRow(r, k, ro, remove) {
     count,
     h("div", { class: "ed-rule-value" }, picker(r, "value", { single: true, ro, source: SOURCES.value })),
     del);
+}
+
+/** "Checks on data": the SHACL property shapes of the class, a row each. Unlike rules (what is true of every
+ * member, which a reasoner uses), checks say what data must contain to be accepted. */
+function checksSection(form, ro, name) {
+  const box = h("div", { class: "ed-checklist", dataset: { field: "checks" } });
+  const blank = () => ({ prop: "", min: "", max: "", value: "", values: [], pattern: "", message: "", severity: "", extra: [] });
+  const draw = () => {
+    box.replaceChildren(...form.checks.rows.map((r, k) => checkRow(r, k, ro, () => { form.checks.rows.splice(k, 1); draw(); markDirty(); })));
+    fromRules.hidden = ro || form.checks.rows.length > 0;
+  };
+  const fromRules = h("button", { class: "ed-btn", type: "button", onclick: () => {
+    const rows = SHP.fromRules(O, form.iri || O.iriFor("class", editor.id));
+    if (!rows.length) return toast("This class has no rules or properties to start from.");
+    form.checks.rows.push(...rows);
+    draw();
+    markDirty();
+  } }, "Start from the rules");
+  draw();
+  const where = form.checks.path || `${SHP.dirs[0]}/${editor.id || "…"}.ttl`;
+  return h("section", { class: "ed-section" }, h("h2", {}, "Checks on data"),
+    h("p", { class: "ed-hint" }, `What data about a ${name || "member"} must contain to be accepted, for example "tracking number: exactly 1, text". `
+      + `Rules say what is true; checks catch mistakes in data. They are SHACL rules, saved in ${where}.`),
+    box,
+    ro ? null : h("div", { class: "ed-actions-inline" },
+      h("button", { class: "ed-btn", type: "button", onclick: () => { form.checks.rows.push(blank()); draw(); markDirty(); } }, "+ Add check"),
+      fromRules));
+}
+
+/** One check: [property] at least [n] at most [n] [class or kind of value], and in More: the values allowed,
+ * a pattern, the message shown when data fails, and how serious it is. */
+function checkRow(r, k, ro, remove) {
+  const del = ro ? null : h("button", { class: "ed-btn link", type: "button", "aria-label": "Remove check", onclick: remove }, "Remove");
+  if (r.fixed) {
+    return h("div", { class: "ed-rule fixed", dataset: { field: `check-${k}` } }, h("span", {}, r.fixed),
+      h("span", { class: "muted small" }, " · kept as written; change it in the file"), del);
+  }
+  const num = (key, label) => h("label", { class: "ed-inline" }, h("span", { class: "small muted" }, label),
+    h("input", { class: "ed-input ed-count-input", type: "number", min: 0, step: 1, value: r[key], disabled: ro, "aria-label": label,
+      oninput: (e) => { r[key] = e.target.value === "" ? "" : Number(e.target.value); markDirty(); } }));
+  // The values allowed: individuals when the value is a class, otherwise typed text.
+  const allowed = h("div", { class: "ed-allowed" });
+  const drawAllowed = () => {
+    const isClass = r.value && !O.isDatatype(r.value);
+    if (isClass) {
+      const holder = { iris: r.values.filter((x) => x.t === "iri").map((x) => x.v) };
+      allowed.replaceChildren(h("span", { class: "small muted" }, "Only these"),
+        picker(holder, "iris", { ro, source: SOURCES.individual, onchange: () => { r.values = holder.iris.map((v) => ({ t: "iri", v })); markDirty(); } }));
+    } else {
+      const dt = r.value && r.value !== NS.xsd + "string" ? r.value : "";
+      allowed.replaceChildren(h("span", { class: "small muted" }, "Only these, separated by commas"),
+        h("input", { class: "ed-input", disabled: ro, value: r.values.map((x) => (x.t === "iri" ? O.name(x.v) : x.v)).join(", "), "aria-label": "Allowed values",
+          oninput: (e) => { r.values = e.target.value.split(",").map((x) => x.trim()).filter(Boolean).map((v) => ({ t: "lit", v, lang: "", dt })); markDirty(); } }));
+    }
+  };
+  drawAllowed();
+  const more = h("details", { class: "ed-check-more", open: !!(r.values.length || r.pattern || r.message || r.severity) },
+    h("summary", { class: "small" }, "More"),
+    allowed,
+    h("label", { class: "ed-inline" }, h("span", { class: "small muted" }, "Pattern"),
+      h("input", { class: "ed-input", disabled: ro, value: r.pattern, placeholder: "for example ^ACME-[0-9]+$", "aria-label": "Pattern",
+        oninput: (e) => { r.pattern = e.target.value; markDirty(); } })),
+    h("label", { class: "ed-inline" }, h("span", { class: "small muted" }, "Message"),
+      h("input", { class: "ed-input", disabled: ro, value: r.message, placeholder: "What to tell whoever made the data", "aria-label": "Message",
+        oninput: (e) => { r.message = e.target.value; markDirty(); } })),
+    h("label", { class: "ed-inline" }, h("span", { class: "small muted" }, "When it fails"),
+      h("select", { disabled: ro, "aria-label": "How serious", onchange: (e) => { r.severity = e.target.value; markDirty(); } },
+        Object.entries(SEVERITIES).map(([v, w]) => h("option", { value: v, selected: v === r.severity }, w === "Error" ? "Refuse the data (error)" : w === "Warning" ? "Warn" : "Note it")))));
+  return h("div", { class: "ed-check-row", dataset: { field: `check-${k}` } },
+    h("div", { class: "ed-rule" },
+      h("div", { class: "ed-rule-prop" }, picker(r, "prop", { single: true, ro, source: SOURCES.property })),
+      num("min", "at least"), num("max", "at most"),
+      h("div", { class: "ed-rule-value" }, picker(r, "value", { single: true, ro, source: SOURCES.value, onchange: drawAllowed })),
+      del),
+    more);
 }
 
 /** Rules of the broader classes, in words: [[owner, words]]. */
@@ -1924,10 +2088,16 @@ async function saveItem() {
   }
   const isNew = !!form.isNew;
   const id = editor.id;
-  const target = { ...O.tidy(form), iri: isNew ? S.ontologyNs + id : form.iri };
-  const changes = O.fileChanges(isNew ? null : O.items.get(form.iri), editor.file, target, id);
+  const target = { ...O.tidy(form), iri: isNew ? O.iriFor(form.kind, id) : form.iri };
+  const changes = O.fileChanges(isNew ? null : O.items.get(form.iri), editor.file, target, id)
+    .filter((c) => !(c.path === editor.file.path && c.text === editor.file.text));
+  if (form.checks) { // the class's checks live in a shapes file of their own
+    for (const c of SHP.fileChanges(form.checks, editor.original ? editor.original.checks : null, target.iri, id)) {
+      changes.push({ path: c.path, text: c.text, sha: form.checks.isNew ? null : editor.shapeSha });
+    }
+  }
   const name = form.labels[S.defaultLanguage] || id;
-  if (changes.length === 1 && changes[0].text === editor.file.text) {
+  if (!changes.length) {
     editor.dirty = false;
     updateFormState();
     toast("Nothing to save.");
@@ -1953,7 +2123,7 @@ async function saveItem() {
     if (result.issues && result.issues.length) {
       notice([`Saved, but the checks found ${result.issues.length} problem(s): `, h("ul", {}, result.issues.map((i) => h("li", {}, i.message)))], result.issues.some((i) => i.severity === "error"));
     } else notice("");
-    if (isNew || moved) go(`class=${encodeURIComponent(id)}`);
+    if (isNew || moved) go(`${form.kind === "individual" ? "individual" : "class"}=${encodeURIComponent(id)}`);
     else await openItem(target.iri);
   } catch (e) {
     editor.saving = false;

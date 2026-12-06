@@ -56,8 +56,9 @@ class GitHubAPI:
             raise GitHubError(400, "unknown repository: set GITHUB_REPOSITORY or github.repo in ontology.yaml")
         return cls(api.rstrip("/"), token, repo, transport or _urllib_transport)
 
-    def request(self, method: str, path: str, data=None, ok=(200, 201, 204)):
-        """path is relative to the repository ("issues/1") or absolute ("/user")."""
+    def request(self, method: str, path: str, data=None, ok=(200, 201, 204), upload: tuple[bytes, str] | None = None):
+        """path is relative to the repository ("issues/1") or absolute ("/user"). `upload`: (bytes, content
+        type) to send as they are, such as a release file."""
         if path.startswith("http"):
             url = path
         elif path.startswith("/"):
@@ -74,6 +75,8 @@ class GitHubAPI:
         if data is not None:
             body = json.dumps(data).encode()
             headers["Content-Type"] = "application/json"
+        elif upload is not None:
+            body, headers["Content-Type"] = upload
         import time
 
         # Retry only what is safe to repeat: reads, updates, and Git objects (content-addressed). A POST

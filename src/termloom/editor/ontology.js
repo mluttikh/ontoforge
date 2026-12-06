@@ -1,6 +1,7 @@
-// The ontology as the editor sees it: OWL classes and properties in <module>/_ontology/<Id>.ttl, their
-// forms, rules in words and the checks while editing. Mirrors src/termloom/ontology.py (identifiers,
-// datatypes in words, describe) and src/termloom/consistency.py (classes that can never have members).
+// The ontology as the editor sees it: OWL classes and properties in <module>/_ontology/<Id>.ttl and
+// individuals in <module>/_individuals/<id>.ttl, their forms, rules in words and the checks while editing.
+// Mirrors src/termloom/ontology.py (identifiers, datatypes in words, describe, values), consistency.py
+// (classes that can never have members) and validate.py (_individual_checks).
 
 import { NS, iri, lit, bnode, parse, termKey, compareStrings } from "./turtle.js";
 import { closureOf } from "./model.js";
@@ -26,7 +27,34 @@ const BOOLEAN = NS.xsd + "boolean";
 export const CLASS_TYPES = [OWL("Class"), RDFS("Class")];
 export const KINDS = { [OWL("ObjectProperty")]: "object", [OWL("DatatypeProperty")]: "datatype", [OWL("AnnotationProperty")]: "annotation", [NS.rdf + "Property"]: "property" };
 const KIND_TYPE = { object: OWL("ObjectProperty"), datatype: OWL("DatatypeProperty"), annotation: OWL("AnnotationProperty") };
-export const KIND_NAMES = { class: "Class", object: "Relationship", datatype: "Value", annotation: "Annotation", property: "Property" };
+export const KIND_NAMES = { class: "Class", object: "Relationship", datatype: "Value", annotation: "Annotation", property: "Property", individual: "Individual" };
+const NAMED_INDIVIDUAL = OWL("NamedIndividual");
+
+// What a value of a datatype looks like: the same patterns as VALUE_PATTERNS in termloom/ontology.py
+// (tests/value-cases.json holds the cases both are tested with).
+const INT = "[+-]?\\d+", DEC = "[+-]?(\\d+(\\.\\d*)?|\\.\\d+)", TZ = "(Z|[+-]\\d{2}:\\d{2})?";
+const DATE = "-?\\d{4,}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])", TIME = "([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d+)?";
+const XSD = (n) => NS.xsd + n;
+export const VALUE_PATTERNS = {
+  [XSD("integer")]: INT, [XSD("int")]: INT, [XSD("long")]: INT, [XSD("short")]: INT,
+  [XSD("nonNegativeInteger")]: "\\+?\\d+", [XSD("positiveInteger")]: "\\+?0*[1-9]\\d*",
+  [XSD("decimal")]: DEC, [XSD("double")]: DEC + "([eE][+-]?\\d+)?|INF|-INF|NaN", [XSD("float")]: DEC + "([eE][+-]?\\d+)?|INF|-INF|NaN",
+  [XSD("boolean")]: "true|false|1|0",
+  [XSD("date")]: DATE + TZ, [XSD("dateTime")]: DATE + "T" + TIME + TZ, [XSD("time")]: TIME + TZ, [XSD("gYear")]: "-?\\d{4,}" + TZ,
+  [XSD("duration")]: "-?P(?=\\d|T\\d)(\\d+Y)?(\\d+M)?(\\d+D)?(T(?=\\d)(\\d+H)?(\\d+M)?(\\d+(\\.\\d+)?S)?)?",
+  [XSD("anyURI")]: "\\S+",
+};
+const COMPATIBLE = {
+  [XSD("integer")]: [XSD("decimal"), XSD("double"), XSD("float")], [XSD("nonNegativeInteger")]: [XSD("integer"), XSD("decimal")],
+  [XSD("positiveInteger")]: [XSD("nonNegativeInteger"), XSD("integer"), XSD("decimal")], [XSD("int")]: [XSD("integer"), XSD("decimal")],
+  [XSD("long")]: [XSD("integer"), XSD("decimal")], [XSD("decimal")]: [XSD("double"), XSD("float")], [XSD("string")]: [NS.rdf + "langString"],
+};
+
+/** Does `value` (as typed) look like a value of `datatype`? Unknown datatypes: anything fits. */
+export function fits(value, datatype) {
+  const p = VALUE_PATTERNS[datatype];
+  return !p || new RegExp(`^(?:${p})$`).test(value);
+}
 
 // Property characteristics the property form has a checkbox for (OWL types), with which kinds allow them.
 export const CHARACTERISTICS = {
@@ -46,6 +74,9 @@ const PREDICATE_WORDS = {
   [RDFS("domain")]: "used for", [RDFS("range")]: "value", [RDFS("subPropertyOf")]: "is a kind of", [OWL("inverseOf")]: "other direction",
   [STATUS]: "status", [DEPRECATED]: "deprecated", [REPLACED_BY]: "replaced by", [OWL("hasKey")]: "identified by",
 };
+// Statements of an individual that its form's own fields make: everything else (but blank nodes) is a value.
+const INDIVIDUAL_FIELDS = new Set([RDF_TYPE, RDFS("label"), PREF_LABEL, ALT_LABEL, SKOS("definition"), COMMENT, STATUS, DEPRECATED, REPLACED_BY, MODULE_LINK]);
+
 /** All plain texts of `s` for `p`, per language: {lang: [values]}. */
 function groupTexts(g, s, p) {
   const out = {};
@@ -117,6 +148,7 @@ export class Ontology {
   }
 
   get ns() { return this.s.ontologyNs; }
+  get indNs() { return this.s.individualsNs || ""; }
 
   /** The classes, properties and terms of the external ontologies (external.json), used read-only. */
   setExternal(data) {
@@ -138,9 +170,13 @@ export class Ontology {
     this.items = new Map(); // iri -> { iri, id, path, kind, module, labels, definition, status, parents, term }
     for (const [path, f] of this.V.files) {
       for (const [s, p, o] of f.triples) {
-        if (s.t !== "iri" || !s.v.startsWith(this.ns) || p.v !== RDF_TYPE || o.t !== "iri") continue;
-        const kind = CLASS_TYPES.includes(o.v) ? "class" : KINDS[o.v];
-        if (!kind || (this.items.has(s.v) && this.items.get(s.v).kind === "class")) continue;
+        if (s.t !== "iri" || p.v !== RDF_TYPE || o.t !== "iri") continue;
+        // Individuals: anything with a type in their namespace, or an owl:NamedIndividual in the ontology's.
+        const individual = (this.indNs && s.v.startsWith(this.indNs)) || (s.v.startsWith(this.ns) && o.v === NAMED_INDIVIDUAL);
+        if (!individual && !s.v.startsWith(this.ns)) continue;
+        const kind = CLASS_TYPES.includes(o.v) ? "class" : KINDS[o.v] || (individual ? "individual" : null);
+        const had = this.items.get(s.v);
+        if (!kind || (had && (had.kind === "class" || (had.kind !== "individual" && kind === "individual")))) continue;
         this.items.set(s.v, this.describeItem(s.v, kind, path, !!f.error));
       }
     }
@@ -152,8 +188,10 @@ export class Ontology {
     const modules = this.g.objects(s, MODULE_LINK).map((o) => this.s.modules.find((m) => this.s.baseIri + m.id === o.v)).filter(Boolean);
     const folder = this.V.moduleOfPath(path);
     const definition = (texts(SKOS("definition")).find((o) => (o.lang || "") === this.s.defaultLanguage) || { v: "" }).v;
+    const ns = kind === "individual" && this.indNs && v.startsWith(this.indNs) ? this.indNs : this.ns;
     return {
-      iri: v, id: v.slice(this.ns.length), path, kind, editable: !broken,
+      iri: v, id: v.slice(ns.length), path, kind, editable: !broken,
+      types: kind === "individual" ? this.g.objects(s, RDF_TYPE).filter((o) => isNamed(o) && o.v !== NAMED_INDIVIDUAL).map((o) => o.v) : [],
       module: (modules[0] || folder || {}).id || "",
       labels: Object.fromEntries((texts(RDFS("label")).length ? texts(RDFS("label")) : texts(PREF_LABEL)).reverse().map((o) => [o.lang || "", o.v])),
       definition,
@@ -188,7 +226,17 @@ export class Ontology {
   }
 
   properties(moduleId = null) {
-    return [...this.items.values()].filter((i) => i.kind !== "class" && (moduleId === null || i.module === moduleId));
+    return [...this.items.values()].filter((i) => i.kind !== "class" && i.kind !== "individual" && (moduleId === null || i.module === moduleId));
+  }
+
+  individuals(moduleId = null) {
+    return [...this.items.values()].filter((i) => i.kind === "individual" && (moduleId === null || i.module === moduleId));
+  }
+
+  /** Individuals that are members of class `v` (directly, or through a narrower class). */
+  membersOf(v) {
+    const k = classIndex(this.g);
+    return this.sorted(this.individuals().filter((i) => i.types.some((t) => k.up(t).includes(v))).map((i) => i.iri));
   }
 
   /** Top classes of a module: without a broader class in the same module. */
@@ -230,9 +278,14 @@ export class Ontology {
     return hits.slice(0, limit).map((h) => h[1]);
   }
 
-  pathFor(moduleId, id) {
+  pathFor(moduleId, id, kind = "class") {
     const m = this.s.modules.find((x) => x.id === moduleId);
-    return `${m.path}/_ontology/${id}.ttl`;
+    return `${m.path}/${kind === "individual" ? "_individuals" : "_ontology"}/${id}.ttl`;
+  }
+
+  /** The IRI a new class, property or individual with identifier `id` gets. */
+  iriFor(kind, id) {
+    return (kind === "individual" ? this.indNs : this.ns) + id;
   }
 
   /** An IRI for what someone typed: prefix:name or a full IRI; null if it is neither. */
@@ -293,8 +346,10 @@ export class Ontology {
     const g = new Graph(triples);
     const s = iri(v);
     const types = g.objects(s, RDF_TYPE).map((o) => o.v);
-    const typeIri = types.find((t) => CLASS_TYPES.includes(t)) || types.find((t) => KINDS[t]) || OWL("ObjectProperty");
-    const kind = CLASS_TYPES.includes(typeIri) ? "class" : KINDS[typeIri];
+    const individual = this.items.get(v)?.kind === "individual" || (!types.some((t) => CLASS_TYPES.includes(t) || KINDS[t])
+      && (types.includes(NAMED_INDIVIDUAL) || (this.indNs && v.startsWith(this.indNs))));
+    const typeIri = individual ? NAMED_INDIVIDUAL : types.find((t) => CLASS_TYPES.includes(t)) || types.find((t) => KINDS[t]) || OWL("ObjectProperty");
+    const kind = individual ? "individual" : CLASS_TYPES.includes(typeIri) ? "class" : KINDS[typeIri];
     // Texts per language: the first goes in the field, more of the same language are listed (names) or kept.
     const texts = (p) => {
       const first = {}, more = {};
@@ -322,6 +377,11 @@ export class Ontology {
       domain: named(RDFS("domain")), range: one(RDFS("range")), superproperties: named(RDFS("subPropertyOf")), inverse: one(OWL("inverseOf")),
       characteristics: Object.fromEntries(Object.entries(CHARACTERISTICS).map(([k, c]) => [k, types.includes(c.type) && c.kinds.includes(kind)])),
       rules: kind === "class" ? g.objects(s, RDFS("subClassOf")).filter((o) => o.t === "bnode").map((b) => this.ruleOf(g, b)) : [],
+      // Individuals: the classes it is a member of, and its values (statements the fields above don't make).
+      types: individual ? types.filter((t) => t !== NAMED_INDIVIDUAL) : [],
+      declared: types.includes(NAMED_INDIVIDUAL),
+      values: individual ? triples.filter(([x, p, o]) => x.t === "iri" && x.v === v && o.t !== "bnode" && !INDIVIDUAL_FIELDS.has(p.v))
+        .map(([, p, o]) => ({ prop: p.v, o })) : [],
       kept: [],
     };
     // Everything about `v` that the fields above don't produce is kept as it is.
@@ -377,9 +437,10 @@ export class Ontology {
     return keep;
   }
 
-  newForm(moduleId, kind, { parent = "", term = "", domain = "" } = {}) {
+  newForm(moduleId, kind, { parent = "", term = "", domain = "", type = "" } = {}) {
     const form = {
-      iri: "", isNew: true, kind, typeIri: kind === "class" ? OWL("Class") : KIND_TYPE[kind], module: moduleId, labelPredicate: RDFS("label"),
+      iri: "", isNew: true, kind, typeIri: kind === "class" ? OWL("Class") : kind === "individual" ? NAMED_INDIVIDUAL : KIND_TYPE[kind], module: moduleId, labelPredicate: RDFS("label"),
+      types: type ? [type] : [], declared: true, values: [],
       labels: {}, otherNames: {}, definitions: {}, comments: {}, status: "draft", deprecated: false, replacedBy: "", term: "",
       superclasses: parent ? [parent] : [], equivalent: [], disjoint: [], domain: domain ? [domain] : [], range: "", superproperties: [], inverse: "",
       characteristics: Object.fromEntries(Object.keys(CHARACTERISTICS).map((k) => [k, false])), rules: [], kept: [],
@@ -413,7 +474,10 @@ export class Ontology {
     const out = [];
     const add = (p, o) => out.push([s, iri(p), o]);
     const isClass = form.kind === "class";
-    add(RDF_TYPE, iri(form.typeIri || (isClass ? OWL("Class") : KIND_TYPE[form.kind])));
+    if (form.kind === "individual") {
+      if (form.declared !== false) add(RDF_TYPE, iri(NAMED_INDIVIDUAL));
+      for (const t of form.types || []) add(RDF_TYPE, iri(t));
+    } else add(RDF_TYPE, iri(form.typeIri || (isClass ? OWL("Class") : KIND_TYPE[form.kind])));
     for (const [k, c] of Object.entries(CHARACTERISTICS)) if (form.characteristics?.[k] && c.kinds.includes(form.kind)) add(RDF_TYPE, iri(c.type));
     const otherPredicate = form.labelPredicate === PREF_LABEL ? ALT_LABEL : form.labelPredicate;
     for (const [lang, v] of Object.entries(form.labels)) if (v) add(form.labelPredicate, lit(v, lang));
@@ -455,6 +519,8 @@ export class Ontology {
           }
         }
       }
+    } else if (form.kind === "individual") {
+      for (const x of form.values || []) if (x.prop && x.o && (x.o.t !== "lit" || x.o.v !== "")) add(x.prop, x.o);
     } else {
       for (const c of form.domain) add(RDFS("domain"), iri(c));
       if (form.range) add(RDFS("range"), iri(form.range));
@@ -472,7 +538,7 @@ export class Ontology {
 
   /** The file changes that save `form` for `item` (null for a new one), from `file`. */
   fileChanges(item, file, form, id) {
-    if (!item) return [{ path: this.pathFor(form.module, id), text: this.V.write(this.applyForm([], form), {}), sha: null }];
+    if (!item) return [{ path: this.pathFor(form.module, id, form.kind), text: this.V.write(this.applyForm([], form), {}), sha: null }];
     if (!form.home || form.home === form.module) {
       return [{ path: file.path, text: this.V.write(this.applyForm(file.triples, form), file.prefixes), sha: file.sha }];
     }
@@ -480,7 +546,7 @@ export class Ontology {
     const rest = file.triples.filter((x) => !mine.includes(x));
     return [
       { path: file.path, text: rest.length ? this.V.write(rest, file.prefixes) : null, sha: file.sha },
-      { path: this.pathFor(form.module, item.id), text: this.V.write(this.applyForm(mine, form), file.prefixes), sha: null },
+      { path: this.pathFor(form.module, item.id, form.kind), text: this.V.write(this.applyForm(mine, form), file.prefixes), sha: null },
     ];
   }
 
@@ -492,29 +558,33 @@ export class Ontology {
     const lang = this.s.defaultLanguage;
     const err = (field, message) => problems.push({ level: "error", field, message });
     const warn = (field, message) => problems.push({ level: "warning", field, message });
-    const what = form.kind === "class" ? "class" : "property";
-    const self = form.iri || this.ns + id;
+    const what = form.kind === "class" ? "class" : form.kind === "individual" ? "individual" : "property";
+    const self = form.iri || this.iriFor(form.kind, id);
+    const group = (i) => (i.kind === "individual") === (form.kind === "individual"); // ids are per namespace
     if (!(form.labels[lang] || "").trim()) err("label", `Give the ${what} a name.`);
     if (form.isNew) {
       if ((id || "").startsWith("_")) err("id", "The identifier can't start with an underscore.");
       else if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id || "")) err("id", "The identifier may only contain letters, digits, dashes, dots and underscores.");
       else {
-        const clash = [...this.items.values()].find((i) => i.id.toLowerCase() === id.toLowerCase());
-        if (clash && clash.id === id) err("id", `There is already a class or property with the identifier "${id}".`);
+        const clash = [...this.items.values()].find((i) => group(i) && i.id.toLowerCase() === id.toLowerCase());
+        const path = this.pathFor(form.module, id, form.kind);
+        if (clash && clash.id === id) err("id", `There is already ${form.kind === "individual" ? "an individual" : "a class or property"} with the identifier "${id}".`);
         else if (clash) err("id", `There is already "${clash.id}" (${this.name(clash.iri)}); identifiers that differ only in upper/lower case are not allowed.`);
-        else if ([...this.V.files.keys()].some((p) => p.toLowerCase() === this.pathFor(form.module, id).toLowerCase())) err("id", `The file ${this.pathFor(form.module, id)} already exists.`);
+        else if ([...this.V.files.keys()].some((p) => p.toLowerCase() === path.toLowerCase())) err("id", `The file ${path} already exists.`);
       }
     } else if (form.home && form.module !== form.home) {
-      const path = this.pathFor(form.module, id).toLowerCase();
+      const path = this.pathFor(form.module, id, form.kind).toLowerCase();
       if ([...this.V.files.keys()].some((p) => p.toLowerCase() === path)) err("module", "A file with this identifier already exists in that module.");
     }
     const name = (form.labels[lang] || "").trim().toLowerCase();
-    const same = [...this.items.values()].find((i) => i.iri !== self && i.module === form.module && (i.kind === "class") === (form.kind === "class") &&
+    const same = [...this.items.values()].find((i) => i.iri !== self && i.module === form.module && (i.kind === "class") === (form.kind === "class") && group(i) &&
       (i.labels[lang] || "").trim().toLowerCase() === name && name);
     if (same) warn("label", `"${form.labels[lang]}" is already the name of another ${what} in this module.`);
-    if (!(form.definitions[lang] || "").trim()) warn("definition", form.kind === "class" ? "Add a definition: what every member of this class is." : "Add a definition: what the property means.");
+    if (!(form.definitions[lang] || "").trim() && form.kind !== "individual") warn("definition", form.kind === "class" ? "Add a definition: what every member of this class is." : "Add a definition: what the property means.");
     const unknown = (v) => v.startsWith(this.ns) && !this.items.has(v) && v !== self;
-    if (form.kind === "class") {
+    if (form.kind === "individual") {
+      problems.push(...this.checkIndividual(form, self));
+    } else if (form.kind === "class") {
       if (form.superclasses.includes(self)) err("superclasses", "A class can't be a kind of itself.");
       else if (this.ancestors(self, form.superclasses).has(self)) err("superclasses", "This would make a loop: the class would be a kind of itself.");
       for (const v of [...form.superclasses, ...form.disjoint]) if (unknown(v)) err("superclasses", `Unknown class: ${v}`);
@@ -535,7 +605,50 @@ export class Ontology {
       if (form.superproperties.includes(self)) err("superproperties", "A property can't be a kind of itself.");
     }
     if (form.status === "deprecated" && !form.replacedBy) warn("replacedBy", `Say which ${what} replaces this one, if any.`);
-    if (!problems.some((p) => p.level === "error")) problems.push(...this.consistency(form, id, file));
+    if (!problems.some((p) => p.level === "error") && form.kind !== "individual") problems.push(...this.consistency(form, id, file));
+    return problems;
+  }
+
+  /** The checks of an individual: its classes and values (as validate.py's _individual_checks). */
+  checkIndividual(form, self) {
+    const problems = [];
+    const err = (field, message) => problems.push({ level: "error", field, message });
+    const warn = (field, message) => problems.push({ level: "warning", field, message });
+    const k = classIndex(this.g);
+    const types = form.types || [];
+    if (!types.length) err("types", "Say which class it is a member of.");
+    for (const t of types) if (t.startsWith(this.ns) && this.items.get(t)?.kind !== "class") err("types", `Unknown class: ${this.name(t)}`);
+    types.forEach((a, i) => types.slice(i + 1).forEach((b) => {
+      if (k.neverOverlap(a, b)) err("types", `It can't be a ${this.name(a)} and a ${this.name(b)}: those never overlap.`);
+    }));
+    const never = new Set(unsatisfiable(this.g, this.classes().map((c) => c.iri), (v) => this.name(v)).map((p) => p.cls));
+    for (const t of types) if (k.up(t).some((c) => never.has(c))) err("types", `${this.name(t)} can never have members; see that class's problem.`);
+    const mine = new Set(types.flatMap((t) => k.up(t)));
+    (form.values || []).forEach((x, i) => {
+      const field = `value-${i}`;
+      if (!x.prop) return err(field, "Choose a property for this value, or remove it.");
+      const kind = this.items.get(x.prop)?.kind || (this.external?.get(x.prop)?.kind) || "";
+      const pname = this.name(x.prop);
+      if (!x.o || (x.o.t === "lit" && x.o.v === "")) return err(field, `Give a value for ${pname}, or remove it.`);
+      if (kind === "object" && x.o.t === "lit") return err(field, `${pname} links to things: choose an individual.`);
+      if (kind === "datatype" && x.o.t === "iri") return err(field, `${pname} holds a value, not a link.`);
+      const rng = (this.g.objects(iri(x.prop), RDFS("range")).find(isNamed) || {}).v;
+      if (x.o.t === "lit" && kind === "datatype" && rng) {
+        const problem = valueProblem(x.o, rng, this.s.datatypeNames || {});
+        if (problem) err(field, `The ${pname} ${problem}.`);
+      }
+      if (x.o.t === "iri" && this.indNs && x.o.v.startsWith(this.indNs) && x.o.v !== self && this.items.get(x.o.v)?.kind !== "individual") {
+        err(field, `There is no individual ${this.name(x.o.v)}.`);
+      }
+      const domains = this.g.objects(iri(x.prop), RDFS("domain")).filter(isNamed).map((o) => o.v);
+      const need = domains.filter((d) => !mine.has(d));
+      if (types.length && need.length) warn(field, `${pname} is meant for a ${need.map((d) => this.name(d)).join(", ")}, and this isn't one.`);
+      const target = x.o.t === "iri" ? this.items.get(x.o.v) : null;
+      if (kind === "object" && rng && this.items.get(rng)?.kind === "class" && target?.kind === "individual" && target.types.length
+        && !target.types.some((t) => k.up(t).includes(rng))) {
+        warn(field, `${pname} links to a ${this.name(rng)}; ${this.name(x.o.v)} isn't one.`);
+      }
+    });
     return problems;
   }
 
@@ -615,6 +728,50 @@ export class Ontology {
 const MIN = ["minCardinality", "minQualifiedCardinality"].map(OWL);
 const MAX = ["maxCardinality", "maxQualifiedCardinality"].map(OWL);
 const EXACT = ["cardinality", "qualifiedCardinality"].map(OWL);
+
+/** The named class hierarchy and disjointness of a graph: up(c) (c and its broader classes, nearest first)
+ * and neverOverlap(a, b), as consistency.Classes. */
+export function classIndex(g) {
+  if (g._classIndex) return g._classIndex;
+  const parents = new Map();
+  const addParent = (a, b) => { if (!parents.has(a)) parents.set(a, new Set()); parents.get(a).add(b); };
+  for (const [s, p, o] of g.triples) {
+    if (s.t === "iri" && o.t === "iri" && p.v === RDFS("subClassOf")) addParent(s.v, o.v);
+    if (s.t === "iri" && o.t === "iri" && p.v === OWL("equivalentClass")) { addParent(s.v, o.v); addParent(o.v, s.v); }
+  }
+  const disjoint = new Set();
+  const pair = (a, b) => [a, b].sort().join(" ");
+  for (const [s, p, o] of g.triples) if (p.v === OWL("disjointWith") && s.t === "iri" && o.t === "iri" && s.v !== o.v) disjoint.add(pair(s.v, o.v));
+  const groups = [];
+  for (const x of g.subjects(RDF_TYPE, iri(OWL("AllDisjointClasses")))) for (const m of g.objects(x, OWL("members"))) groups.push(g.list(m));
+  for (const [, p, o] of g.triples) if (p.v === OWL("disjointUnionOf")) groups.push(g.list(o));
+  for (const group of groups) {
+    const named = group.filter(isNamed).map((x) => x.v);
+    named.forEach((a, i) => named.slice(i + 1).forEach((b) => { if (a !== b) disjoint.add(pair(a, b)); }));
+  }
+  const up = (c) => {
+    const out = [c];
+    const todo = [c];
+    while (todo.length) {
+      for (const p of [...(parents.get(todo.shift()) || [])].sort(compareStrings)) {
+        if (!out.includes(p)) { out.push(p); todo.push(p); }
+      }
+    }
+    return out;
+  };
+  const neverOverlap = (a, b) => up(a).some((x) => up(b).some((y) => disjoint.has(pair(x, y))));
+  g._classIndex = { up, neverOverlap, disjoint, pair };
+  return g._classIndex;
+}
+
+/** Why literal `o` isn't a value of datatype `rng` ("" if it is), as value_problem in ontology.py. */
+export function valueProblem(o, rng, names = {}) {
+  const word = (dt) => names[dt] || dt.split("#").pop();
+  const dt = o.dt || (o.lang ? NS.rdf + "langString" : XSD("string"));
+  if (dt === rng || (COMPATIBLE[dt] || []).includes(rng)) return fits(o.v, dt) ? "" : `is "${o.v}", which isn't a ${word(dt)}`;
+  if ([XSD("string"), NS.rdf + "langString"].includes(dt) && ![XSD("string"), NS.rdf + "langString"].includes(rng)) return `is the text "${o.v}", but should be a ${word(rng)}`;
+  return `is a ${word(dt)}, but should be a ${word(rng)}`;
+}
 
 export function unsatisfiable(g, classes, name) {
   const parents = new Map();

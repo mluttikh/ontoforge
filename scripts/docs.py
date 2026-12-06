@@ -201,8 +201,8 @@ def workflows() -> str:
                 detail = " (" + ", ".join(s["cron"] for s in spec) + ")"
             when.append(f"`{event}`{detail}")
         perms = ", ".join(f"`{k}: {v}`" for k, v in (data.get("permissions") or {}).items())
-        variables = sorted(set(re.findall(r"vars\.([A-Z_]+)", text)))
-        secrets = sorted(set(re.findall(r"secrets\.([A-Z_]+)", text)))
+        variables = sorted(set(re.findall(r"vars\.([A-Z0-9_]+)", text)))
+        secrets = sorted(set(re.findall(r"secrets\.([A-Z0-9_]+)", text)))
         out += [f"## {data['name']}", "", f"File: `{path.name}`", ""]
         comment = _leading_comment(text)
         if comment:
@@ -219,11 +219,16 @@ def workflows() -> str:
 # -- company variables ------------------------------------------------------------------------------
 
 def variables() -> str:
-    text = (TEMPLATES / "_github/workflows/ontology-checks.yml").read_text(encoding="utf-8")
-    found = re.findall(r"^\s*#\s{3}([A-Z_]+)\s{2,}(.+)$", text, flags=re.M)
+    paths = sorted((TEMPLATES / "_github/workflows").glob("*.yml"), key=lambda p: p.name != "ontology-checks.yml")
+    found, seen = [], set()
+    for path in paths:  # the variables every workflow reads first, then those of one workflow
+        for name, desc in re.findall(r"^\s*#\s{3}([A-Z0-9_]+)\s{2,}(.+)$", path.read_text(encoding="utf-8"), flags=re.M):
+            if name not in seen:
+                seen.add(name)
+                found.append((name, desc))
     out = [header("the comments in the workflow templates"), "# Company variables", "",
            "Repository or organisation variables (Settings → Secrets and variables → Actions → Variables). "
-           "Every workflow reads them, so no workflow file needs editing.", "",
+           "The workflows read them, so no workflow file needs editing.", "",
            "| Variable | Meaning |", "| --- | --- |"]
     out += [f"| `{name}` | {cell(desc[0].upper() + desc[1:])}. |" for name, desc in found]
     out += ["", "Inside a workflow, termloom also reads GitHub's own `GITHUB_API_URL`, `GITHUB_REPOSITORY` and "

@@ -1,0 +1,64 @@
+name: Reasoner
+
+# Runs an OWL reasoner (termloom reason: HermiT or ELK, through ROBOT) on every change, and explains in
+# sentences which classes can never have members, and contradictions in the individuals. Off until
+# ontology.yaml has `reasoner: hermit` (or `elk`); until then it stops at once. It downloads ROBOT from
+# GitHub, checking its checksum.
+on:
+  pull_request:
+    paths: ["vocab/**", "external/**", ontology.yaml]
+  push:
+    branches: [main]
+    paths: ["vocab/**", "external/**", ontology.yaml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Company settings, as repository or organisation variables (Settings > Secrets and variables >
+  # Actions > Variables); see README.md:
+  #   TERMLOOM_SPEC          what to install, e.g. "termloom==0.2.0" from an internal mirror
+  #   PIP_INDEX_URL          internal package index (Artifactory, Nexus, ...)
+  #   TERMLOOM_RUNS_ON       runner as JSON, e.g. ["self-hosted", "linux"]
+  #   TERMLOOM_SETUP_PYTHON  "false" on runners that already have Python 3.11+
+  #   TERMLOOM_SETUP_JAVA    "false" on runners that already have Java 11+ (Reasoner workflow)
+  #   ROBOT_JAR_URL          where to download robot.jar instead, such as an internal mirror (Reasoner workflow)
+  #   ROBOT_JAR_SHA256       the SHA-256 checksum of the robot.jar at ROBOT_JAR_URL (Reasoner workflow)
+  TERMLOOM_SPEC: ${{ vars.TERMLOOM_SPEC || 'termloom @ git+https://github.com/mluttikh/termloom' }}
+  PIP_INDEX: ${{ vars.PIP_INDEX_URL }}
+  ROBOT_URL: ${{ vars.ROBOT_JAR_URL || 'https://github.com/ontodev/robot/releases/download/v1.9.11/robot.jar' }}
+  ROBOT_SHA256: ${{ vars.ROBOT_JAR_SHA256 || '53cd275c8e4c0dad1fc2c1c34174876795cd7d6b6926e1444adcbb0cb3c7ab26' }}
+
+jobs:
+  reason:
+    runs-on: ${{ fromJSON(vars.TERMLOOM_RUNS_ON || '"ubuntu-latest"') }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is the reasoner switched on?
+        id: on
+        run: |
+          if grep -q '^reasoner:' ontology.yaml; then echo "on=true" >> "$GITHUB_OUTPUT"
+          else echo "No reasoner in ontology.yaml; nothing to do."; fi
+      - uses: actions/setup-python@v5
+        if: steps.on.outputs.on && vars.TERMLOOM_SETUP_PYTHON != 'false'
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        if: steps.on.outputs.on && vars.TERMLOOM_SETUP_JAVA != 'false'
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install termloom and ROBOT
+        if: steps.on.outputs.on
+        run: |
+          python3 -m venv "$RUNNER_TEMP/termloom"
+          if [ -n "$PIP_INDEX" ]; then export PIP_INDEX_URL="$PIP_INDEX"; fi
+          "$RUNNER_TEMP/termloom/bin/python" -m pip install --quiet "$TERMLOOM_SPEC"
+          echo "$RUNNER_TEMP/termloom/bin" >> "$GITHUB_PATH"
+          curl -sSfL -o "$RUNNER_TEMP/robot.jar" "$ROBOT_URL"
+          echo "$ROBOT_SHA256  $RUNNER_TEMP/robot.jar" | sha256sum --check --quiet
+          echo "ROBOT_JAR=$RUNNER_TEMP/robot.jar" >> "$GITHUB_ENV"
+      - name: Reason
+        if: steps.on.outputs.on
+        run: termloom reason --format github

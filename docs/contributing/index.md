@@ -43,3 +43,23 @@ so keep their output in the page in step.
 - Changes to the website or the editor get a [usability test](usability-tests.md) with five new people.
 - A change that people notice comes with a line in the [changelog](../changelog.md) and an update to the
   pages it affects.
+
+## Releasing termloom
+
+termloom is published on PyPI by `.github/workflows/publish.yml`, with PyPI's trusted publishing: no
+token is stored anywhere. Once, a maintainer:
+
+1. adds a pending publisher on pypi.org (*Your account → Publishing*): project `termloom`, this
+   repository, workflow `publish.yml`, environment `pypi`;
+2. creates the environment `pypi` in this repository (*Settings → Environments*), ideally with a
+   required reviewer.
+
+Then, for each release:
+
+1. set `version` in `pyproject.toml` and move the *Unreleased* part of `docs/changelog.md` under a
+   heading with the version and date, in a pull request;
+2. after it is merged, tag it and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
+
+The workflow checks that the tag matches the version, runs the tests, builds, and publishes. Projects
+install termloom with `TERMLOOM_SPEC` in their workflows; after the first release on PyPI, that default
+can change from the Git address to `termloom`.

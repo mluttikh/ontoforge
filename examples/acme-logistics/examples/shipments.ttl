@@ -1,3 +1,4 @@
+@prefix acmeid: <https://example.org/acme/id/> .
 @prefix acmeo: <https://example.org/acme/def/ontology/> .
 @prefix data: <https://example.org/acme/data/> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
@@ -9,7 +10,8 @@ data:S-1001
     acmeo:hasCarrier data:speedy-freight ;
     acmeo:hasConsignee data:contoso ;
     acmeo:hasShipper data:northwind ;
-    acmeo:trackingNumber "ACME-1001" .
+    acmeo:trackingNumber "ACME-1001" ;
+    acmeo:usesTransportMode acmeid:road .
 
 data:S-1002
     a acmeo:Shipment ;

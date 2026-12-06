@@ -95,6 +95,27 @@ termloom add-class --module MODULE [--label LABEL] [--term TERM] [--id ID] [--de
 | `--subclass-of` `SUBCLASS_OF` | A broader class: id, name, prefix:name or IRI. Can be given more than once. |
 | `--status` `STATUS` | The class's status. One of: `draft`, `approved`, `deprecated`, `withdrawn`. Default: `draft`. |
 
+## add-individual
+
+Add an individual (a named member of a class) to a module's ontology.
+
+Writes &lt;module&gt;/_individuals/&lt;id&gt;.ttl, with the IRI individuals.iri + id. For named things the ontology itself needs, such as transport modes or units.
+
+```
+termloom add-individual --module MODULE --label LABEL [--type TYPE] [--id ID] \
+    [--definition DEFINITION] [--value VALUE] [--status {draft,approved,deprecated,withdrawn}]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `--module` `MODULE` | Module the individual belongs to. |
+| `--label` `LABEL` | Its name, e.g. Road transport. |
+| `--type` `TYPE` | A class it is a member of: id, name, prefix:name or IRI (repeatable; at least one) Can be given more than once. |
+| `--id` `ID` | Identifier (default: made from the name, e.g. road-transport) |
+| `--definition` `DEFINITION` | What it is. |
+| `--value` `VALUE` | A value: property=value, such as 'max speed=90' or 'operated by=speedy-freight' (repeatable) Can be given more than once. |
+| `--status` `STATUS` | Its status. One of: `draft`, `approved`, `deprecated`, `withdrawn`. Default: `draft`. |
+
 ## add-property
 
 Add an OWL property to a module's ontology.
@@ -198,13 +219,15 @@ termloom fmt [--check] [paths ...]
 Check the ontology and report problems in plain language.
 
 ```
-termloom validate [--format {text,github,markdown,json}] [--strict]
+termloom validate [--format {text,github,markdown,json}] [--strict] [--data FILE [FILE \
+    ...]]
 ```
 
 | Argument | Meaning |
 | --- | --- |
 | `--format` `FORMAT` | Text for people, github for annotations in workflows, markdown for comments, json for tools. One of: `text`, `github`, `markdown`, `json`. Default: `text`. |
 | `--strict` | Fail on warnings too. |
+| `--data` `FILE` | Check these data files against the SHACL rules (the classes' checks on data) instead of checking the ontology. |
 
 ## readiness
 
@@ -393,6 +416,37 @@ termloom tidy [--module MODULE] [--dry-run] [--check]
 | `--module` `MODULE` | Only the terms of this module. Can be given more than once. |
 | `--dry-run` | Only show what would change. |
 | `--check` | Like --dry-run, but fail if anything would change; for CI. |
+
+## release
+
+Prepare a release (version and release notes), write the release files, or publish them as a GitHub release.
+
+```
+termloom release [--out OUT] [--notes NOTES] {prepare,files,publish} [version]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `action` | Prepare: set the version and write the release notes; files: write the release files; publish: write them and create the GitHub release and tag, unless it exists (in a workflow) One of: `prepare`, `files`, `publish`. |
+| `version` | Prepare: the new version, such as 1.2.0. |
+| `--out` `OUT` | Files: the folder for the release files (default: dist/release) |
+| `--notes` `NOTES` | Files: where to write the release notes (default: next to the folder) |
+
+## reason
+
+Run a full OWL reasoner (HermiT or ELK, through ROBOT) and explain in sentences which classes can never have members, and contradictions.
+
+```
+termloom reason [--reasoner {hermit,elk}] [--robot ROBOT] [--timeout TIMEOUT] [--format \
+    {text,github,markdown,json}]
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `--reasoner` `REASONER` | Hermit handles all of OWL; elk is much faster on very large ontologies but ignores some rules (default: reasoner in ontology.yaml, else hermit) One of: `hermit`, `elk`. |
+| `--robot` `ROBOT` | Robot.jar, or the robot script (default: the ROBOT_JAR environment variable, else robot on the PATH) |
+| `--timeout` `TIMEOUT` | Seconds the reasoner may take (default 600) Default: `600`. |
+| `--format` `FORMAT` | As for validate. One of: `text`, `github`, `markdown`, `json`. Default: `text`. |
 
 ## suggest
 

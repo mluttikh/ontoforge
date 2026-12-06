@@ -2,8 +2,9 @@
 
 A module's ontology part lives next to its terms (see docs/concepts/file-structure.md):
 
-    <module>/_ontology/<Id>.ttl   one class or property, IRI <ontology.iri><Id>
-    <module>/_ontology.ttl        axioms about no single class (owl:AllDisjointClasses, ...)
+    <module>/_ontology/<Id>.ttl     one class or property, IRI <ontology.iri><Id>
+    <module>/_ontology.ttl          axioms about no single class (owl:AllDisjointClasses, ...)
+    <module>/_individuals/<id>.ttl  one individual (a named thing, member of classes), IRI <individuals.iri><id>
 
 A class or property says which module it belongs to with rdfs:isDefinedBy <the module's IRI>, as a
 term does with skos:inScheme, so tools can place it without knowing where its file was. A class is
@@ -89,6 +90,33 @@ def properties(config: Config, g: Graph) -> list[URIRef]:
     return sorted({s for t in PROPERTY_KINDS for s in g.subjects(RDF.type, t) if in_namespace(config, s)}, key=str)
 
 
+def is_individual(config: Config, g: Graph, s) -> bool:
+    """A named thing with a type: in the individuals' namespace, or declared an owl:NamedIndividual in the
+    ontology's own namespace."""
+    if not isinstance(s, URIRef) or (s, RDF.type, None) not in g:
+        return False
+    if str(s).startswith(config.individuals_ns):
+        return True
+    return (s, RDF.type, OWL.NamedIndividual) in g and in_namespace(config, s)
+
+
+def individuals(config: Config, g: Graph) -> list[URIRef]:
+    """The project's own individuals."""
+    return sorted({s for s in g.subjects(RDF.type, None) if is_individual(config, g, s)}, key=str)
+
+
+def types_of(g: Graph, s) -> list[URIRef]:
+    """The classes an individual is a member of (its rdf:types other than owl:NamedIndividual)."""
+    return sorted((o for o in g.objects(s, RDF.type) if isinstance(o, URIRef) and o != OWL.NamedIndividual), key=str)
+
+
+def individual_id(config: Config, node) -> str:
+    s = str(node)
+    if s.startswith(config.individuals_ns):
+        return s[len(config.individuals_ns):]
+    return local_id(config, node)
+
+
 def module_of(config: Config, g: Graph, s) -> Module | None:
     """The module a class or property belongs to (rdfs:isDefinedBy), or None."""
     schemes = {URIRef(config.scheme_iri(m.id)): m for m in config.modules}
@@ -122,6 +150,9 @@ def header(config: Config) -> Graph:
         g.add((o, DCTERMS.description, Literal(config.description, lang=config.default_language)))
     for iri in config.ontology.imports:
         g.add((o, OWL.imports, URIRef(iri)))
+    if config.version:
+        g.add((o, OWL.versionInfo, Literal(config.version)))
+        g.add((o, OWL.versionIRI, URIRef(f"{config.ontology_iri}/{config.version}")))
     return g
 
 
@@ -180,11 +211,11 @@ class OntologyError(Exception):
     pass
 
 
-def resource_file(config: Config, module: Module, resource_id: str):
-    """<module>/_ontology/<Id>.ttl, relative to the project root."""
+def resource_file(config: Config, module: Module, resource_id: str, folder: str = "_ontology"):
+    """<module>/_ontology/<Id>.ttl (or <module>/_individuals/<id>.ttl), relative to the project root."""
     from pathlib import Path
 
-    return Path(module.path) / "_ontology" / f"{resource_id}.ttl"
+    return Path(module.path) / folder / f"{resource_id}.ttl"
 
 
 class _Refs:
@@ -349,3 +380,110 @@ def add_property(config: Config, module_id: str, name: str, *, id: str = "", kin
     if inverse_of:
         g.add((s, OWL.inverseOf, refs.prop(inverse_of)))
     return _write(config, g, path)
+
+
+INDIVIDUALS_DIR = "_individuals"
+
+
+# What a value of a datatype looks like (the lexical forms of XML Schema, simplified). The editor checks
+# values with the same patterns (VALUE_PATTERNS in editor/ontology.js); tests/value-cases.json holds the
+# cases both are tested with.
+_INT, _DEC = r"[+-]?\d+", r"[+-]?(\d+(\.\d*)?|\.\d+)"
+_TZ = r"(Z|[+-]\d{2}:\d{2})?"
+_DATE = r"-?\d{4,}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])"
+_TIME = r"([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?"
+VALUE_PATTERNS = {
+    XSD.integer: _INT, XSD.int: _INT, XSD.long: _INT, XSD.short: _INT,
+    XSD.nonNegativeInteger: r"\+?\d+", XSD.positiveInteger: r"\+?0*[1-9]\d*",
+    XSD.decimal: _DEC, XSD.double: _DEC + r"([eE][+-]?\d+)?|INF|-INF|NaN", XSD.float: _DEC + r"([eE][+-]?\d+)?|INF|-INF|NaN",
+    XSD.boolean: r"true|false|1|0",
+    XSD.date: _DATE + _TZ, XSD.dateTime: _DATE + "T" + _TIME + _TZ, XSD.time: _TIME + _TZ,
+    XSD.gYear: r"-?\d{4,}" + _TZ,
+    XSD.duration: r"-?P(?=\d|T\d)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+(\.\d+)?S)?)?",
+    XSD.anyURI: r"\S+",
+}
+_COMPATIBLE = {  # a value of the key's datatype also fits these ranges
+    XSD.integer: {XSD.decimal, XSD.double, XSD.float}, XSD.nonNegativeInteger: {XSD.integer, XSD.decimal},
+    XSD.positiveInteger: {XSD.nonNegativeInteger, XSD.integer, XSD.decimal}, XSD.int: {XSD.integer, XSD.decimal},
+    XSD.long: {XSD.integer, XSD.decimal}, XSD.decimal: {XSD.double, XSD.float}, XSD.string: {RDF.langString},
+}
+
+
+def fits(value: str, datatype) -> bool:
+    """Does `value` (as typed) look like a value of `datatype`? Unknown datatypes: anything fits."""
+    pattern = VALUE_PATTERNS.get(datatype)
+    return pattern is None or re.fullmatch(pattern, value) is not None
+
+
+def value_problem(o, rng) -> str:
+    """Why literal `o` isn't a value of the datatype `rng` ("" if it is): 'is "abc", which isn't a number'."""
+    if rng is None or not isinstance(o, Literal):
+        return ""
+    kind = DATATYPE_NAMES.get(rng, str(rng).rsplit("#", 1)[-1])
+    dt = o.datatype or (RDF.langString if o.language else XSD.string)
+    if dt == rng or rng in _COMPATIBLE.get(dt, ()):
+        return "" if fits(str(o), dt) else f"is \"{o}\", which isn't a {DATATYPE_NAMES.get(dt, kind)}"
+    if dt in (XSD.string, RDF.langString) and rng not in (XSD.string, RDF.langString):
+        return f"is the text \"{o}\", but should be a {kind}"
+    return f"is a {DATATYPE_NAMES.get(dt, str(dt).rsplit('#', 1)[-1])}, but should be a {kind}"
+
+
+def literal_for(value: str, datatype) -> Literal:
+    """A value as typed, as a literal of `datatype` (or plain text). Raises OntologyError if it doesn't fit."""
+    value = value.strip()
+    if datatype is None or datatype == XSD.string:
+        return Literal(value)
+    if datatype == RDF.langString:
+        raise OntologyError("A text with a language: give it in the file, with its language tag.")
+    if not fits(value, datatype):
+        raise OntologyError(f"'{value}' isn't a {DATATYPE_NAMES.get(datatype, str(datatype).rsplit('#', 1)[-1])}.")
+    return Literal(value, datatype=datatype)
+
+
+def add_individual(config: Config, module_id: str, name: str, *, types: list[str], id: str = "",
+                   definition: str = "", values: list[tuple[str, str]] | None = None, status: str = "draft"):
+    """Add an individual (a named member of classes) in its own file. `values`: (property, value) pairs; the
+    value of a relationship is another individual (id, name, prefix:id or IRI), else a value of the
+    property's kind."""
+    from .authoring import slugify
+    from .config import ID_PATTERN, reserved_id
+    from .project import load_project
+
+    module = config.module(module_id)
+    data = load_project(config).data
+    refs = _Refs(config, data)
+    if not name.strip():
+        raise OntologyError("Give the individual a name.")
+    if not types:
+        raise OntologyError("Say which class it is a member of: --type <class>.")
+    rid = id or slugify(name)
+    if reserved_id(rid) or not ID_PATTERN.fullmatch(rid):
+        raise OntologyError(f"The identifier '{rid}' may only contain letters, digits, dashes, dots and "
+                            "underscores, and must start with a letter or digit.")
+    s = URIRef(config.individuals_ns + rid)
+    own = individuals(config, data)
+    if (s, None, None) in data or any(individual_id(config, x).casefold() == rid.casefold() for x in own):
+        raise OntologyError(f"There is already an individual '{rid}'.")
+    path = config.root / resource_file(config, module, rid, INDIVIDUALS_DIR)
+    if path.exists():
+        raise OntologyError(f"{path.relative_to(config.root)} already exists.")
+    g = Graph()
+    g.add((s, RDF.type, OWL.NamedIndividual))
+    for ref in types:
+        g.add((s, RDF.type, refs.cls(ref)))
+    _common(config, g, s, module, name, definition, status)
+    for prop_ref, value in values or []:
+        prop = refs.prop(prop_ref)
+        if property_kind(data, prop) == "object":
+            target = refs._iri(value)
+            if target is None:
+                by = [x for x in own if individual_id(config, x) == value.strip()
+                      or label(data, x, config.default_language).casefold() == value.strip().casefold()]
+                if len(by) != 1:
+                    raise OntologyError(f"Cannot find one individual called '{value}' (the value of {prop_ref}).")
+                target = by[0]
+            g.add((s, prop, target))
+        else:
+            g.add((s, prop, literal_for(value, data.value(prop, RDFS.range))))
+    return _write(config, g, path)
+

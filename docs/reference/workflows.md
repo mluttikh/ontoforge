@@ -75,6 +75,26 @@ Builds the website from main and publishes it with GitHub Pages. site.publishing
 - **Permissions:** `contents: write`, `pages: write`, `id-token: write`
 - **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
 
+## Reasoner
+
+File: `reasoner.yml`
+
+Runs an OWL reasoner (termloom reason: HermiT or ELK, through ROBOT) on every change, and explains in sentences which classes can never have members, and contradictions in the individuals. Off until ontology.yaml has `reasoner: hermit` (or `elk`); until then it stops at once. It downloads ROBOT from GitHub, checking its checksum.
+
+- **Runs on:** `pull_request`, `push` to main, `workflow_dispatch`
+- **Permissions:** `contents: read`
+- **Variables:** `PIP_INDEX_URL`, `ROBOT_JAR_SHA256`, `ROBOT_JAR_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_JAVA`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
+
+## Release
+
+File: `release.yml`
+
+When a change that sets a new version in ontology.yaml (termloom release prepare) is merged, this creates the tag and the GitHub release, with the release files (Turtle, JSON-LD, CSV, SHACL rules) and the release notes from CHANGELOG.md. It does nothing when the version was released already.
+
+- **Runs on:** `push` to main, `workflow_dispatch`
+- **Permissions:** `contents: write`
+- **Variables:** `PIP_INDEX_URL`, `TERMLOOM_RUNS_ON`, `TERMLOOM_SETUP_PYTHON`, `TERMLOOM_SPEC`
+
 ## Review campaigns
 
 File: `review-campaigns.yml`
