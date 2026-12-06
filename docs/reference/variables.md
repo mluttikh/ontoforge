@@ -11,7 +11,6 @@ Repository or organisation variables (Settings → Secrets and variables → Act
 | `PIP_INDEX_URL` | Internal package index (Artifactory, Nexus, ...). |
 | `TERMLOOM_RUNS_ON` | Runner as JSON, e.g. ["self-hosted", "linux"]. |
 | `TERMLOOM_SETUP_PYTHON` | "false" on runners that already have Python 3.11+. |
-| `TERMLOOM_SETUP_NODE` | "false" on runners that already have Node.js 20+. |
 | `TERMLOOM_SETUP_JAVA` | "false" on runners that already have Java 11+ (Reasoner workflow). |
 | `ROBOT_JAR_URL` | Where to download robot.jar instead, such as an internal mirror (Reasoner workflow). |
 | `ROBOT_JAR_SHA256` | The SHA-256 checksum of the robot.jar at ROBOT_JAR_URL (Reasoner workflow). |

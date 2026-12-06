@@ -54,7 +54,11 @@ every term or every file.
 The checks of terms, classes, properties and individuals, and what a module needs for its next stage,
 are written once, in JavaScript: `src/termloom/editor/checks.js`, with the rules described in
 `editor/rules.json`. The editor runs them in the browser; `termloom validate`, the website build and CI
-run them with Node.js through `engine.py`. Don't add such a check in Python. Only checks that need other
+run them through `engine.py`, in V8 from the `mini-racer` package (no Node.js needed), or with Node.js
+(`editor/engine.mjs`) where mini-racer has no build, or when `TERMLOOM_ENGINE=node`. V8 can't load ES
+modules from files, so `engine.bundle()` joins the modules `checks.js` imports into one script, each in
+its own scope. Keep the engine's modules plain: `import { ... } from "./x.js"`, `export function|class|const|let`
+and `export { ... }`, and no browser or Node.js APIs (`document`, `fetch`, `process`, `TextEncoder`...). Don't add such a check in Python. Only checks that need other
 tools are Python: SHACL shapes (pyshacl), competency questions (SPARQL), review campaigns and the
 layout of the files (rules marked `"where": "python"` in `rules.json`).
 

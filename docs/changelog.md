@@ -194,10 +194,10 @@ termloom is in early development. It has no releases yet: install it from the `m
   or scrolling takes a few milliseconds with 20,000 terms. A term with several broader terms is shown
   under each of them, and the arrow keys move through the tree.
 - **One engine for the checks.** `termloom validate`, the website build and the editor now run the same
-  checks: they are written once, in JavaScript, and the command line runs them with Node.js. termloom
-  now needs **Node.js 20 or newer** next to Python; the project's GitHub workflows set it up (switch
-  that off with the variable `TERMLOOM_SETUP_NODE` on runners that have it). The messages are the same as
-  before. When a term has two names in the same language, messages now always use the first one in the
+  checks: they are written once, in JavaScript. The command line runs them in V8, the JavaScript engine
+  of Chrome, which termloom installs with it (the `mini-racer` package, about 20 MB): there is nothing
+  else to install on 64-bit Windows, macOS and Linux, Intel or ARM. On other systems termloom uses
+  Node.js 20 or newer, if installed. The messages are the same as before. When a term has two names in the same language, messages now always use the first one in the
   file. `validate` is about a third faster on big projects.
 - **The editor stays fast on big vocabularies.** With 20,000 terms, 8,000 classes and 3,000
   properties, checking a form while you type took over half a second per keystroke; it now takes well

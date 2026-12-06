@@ -140,7 +140,7 @@ def rules() -> str:
            "# Validation rules", "",
            "`termloom validate` runs these checks; the pull-request checks run the same command. *Errors* "
            "block a pull request; *warnings* are reported but don't. The editor makes the same checks: "
-           "they have one implementation, which `termloom validate` runs with Node.js.", "",
+           "they have one implementation, which `termloom validate` runs too.", "",
            "| Rule | Severity | What it means | How to fix it |", "| --- | --- | --- | --- |"]
     out += [f"| `{rid}` | {sev} | {cell(what)} | {cell(fix)} |" for rid, (sev, what, fix) in validate.RULES.items()]
     out += ["", "## The SHACL rules of a new project", "",

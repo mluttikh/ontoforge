@@ -1,9 +1,13 @@
 # Install
 
-termloom needs **Python 3.11 or newer**, **[Node.js](https://nodejs.org) 20 or newer** and **Git**. Node.js
-runs termloom's checks: the editor in your browser and `termloom validate` share one implementation of
-them, so they always agree. For the GitHub steps you also want the [GitHub CLI](https://cli.github.com/)
-(`gh`), used once by `termloom setup-github`.
+termloom needs **Python 3.11 or newer** and **Git**, on Windows, macOS or Linux. For the GitHub steps you
+also want the [GitHub CLI](https://cli.github.com/) (`gh`), used once by `termloom setup-github`.
+
+Installing termloom also installs [mini-racer](https://github.com/bpcreech/PyMiniRacer), about 20 MB:
+the JavaScript engine of Chrome, which runs termloom's checks. The editor in your browser and
+`termloom validate` share one implementation of the checks, so they always agree. mini-racer has builds
+for 64-bit Windows, macOS and Linux on Intel and ARM processors. On any other system termloom runs its
+checks with [Node.js](https://nodejs.org) 20 or newer instead; install that too.
 
 termloom isn't on PyPI yet; install it from GitHub.
 

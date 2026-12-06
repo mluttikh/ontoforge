@@ -3,7 +3,7 @@
 
 # Validation rules
 
-`termloom validate` runs these checks; the pull-request checks run the same command. *Errors* block a pull request; *warnings* are reported but don't. The editor makes the same checks: they have one implementation, which `termloom validate` runs with Node.js.
+`termloom validate` runs these checks; the pull-request checks run the same command. *Errors* block a pull request; *warnings* are reported but don't. The editor makes the same checks: they have one implementation, which `termloom validate` runs too.
 
 | Rule | Severity | What it means | How to fix it |
 | --- | --- | --- | --- |

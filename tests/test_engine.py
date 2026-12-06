@@ -1,5 +1,7 @@
-"""The checks engine: one implementation of the checks (editor/checks.js), run from Python with Node."""
+"""The checks engine: one implementation of the checks (editor/checks.js), run from Python in V8 (the
+mini-racer package), or with Node.js where mini-racer has no build."""
 
+import json
 import shutil
 from pathlib import Path
 
@@ -10,8 +12,87 @@ from termloom.config import load_config
 from termloom.project import load_project
 
 DEMO = Path(__file__).parents[1] / "examples" / "acme-logistics"
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
 
-pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+
+def demo_with_problems(tmp_path):
+    root = tmp_path / "demo"
+    shutil.copytree(DEMO, root, ignore=shutil.ignore_patterns("site", ".git"))
+    (root / "vocab/shipping/oops.ttl").write_text(
+        "@prefix acme: <https://example.org/acme/def/> .\n@prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n\n"
+        "acme:oops a skos:Concept ;\n    skos:inScheme acme:shipping ;\n    skos:prefLabel \"Pallet\"@en ;\n"
+        "    skos:broader acme:nothing-here .\n", encoding="utf-8")
+    return load_config(root)
+
+
+@pytest.fixture
+def engine_with(monkeypatch):
+    """Run the engine with Node.js (`engine_with("node")`) or without mini-racer and Node (`"nothing"`)."""
+    def use(kind):
+        engine._v8.cache_clear()
+        monkeypatch.setenv("TERMLOOM_ENGINE", "node")
+        if kind == "nothing":
+            monkeypatch.setattr(shutil, "which", lambda name: None)
+    yield use
+    engine._v8.cache_clear()
+
+
+def test_the_engine_runs_without_node(monkeypatch, tmp_path):
+    """termloom brings its own JavaScript engine: installing termloom is all it takes."""
+    from termloom.validate import validate
+
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    assert engine._v8() is not None, "mini-racer is a dependency on this system"
+    assert not [i for i in validate(load_project(load_config(DEMO))) if i.severity == "error"]
+    assert any(i.rule == "unknown-broader" for i in validate(load_project(demo_with_problems(tmp_path))))
+
+
+@needs_node
+def test_v8_and_node_find_the_same(tmp_path, engine_with):
+    project = load_project(demo_with_problems(tmp_path))
+    in_v8 = engine.analyze(project)
+    assert any(i["rule"] == "unknown-broader" for i in in_v8["issues"])
+    engine_with("node")
+    project.engine_results = None
+    assert engine.analyze(project) == in_v8
+
+
+def test_without_mini_racer_or_node_the_error_says_what_to_install(engine_with):
+    engine_with("nothing")
+    with pytest.raises(engine.EngineError, match="Install Node.js"):
+        engine.run({"settings": {}, "files": {}})
+
+
+def test_an_error_in_the_engine_is_an_engine_error():
+    with pytest.raises(engine.EngineError, match="The checks engine failed"):
+        engine.run({"settings": None, "files": {}})
+
+
+def test_the_bundle_keeps_modules_apart(tmp_path, monkeypatch):
+    """Each module gets its own scope (the same name in two modules is fine), its imports (renamed with
+    `as`) and its exports (also re-exports), in the order they import each other."""
+    (tmp_path / "a.js").write_text('const secret = 1;\nexport const one = () => secret;\nexport function two() { return 2; }\n')
+    (tmp_path / "b.js").write_text('import { one as uno, two } from "./a.js";\nconst secret = 3;\n'
+                                   'export class Three { get v() { return uno() + two() + secret; } }\nexport { uno };\n')
+    (tmp_path / "c.js").write_text('import { Three, uno } from "./b.js";\nexport const total = new Three().v + uno();\n')
+    monkeypatch.setattr(engine, "EDITOR", tmp_path)
+    engine.bundle.cache_clear()
+    try:
+        script = engine.bundle("c")
+        assert script.index("__m_a =") < script.index("__m_b =") < script.index("__m_c =")
+        from py_mini_racer import MiniRacer
+
+        assert MiniRacer().eval(script + "__m_c.total") == 7
+        (tmp_path / "a.js").write_text('import { total } from "./c.js";\nexport const one = 1;\n')
+        engine.bundle.cache_clear()
+        with pytest.raises(engine.EngineError, match="in a loop: c -> b -> a -> c"):
+            engine.bundle("c")
+        (tmp_path / "a.js").write_text('export default 1;\n')
+        engine.bundle.cache_clear()
+        with pytest.raises(engine.EngineError, match="a.js has an import or export"):
+            engine.bundle("c")
+    finally:
+        engine.bundle.cache_clear()
 
 
 def test_a_file_the_engine_cannot_read_is_passed_as_termloom_writes_it(monkeypatch):
@@ -35,27 +116,15 @@ def test_a_file_the_engine_cannot_read_is_passed_as_termloom_writes_it(monkeypat
     assert engine.analyze(project)["issues"] == issues  # kept with the project: no third run
 
 
-def test_without_node_the_error_says_what_to_install(monkeypatch):
-    monkeypatch.setattr(shutil, "which", lambda name: None)
-    with pytest.raises(engine.EngineError, match="needs Node.js"):
-        engine.node()
-
-
+@needs_node
 def test_the_editor_finds_what_validate_finds(tmp_path):
     """The Workspace runs the engine in the browser on settings.json and snapshot.json: it must find the same
     problems as validate's engine run (the demo, with a few problems added)."""
-    import json
     import subprocess
 
     from termloom.editing import settings, snapshot
 
-    root = tmp_path / "demo"
-    shutil.copytree(DEMO, root, ignore=shutil.ignore_patterns("site", ".git"))
-    (root / "vocab/shipping/oops.ttl").write_text(
-        "@prefix acme: <https://example.org/acme/def/> .\n@prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n\n"
-        "acme:oops a skos:Concept ;\n    skos:inScheme acme:shipping ;\n    skos:prefLabel \"Pallet\"@en ;\n"
-        "    skos:broader acme:nothing-here .\n", encoding="utf-8")
-    config = load_config(root)
+    config = demo_with_problems(tmp_path)
     project = load_project(config)
     from termloom.editing import LocalEditor
     from termloom.pipeline import readiness

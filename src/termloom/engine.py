@@ -1,7 +1,11 @@
 """The checks engine. The checks of terms, classes, properties and individuals, and what a module still
 needs for its next stage, have one implementation: in JavaScript (editor/checks.js), so that the editor
-in the browser finds exactly what `termloom validate`, the website build and CI find. This module runs it
-with Node.js.
+in the browser finds exactly what `termloom validate`, the website build and CI find.
+
+termloom runs it in V8, the JavaScript engine of Chrome and Node.js, which the `mini-racer` package brings
+with it: nothing else to install. On a system mini-racer has no build for, it uses Node.js instead, if it
+is installed. The editor's modules are ES modules; `bundle` joins the ones the engine needs into one
+script for V8, each in its own scope, as the browser would load them.
 
 The engine reads the Turtle that `termloom fmt` writes. A file that rdflib can read but the engine can't
 (Turtle written by other tools) is passed to it as termloom writes it, so the checks see the same data.
@@ -10,13 +14,17 @@ The engine reads the Turtle that `termloom fmt` writes. A file that rdflib can r
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import subprocess
+from functools import cache
 from pathlib import Path
 
 from .project import LoadedProject, is_shape_file
 
-ENGINE = Path(__file__).parent / "editor" / "engine.mjs"
+EDITOR = Path(__file__).parent / "editor"
+ENGINE = EDITOR / "engine.mjs"  # the engine as a Node.js program
 NODE_MAJOR = 20
 
 
@@ -24,17 +32,95 @@ class EngineError(RuntimeError):
     pass
 
 
+# -- the engine's modules, as one script -------------------------------------------------------------
+
+IMPORT = re.compile(r'^import \{([^}]*)\} from "\./([a-z-]+)\.js";[ \t]*$', re.MULTILINE)
+EXPORT_DECLARATION = re.compile(r"^export ((?:async )?function\*? |class |const |let )([A-Za-z_$][\w$]*)", re.MULTILINE)
+EXPORT_LIST = re.compile(r"^export \{([^}]*)\};?[ \t]*$", re.MULTILINE)
+
+
+def _names(spec: str) -> list[tuple[str, str]]:
+    """`a, b as c` -> [(a, a), (b, c)]."""
+    out = []
+    for part in filter(None, (x.strip() for x in spec.split(","))):
+        name, _, alias = part.partition(" as ")
+        out.append((name.strip(), (alias or name).strip()))
+    return out
+
+
+@cache
+def bundle(entry: str = "checks") -> str:
+    """The module `entry` and the modules it imports, as one script: each module runs in its own function
+    scope, in strict mode, after those it imports, and its exports are the object `__m_<name>`."""
+    order: list[str] = []
+    sources: dict[str, str] = {}
+
+    def visit(name: str, path: tuple[str, ...] = ()) -> None:
+        if name in sources:
+            return
+        if name in path:
+            raise EngineError(f"the editor's modules import each other in a loop: {' -> '.join((*path, name))}")
+        text = (EDITOR / f"{name}.js").read_text(encoding="utf-8")
+        for _, dep in IMPORT.findall(text):
+            visit(dep, (*path, name))
+        sources[name] = text
+        order.append(name)
+
+    visit(entry)
+    parts = []
+    for name in order:
+        text = sources[name]
+        imports = [f"const {{ {', '.join(n if n == a else f'{n}: {a}' for n, a in _names(spec))} }} = __m_{dep};"
+                   for spec, dep in IMPORT.findall(text)]
+        exported = [n for _, n in EXPORT_DECLARATION.findall(text)]
+        exported += [f"{a}: {n}" if a != n else n for spec in EXPORT_LIST.findall(text) for n, a in _names(spec)]
+        body = EXPORT_LIST.sub("", EXPORT_DECLARATION.sub(r"\1\2", IMPORT.sub("", text)))
+        if re.search(r"^\s*(import|export)\b", body, re.MULTILINE):
+            raise EngineError(f"editor/{name}.js has an import or export the engine can't bundle")
+        parts.append(f"const __m_{name} = (() => {{\n\"use strict\";\n{chr(10).join(imports)}\n{body}\n"
+                     f"return {{ {', '.join(exported)} }};\n}})();\n")
+    return "".join(parts)
+
+
+# -- running it --------------------------------------------------------------------------------------
+
+
 def node() -> str:
-    """The Node.js program, or an EngineError that says how to get it."""
+    """The Node.js program, or an EngineError that says what to do."""
     exe = shutil.which("node")
     if exe is None:
-        raise EngineError(f"termloom needs Node.js (version {NODE_MAJOR} or later) for its checks, and can't find "
-                          "it. Install it from https://nodejs.org (or with your package manager), then try again.")
+        raise EngineError("termloom runs its checks with the mini-racer package, which has no build for this "
+                          f"system. Install Node.js (version {NODE_MAJOR} or later) from https://nodejs.org, or "
+                          "with your package manager, and termloom uses that instead.")
     return exe
 
 
+@cache
+def _v8():
+    """A V8 context with the engine loaded, or None when mini-racer isn't installed (or TERMLOOM_ENGINE=node)."""
+    if os.environ.get("TERMLOOM_ENGINE") == "node":
+        return None
+    try:
+        from py_mini_racer import MiniRacer
+    except ImportError:
+        return None
+    ctx = MiniRacer()
+    ctx.eval(bundle("checks") + "function __check(input) { return JSON.stringify(__m_checks.checkProject(JSON.parse(input))); }")
+    return ctx
+
+
 def run(payload: dict) -> dict:
-    result = subprocess.run([node(), str(ENGINE)], input=json.dumps(payload, ensure_ascii=False), capture_output=True, check=False,
+    text = json.dumps(payload, ensure_ascii=False)
+    ctx = _v8()
+    if ctx is not None:
+        from py_mini_racer import JSEvalException
+
+        try:
+            return json.loads(ctx.call("__check", text))
+        except JSEvalException as e:
+            message = str(e).strip().splitlines()
+            raise EngineError("The checks engine failed: " + (message[0] if message else type(e).__name__)) from e
+    result = subprocess.run([node(), str(ENGINE)], input=text, capture_output=True, check=False,
                             text=True, encoding="utf-8")
     if result.returncode != 0:
         lines = result.stderr.strip().splitlines()

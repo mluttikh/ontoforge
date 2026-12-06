@@ -31,10 +31,6 @@ jobs:
         if: vars.TERMLOOM_SETUP_PYTHON != 'false'
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4  # termloom's checks run on Node.js
-        if: vars.TERMLOOM_SETUP_NODE != 'false'
-        with:
-          node-version: "22"
       - name: Install termloom
         run: |
           python3 -m venv "$RUNNER_TEMP/termloom"
