@@ -39,6 +39,14 @@ def test_counts_only_and_not_in_sentences():
         ["Duo is exactly Vehicle and not Truck", "every Duo is a Truck"]]
 
 
+def test_limits_on_values_in_sentences():
+    names = {"http://www.w3.org/2001/XMLSchema#integer": "whole number"}
+    found = parse_explanations((HERE / "reasoner" / "limits.md").read_text())
+    assert [sentence(a, names) for a in found[0].axioms] == [
+        "every Odd load has a rule, pallet count: at least one whole number (at least 50)",
+        "the values of pallet count are always a whole number (at least 0, at most 40)"]
+
+
 def test_a_contradiction_in_sentences():
     assert said("inconsistent.md") == [[
         "nothing is both a Person and a Vehicle", "Truck 12 drives Truck 7", "Truck 12 is a Truck",
@@ -61,6 +69,16 @@ def test_dates_are_plain_text_for_the_reasoner(tmp_path):
     assert "xsd:date" not in text  # HermiT refuses datatypes outside OWL 2's
     assert "acmeo:shippedOn" in text and "rdfs:range rdfs:Literal" in text
     assert "owl:Ontology" in text
+
+
+def test_limits_on_dates_become_any_value_for_the_reasoner(tmp_path):
+    shutil.copytree(DEMO, tmp_path / "demo", ignore=shutil.ignore_patterns("_site", "dist"))
+    path = tmp_path / "demo/vocab/shipping/_ontology/shippedOn.ttl"
+    path.write_text(path.read_text().replace("rdfs:range xsd:date", 'rdfs:range [ a rdfs:Datatype ; owl:onDatatype xsd:date ; '
+                                             'owl:withRestrictions ( [ xsd:minInclusive "2020-01-01"^^xsd:date ] ) ]'))
+    text = reasoner_input(load_project(load_config(tmp_path / "demo")))
+    assert "xsd:date" not in text and "withRestrictions" not in text and "minInclusive" not in text
+    assert "rdfs:range rdfs:Literal" in text
 
 
 def fake_robot(tmp_path: Path, reason_log: str, explanation: str) -> str:

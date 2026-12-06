@@ -58,7 +58,25 @@ def reasoner_input(project: LoadedProject) -> str:
     text = merge(project.config)
     g = parse_turtle(text)
     changes = []
+    # Limits on such a kind of value (xsd:date[>= "2020-01-01"]): the whole kind of value becomes any value.
+    from rdflib import BNode
+    from rdflib.namespace import OWL
+
+    limited = [n for n, d in g.subject_objects(OWL.onDatatype) if isinstance(n, BNode) and str(d) in NOT_OWL2]
+    for n in limited:
+        for s_, p in list(g.subject_predicates(n)):
+            changes.append(((s_, p, n), (s_, p, RDFS.Literal)))
+        todo = [n]
+        while todo:
+            x = todo.pop()
+            for t in list(g.triples((x, None, None))):
+                changes.append((t, None))
+                if isinstance(t[2], BNode):
+                    todo.append(t[2])
+    gone = {old for old, new in changes if new is None}
     for s_, p, o in g:
+        if (s_, p, o) in gone:
+            continue
         if isinstance(o, URIRef) and str(o) in NOT_OWL2:
             changes.append(((s_, p, o), (s_, p, RDFS.Literal)))
         elif isinstance(o, Literal) and o.datatype is not None and str(o.datatype) in NOT_OWL2:
@@ -67,7 +85,8 @@ def reasoner_input(project: LoadedProject) -> str:
         return text
     for old, new in changes:
         g.remove(old)
-        g.add(new)
+        if new is not None:
+            g.add(new)
     return serialize(g, prefixes_for(project.config, g), project.config.languages)
 
 
@@ -114,7 +133,23 @@ def _names(text: str, names: dict[str, str]) -> str:
     return LINK.sub(one, text)
 
 
+_FACET_WORDS = {">=": "at least {}", ">": "more than {}", "<=": "at most {}", "<": "less than {}",
+                "length": "exactly {} characters", "minLength": "at least {} characters",
+                "maxLength": "at most {} characters", "pattern": "matching {}", "langRange": "in language {}"}
+
+
+def _limits(m: re.Match) -> str:
+    """[>= 0 , <= 40] -> (at least 0, at most 40), as describe() puts limits on a kind of value."""
+    parts = []
+    for item in re.split(r"\s*,\s*", m.group(1).strip()):
+        symbol, _, value = item.partition(" ")
+        value = re.sub(r"\^\^\S+$", "", value.strip()).strip('"')
+        parts.append(_FACET_WORDS.get(symbol, symbol + " {}").format(value))
+    return " (" + ", ".join(parts) + ")"
+
+
 _WORDS = [  # Manchester syntax in class expressions -> termloom's words for rules
+    (re.compile(r"\[([^\[\]]*)\]"), _limits),
     (re.compile(r" some "), ": at least one "),
     (re.compile(r" only "), ": only "),
     (re.compile(r" min (\d+)"), r": at least \1"),
@@ -139,6 +174,7 @@ def _a(text: str) -> str:
 def sentence(axiom: str, names: dict[str, str] | None = None) -> str:
     """One axiom from a ROBOT explanation, in words."""
     names = names or {}
+    axiom = re.sub(r"\) (Range|Domain): ", r") \1 ", axiom)  # value properties: "Range:"
     links = LINK.findall(axiom)
     plain = _names(axiom, names).strip()
     n = lambda i: _names(f"[{links[i][0]}]({links[i][1]})", names)  # noqa: E731
@@ -159,6 +195,8 @@ def sentence(axiom: str, names: dict[str, str] | None = None) -> str:
         return f"no two of {', '.join(items[:-1])} and {items[-1]} have a member in common"
     if shape == "@ Range @":
         return f"the values of {n(0)} are always {_a(n(1))}"
+    if re.fullmatch(r"@ Range @\[[^\]]*\]", shape):  # a kind of value with limits
+        return f"the values of {n(0)} are always {_a(_expression(plain.split(' Range ', 1)[1]))}"
     if shape.startswith("@ Range "):
         return f"the values of {n(0)} are always {_expression(plain.split(' Range ', 1)[1])}"
     if shape == "@ Domain @":
@@ -213,7 +251,9 @@ class Finding:
 
 
 def _project_names(project: LoadedProject) -> dict[str, str]:
-    names = {}
+    from .ontology import DATATYPE_NAMES
+
+    names = {str(k): v for k, v in DATATYPE_NAMES.items()}  # kinds of value in words: "whole number"
     for iri in {str(s) for s in project.data.subjects() if isinstance(s, URIRef)}:
         names[iri] = project.describe(URIRef(iri)).split(" (", 1)[0]
     return names

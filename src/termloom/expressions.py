@@ -7,6 +7,8 @@ printer; tests/expression-cases.json keeps the two identical. An expression is:
     {"t": "and" | "or", "items": [x, …]}                all of / any of
     {"t": "not", "item": x}                             not
     {"t": "oneOf", "items": [term, …]}                  one of these individuals (or values)
+    {"t": "facets", "base": iri, "facets": [            a kind of value with limits: xsd:integer[>= 18]
+        {"f": "minInclusive", "v": term}, …]}
     {"t": "restriction", "prop": iri, "inverse": bool,  a rule about a property:
      "how": "some" | "only" | "value" | "self" | "min" | "max" | "exactly", "n": int, "value": x | term | ""}
     {"t": "fixed", "node": …}                           something else, kept exactly as it is
@@ -28,6 +30,17 @@ HOWS = ("some", "only", "value", "self", "min", "max", "exactly")
 COUNTS = {"min": "minCardinality", "max": "maxCardinality", "exactly": "cardinality"}
 QUALIFIED = {"min": "minQualifiedCardinality", "max": "maxQualifiedCardinality", "exactly": "qualifiedCardinality"}
 DATATYPES = {str(RDF.langString), str(RDF.PlainLiteral), str(RDFS.Literal), str(OWL.real), str(OWL.rational)}
+# Limits on a kind of value (XML Schema facets), as Manchester syntax writes them.
+FACETS = {">=": "minInclusive", ">": "minExclusive", "<=": "maxInclusive", "<": "maxExclusive", "length": "length",
+          "minLength": "minLength", "maxLength": "maxLength", "pattern": "pattern", "langRange": "langRange"}
+FACET_SYMBOLS = {v: k for k, v in FACETS.items()}
+COUNT_FACETS = ("length", "minLength", "maxLength")
+TEXT_FACETS = ("pattern", "langRange")
+
+
+def facet_datatype(base: str, facet: str) -> str:
+    """The datatype of a facet's value: a count for lengths, plain text for patterns, else the base's."""
+    return str(XSD.nonNegativeInteger) if facet in COUNT_FACETS else "" if facet in TEXT_FACETS else base
 
 
 class ExpressionError(ValueError):
@@ -78,6 +91,18 @@ def _read(g: Graph, node):
     singles = {p: v[0] for p, v in ps.items() if len(v) == 1}
     if len(singles) != len(ps):
         return None
+    if types <= {str(RDFS.Datatype)} and set(singles) == {OWL.onDatatype, OWL.withRestrictions}:
+        base, items = singles[OWL.onDatatype], _list(g, singles[OWL.withRestrictions])
+        if not isinstance(base, URIRef) or not items:
+            return None
+        facets = []
+        for r in items:
+            rp = list(g.predicate_objects(r))
+            if len(rp) != 1 or not str(rp[0][0]).startswith(str(XSD)) or str(rp[0][0])[len(str(XSD)):] not in FACET_SYMBOLS \
+                    or not isinstance(rp[0][1], Literal):
+                return None
+            facets.append({"f": str(rp[0][0])[len(str(XSD)):], "v": _term(rp[0][1])})
+        return {"t": "facets", "base": str(base), "facets": facets}
     if types <= {str(OWL.Class), str(RDFS.Datatype)} and len(ps) == 1:
         (p, o), = singles.items()
         if p in (OWL.intersectionOf, OWL.unionOf):
@@ -152,6 +177,8 @@ def is_data(x, is_dt: Callable[[str], bool]) -> bool:
     t = x.get("t")
     if t == "oneOf":
         return all(i["t"] == "lit" for i in x["items"])
+    if t == "facets":
+        return True
     if t in ("and", "or"):
         return bool(x["items"]) and all(is_data(i, is_dt) for i in x["items"])
     if t == "not":
@@ -178,6 +205,18 @@ def write(g: Graph, x, is_dt: Callable[[str], bool] | None = None):
     if t == "fixed":
         return x["node"]  # its statements are kept by the caller
     b = BNode()
+    if t == "facets":
+        g.add((b, RDF.type, RDFS.Datatype))
+        g.add((b, OWL.onDatatype, URIRef(x["base"])))
+        items = []
+        for f in x["facets"]:
+            r = BNode()
+            g.add((r, XSD[f["f"]], _literal(f["v"])))
+            items.append(r)
+        head = BNode()
+        Collection(g, head, items)
+        g.add((b, OWL.withRestrictions, head))
+        return b
     if t in ("and", "or", "not", "oneOf"):
         data = is_data(x, is_dt)
         g.add((b, RDF.type, RDFS.Datatype if data else OWL.Class))
@@ -220,8 +259,9 @@ def write(g: Graph, x, is_dt: Callable[[str], bool] | None = None):
 
 KEYWORDS = {"and", "or", "not", "some", "only", "value", "min", "max", "exactly", "self", "inverse"}
 TOKEN = re.compile(r"""\s*(?:
-    (?P<open>[(){},])
+    (?P<open>[(){},\[\]])
   | <(?P<iri>[^>\s]*)>
+  | (?P<compare><=|>=|<|>)
   | '(?P<quoted>[^']*)'
   | "(?P<string>(?:[^"\\]|\\.)*)"(?:@(?P<lang>[A-Za-z][A-Za-z0-9-]*)|\^\^(?P<dt><[^>\s]*>|[A-Za-z_][\w.-]*:[\w.-]*))?
   | (?P<number>[+-]?\d+(?:\.\d+)?)(?![\w:])
@@ -352,7 +392,38 @@ class _Parser:
         nk, nv, _ = self.peek(1)
         if nk == "keyword" and nv in HOWS:
             return self.restriction(self.name(True), False)
-        return self.name(False)
+        found = self.name(False)
+        if self.peek()[:2] == ("open", "["):
+            return self.facets(found)
+        return found
+
+    def facets(self, base: str) -> dict:
+        self.take()
+        facets = []
+        while True:
+            k, v, _ = self.take()
+            symbol = v if k in ("compare", "name") else ""
+            if symbol not in FACETS:
+                raise ExpressionError("Expected a limit: >=, >, <=, <, length, minLength, maxLength or pattern." if k != "end"
+                                      else "A closing ] is missing.")
+            f = FACETS[symbol]
+            facets.append({"f": f, "v": self.facet_value(base, f)})
+            k, v, _ = self.take()
+            if (k, v) == ("open", "]"):
+                return {"t": "facets", "base": base, "facets": facets}
+            if (k, v) != ("open", ","):
+                raise ExpressionError("A closing ] is missing." if k == "end" else f"Expected , or ], not '{v}'.")
+
+    def facet_value(self, base: str, f: str) -> dict:
+        k, v, extra = self.peek()
+        if k == "number" or (k == "string" and not extra):
+            self.take()
+            if f in COUNT_FACETS and not re.fullmatch(r"\d+", v):
+                raise ExpressionError(f"Expected a whole number after '{FACET_SYMBOLS[f]}'.")
+            return {"t": "lit", "v": v, "lang": "", "dt": facet_datatype(base, f)}
+        if k == "string":
+            return self.item()
+        raise ExpressionError("A value is missing." if k == "end" else f"Expected a value, not '{v}'.")
 
     def restriction(self, prop: str, inverse: bool):
         k, how, _ = self.take()
@@ -446,6 +517,9 @@ def to_text(x, short: Callable[[str], str]) -> str | None:
             return None if body is None else f"not {body}"
         if t == "oneOf":
             return "{" + ", ".join(short(i["v"]) if i["t"] == "iri" else _literal_text(i, short) for i in x["items"]) + "}"
+        if t == "facets":
+            return short(x["base"]) + "[" + ", ".join(
+                f"{FACET_SYMBOLS[f['f']]} {_facet_text(x['base'], f, short)}" for f in x["facets"]) + "]"
         prop = ("inverse " if x.get("inverse") else "") + short(x["prop"])
         how, value = x["how"], x.get("value", "")
         if how == "self":
@@ -460,6 +534,13 @@ def to_text(x, short: Callable[[str], str]) -> str | None:
             return _wrap(f"{prop} {how} {filler if value else short(str(OWL.Thing))}", inner)
         return _wrap(f"{prop} {how} {x.get('n', 0)}" + (f" {filler}" if value else ""), inner)
     return go(x, False)
+
+
+def _facet_text(base: str, f: dict, short) -> str:
+    v = f["v"]
+    if not v.get("lang") and (v.get("dt") or "") == facet_datatype(base, f["f"]):
+        return v["v"] if re.fullmatch(r"[+-]?\d+(\.\d+)?", v["v"]) else '"' + v["v"].replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return _literal_text(v, short)
 
 
 def _wrap(text: str, inner: bool) -> str:

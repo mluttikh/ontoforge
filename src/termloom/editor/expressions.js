@@ -6,6 +6,7 @@
 //   { t: "and" | "or", items: [x, …] }                   all of / any of
 //   { t: "not", item: x }                                not
 //   { t: "oneOf", items: [term, …] }                     one of these individuals (or values)
+//   { t: "facets", base, facets: [{ f, v: term }, …] }   a kind of value with limits: xsd:integer[>= 18]
 //   { t: "restriction", prop, inverse, how, n, value }   a rule about a property; how is some, only, value,
 //                                                        self, min, max or exactly
 //   { t: "fixed", node, triples, words }                 something else, kept exactly as it is
@@ -26,6 +27,15 @@ const COUNTS = { min: "minCardinality", max: "maxCardinality", exactly: "cardina
 const QUALIFIED = { min: "minQualifiedCardinality", max: "maxQualifiedCardinality", exactly: "qualifiedCardinality" };
 
 export class ExpressionError extends Error {}
+
+// Limits on a kind of value (XML Schema facets), as Manchester syntax writes them.
+export const FACETS = { ">=": "minInclusive", ">": "minExclusive", "<=": "maxInclusive", "<": "maxExclusive", length: "length",
+  minLength: "minLength", maxLength: "maxLength", pattern: "pattern", langRange: "langRange" };
+export const FACET_SYMBOLS = Object.fromEntries(Object.entries(FACETS).map(([k, v]) => [v, k]));
+const COUNT_FACETS = ["length", "minLength", "maxLength"];
+const TEXT_FACETS = ["pattern", "langRange"];
+/** The datatype of a facet's value: a count for lengths, plain text for patterns, else the base's. */
+export const facetDatatype = (base, f) => (COUNT_FACETS.includes(f) ? XSD("nonNegativeInteger") : TEXT_FACETS.includes(f) ? "" : base);
 
 // -- reading -------------------------------------------------------------------------------------------
 
@@ -62,6 +72,19 @@ export function readExpression(g, node) {
   ps.delete(RDF_TYPE);
   if ([...ps.values()].some((v) => v.length !== 1)) return null;
   const singles = new Map([...ps].map(([p, v]) => [p, v[0]]));
+  if ([...types].every((t) => t === NS.rdfs + "Datatype") && singles.size === 2 && singles.has(OWL("onDatatype")) && singles.has(OWL("withRestrictions"))) {
+    const base = singles.get(OWL("onDatatype"));
+    const items = list(g, singles.get(OWL("withRestrictions")));
+    if (base.t !== "iri" || !items || !items.length) return null;
+    const facets = [];
+    for (const r of items) {
+      const rp = g.triples.filter(([x]) => termKey(x) === termKey(r));
+      const f = rp.length === 1 && rp[0][1].v.startsWith(NS.xsd) ? rp[0][1].v.slice(NS.xsd.length) : "";
+      if (!FACET_SYMBOLS[f] || rp[0][2].t !== "lit") return null;
+      facets.push({ f, v: term(rp[0][2]) });
+    }
+    return { t: "facets", base: base.v, facets };
+  }
   if ([...types].every((t) => t === OWL("Class") || t === NS.rdfs + "Datatype") && singles.size === 1) {
     const [[p, o]] = [...singles];
     if (p === OWL("intersectionOf") || p === OWL("unionOf")) {
@@ -131,6 +154,7 @@ export function isData(x, isDt) {
   if (typeof x === "string") return isDt(x);
   const t = x.t || "restriction";
   if (t === "oneOf") return x.items.every((i) => i.t === "lit");
+  if (t === "facets") return true;
   if (t === "and" || t === "or") return x.items.length > 0 && x.items.every((i) => isData(i, isDt));
   if (t === "not") return isData(x.item, isDt);
   return false;
@@ -148,6 +172,27 @@ export function writeExpression(x, out, isDt) {
   }
   const b = bnode();
   const put = (p, o) => out.push([b, iri(p), o]);
+  const listOf = (items) => {
+    let head = bnode();
+    const first = head;
+    items.forEach((item, k) => {
+      out.push([head, iri(RDF_FIRST), item]);
+      const next = k === items.length - 1 ? iri(RDF_NIL) : bnode();
+      out.push([head, iri(RDF_REST), next]);
+      head = next;
+    });
+    return first;
+  };
+  if (t === "facets") {
+    put(RDF_TYPE, iri(NS.rdfs + "Datatype"));
+    put(OWL("onDatatype"), iri(x.base));
+    put(OWL("withRestrictions"), listOf(x.facets.map((f) => {
+      const r = bnode();
+      out.push([r, iri(NS.xsd + f.f), node(f.v)]);
+      return r;
+    })));
+    return b;
+  }
   if (t === "and" || t === "or" || t === "not" || t === "oneOf") {
     const data = isData(x, isDt);
     put(RDF_TYPE, iri(data ? NS.rdfs + "Datatype" : OWL("Class")));
@@ -194,7 +239,7 @@ export function writeExpression(x, out, isDt) {
 // -- Manchester syntax ---------------------------------------------------------------------------------
 
 const KEYWORDS = new Set(["and", "or", "not", "some", "only", "value", "min", "max", "exactly", "self", "inverse"]);
-const TOKEN = new RegExp(String.raw`\s*(?:([(){},])|<([^>\s]*)>|'([^']*)'|"((?:[^"\\]|\\.)*)"(?:@([A-Za-z][A-Za-z0-9-]*)|\^\^(<[^>\s]*>|[A-Za-z_][\w.-]*:[\w.-]*))?|([+-]?\d+(?:\.\d+)?)(?![\w:])|([A-Za-z_][\w.-]*(?::[\w.-]*)?)|(\S))`, "y");
+const TOKEN = new RegExp(String.raw`\s*(?:([(){},\[\]])|<([^>\s]*)>|(<=|>=|<|>)|'([^']*)'|"((?:[^"\\]|\\.)*)"(?:@([A-Za-z][A-Za-z0-9-]*)|\^\^(<[^>\s]*>|[A-Za-z_][\w.-]*:[\w.-]*))?|([+-]?\d+(?:\.\d+)?)(?![\w:])|([A-Za-z_][\w.-]*(?::[\w.-]*)?)|(\S))`, "y");
 
 /** [kind, text, extra] tokens; extra is a literal's language (@en) or datatype (^^xsd:date). */
 export function tokenize(text) {
@@ -205,9 +250,10 @@ export function tokenize(text) {
     const start = TOKEN.lastIndex;
     const m = TOKEN.exec(src);
     if (!m || TOKEN.lastIndex === start) break;
-    const [, open, full, quoted, string, lang, dt, number, name, bad] = m;
+    const [, open, full, compare, quoted, string, lang, dt, number, name, bad] = m;
     if (open !== undefined) out.push(["open", open, ""]);
     else if (full !== undefined) out.push(["iri", full, ""]);
+    else if (compare !== undefined) out.push(["compare", compare, ""]);
     else if (quoted !== undefined) out.push(["quoted", quoted, ""]);
     else if (string !== undefined) out.push(["string", string.replace(/\\(.)/g, "$1"), lang ? "@" + lang : dt ? "^^" + dt : ""]);
     else if (number !== undefined) out.push(["number", number, ""]);
@@ -288,7 +334,35 @@ class Parser {
     if (["keyword", "open", "string", "number"].includes(k)) throw new ExpressionError(`Expected a class, not '${v}'.`);
     const [nk, nv] = this.peek(1);
     if (nk === "keyword" && HOWS.includes(nv)) return this.restriction(this.name(true), false);
-    return this.name(false);
+    const found = this.name(false);
+    if (this.peek()[0] === "open" && this.peek()[1] === "[") return this.facets(found);
+    return found;
+  }
+  facets(base) {
+    this.take();
+    const facets = [];
+    for (;;) {
+      let [k, v] = this.take();
+      const symbol = k === "compare" || k === "name" ? v : "";
+      if (!FACETS[symbol]) {
+        throw new ExpressionError(k !== "end" ? "Expected a limit: >=, >, <=, <, length, minLength, maxLength or pattern." : "A closing ] is missing.");
+      }
+      const f = FACETS[symbol];
+      facets.push({ f, v: this.facetValue(base, f) });
+      [k, v] = this.take();
+      if (k === "open" && v === "]") return { t: "facets", base, facets };
+      if (!(k === "open" && v === ",")) throw new ExpressionError(k === "end" ? "A closing ] is missing." : `Expected , or ], not '${v}'.`);
+    }
+  }
+  facetValue(base, f) {
+    const [k, v, extra] = this.peek();
+    if (k === "number" || (k === "string" && !extra)) {
+      this.take();
+      if (COUNT_FACETS.includes(f) && !/^\d+$/.test(v)) throw new ExpressionError(`Expected a whole number after '${FACET_SYMBOLS[f]}'.`);
+      return { t: "lit", v, lang: "", dt: facetDatatype(base, f) };
+    }
+    if (k === "string") return this.item();
+    throw new ExpressionError(k === "end" ? "A value is missing." : `Expected a value, not '${v}'.`);
   }
   restriction(prop, inverse) {
     const [k, how] = this.take();
@@ -355,6 +429,14 @@ function literalText(t, short) {
   return dt && dt !== XSD("string") ? `${quoted}^^${short(dt)}` : quoted;
 }
 
+function facetText(base, f, short) {
+  const { v } = f;
+  if (!v.lang && (v.dt || "") === facetDatatype(base, f.f)) {
+    return /^[+-]?\d+(\.\d+)?$/.test(v.v) ? v.v : '"' + v.v.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+  }
+  return literalText(v, short);
+}
+
 /** An expression in Manchester syntax; `short(iri)` writes a name. null if part of it is kept as written. */
 export function expressionText(x, short) {
   const wrap = (text, inner) => (inner ? `(${text})` : text);
@@ -371,6 +453,7 @@ export function expressionText(x, short) {
       return body === null ? null : `not ${body}`;
     }
     if (t === "oneOf") return "{" + x.items.map((i) => (i.t === "iri" ? short(i.v) : literalText(i, short))).join(", ") + "}";
+    if (t === "facets") return `${short(x.base)}[${x.facets.map((f) => `${FACET_SYMBOLS[f.f]} ${facetText(x.base, f, short)}`).join(", ")}]`;
     const prop = (x.inverse ? "inverse " : "") + short(x.prop);
     const value = x.value || "";
     if (x.how === "self") return wrap(`${prop} Self`, inner);
@@ -389,7 +472,7 @@ export function expressionText(x, short) {
 export function expressionWords(x, name) {
   const sub = (y) => {
     const text = expressionWords(y, name);
-    return typeof y !== "string" && y && text.includes(" ") && !text.startsWith("one of") ? `(${text})` : text;
+    return typeof y !== "string" && y && y.t !== "facets" && text.includes(" ") && !text.startsWith("one of") ? `(${text})` : text;
   };
   if (typeof x === "string") return x ? name(x) : "…";
   const t = x.t || "restriction";
@@ -397,6 +480,7 @@ export function expressionWords(x, name) {
   if (t === "and" || t === "or") return x.items.map(sub).join(t === "and" ? " and " : " or ");
   if (t === "not") return `not ${sub(x.item)}`;
   if (t === "oneOf") return "one of " + x.items.map((i) => (i.t === "iri" ? name(i.v) : i.v)).join(", ");
+  if (t === "facets") return facetWords(x.base, x.facets.map((f) => [f.f, f.v.v]), name);
   const p = !x.prop ? "…" : x.inverse ? `(inverse of ${name(x.prop)})` : name(x.prop);
   const value = x.value || "";
   if (x.how === "some") return `${p}: at least one ${value ? sub(value) : name(OWL("Thing"))}`;
@@ -405,6 +489,13 @@ export function expressionWords(x, name) {
   if (x.how === "self") return `${p}: itself`;
   const words = { min: "at least", max: "at most", exactly: "exactly" }[x.how];
   return `${p}: ${words} ${x.n}${value && value !== OWL("Thing") ? ` ${sub(value)}` : ""}`;
+}
+
+const FACET_WORDS = { minInclusive: "at least %", minExclusive: "more than %", maxInclusive: "at most %", maxExclusive: "less than %",
+  length: "exactly % characters", minLength: "at least % characters", maxLength: "at most % characters", pattern: "matching %", langRange: "in language %" };
+/** A kind of value with limits in words, as describe() puts it: "whole number (at least 18, less than 65)". */
+export function facetWords(base, facets, name) {
+  return `${name(base)} (${facets.map(([f, v]) => FACET_WORDS[f].replace("%", v)).join(", ")})`;
 }
 
 /** What is still missing in an expression, for people; "" when it is complete. */
@@ -419,11 +510,26 @@ export function incomplete(x) {
   }
   if (t === "not") return incomplete(x.item);
   if (t === "oneOf") return x.items.length ? "" : "Choose at least one individual for \"one of\".";
+  if (t === "facets") {
+    if (!x.base) return "Choose a kind of value for the limits.";
+    if (!x.facets.length) return "Add a limit, or remove the limits.";
+    return x.facets.some((f) => !f.v || f.v.v === "") ? "Give a value for each limit." : "";
+  }
   if (!x.prop) return "Choose a property for this rule, or remove the rule.";
   if (!HOWS.includes(x.how)) return "Choose how many values this rule is about.";
   if (["min", "max", "exactly"].includes(x.how) && !(Number.isInteger(Number(x.n)) && Number(x.n) >= 0 && x.n !== "")) return "Give a number of 0 or more.";
   if (x.how === "value") return x.value && x.value.v !== "" ? "" : "Give the value.";
   return x.value && typeof x.value !== "string" ? incomplete(x.value) : "";
+}
+
+/** Every part of an expression, outermost first (fillers of rules included). */
+export function partsOf(x) {
+  if (!x || typeof x === "string") return x ? [x] : [];
+  const t = x.t || "restriction";
+  if (t === "and" || t === "or") return [x, ...x.items.flatMap(partsOf)];
+  if (t === "not") return [x, ...partsOf(x.item)];
+  if (t === "restriction") return [x, ...(x.how === "value" ? [] : partsOf(x.value))];
+  return [x];
 }
 
 /** The restrictions in an expression, outermost first. */

@@ -935,7 +935,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--definition", help="what the property means")
     s.add_argument("--domain", action="append", help="the class whose members have this property")
     s.add_argument("--range", help="a class, or a datatype: text, number, whole number, yes/no, date, "
-                                   "date and time, link, or xsd:...")
+                                   "date and time, link, or xsd:...; with limits: 'whole number[>= 0]', "
+                                   "'text[maxLength 8]'")
     s.add_argument("--subproperty-of", action="append", help="a broader property")
     s.add_argument("--inverse-of", help="the property in the other direction (object properties)")
     s.add_argument("--characteristic", action="append", choices=["functional", "identifies", "transitive", "symmetric",

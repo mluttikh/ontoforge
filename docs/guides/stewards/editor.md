@@ -119,7 +119,9 @@ and what: a class, a kind of value, or an individual. A **full definition** says
 a member, and nothing else, such as "Shipment and uses transport mode: Road" for a road shipment.
 
 **Combine…** next to a class turns it into a group: *all of* (this and that), *any of* (this or
-that), *not*, *one of these individuals*, or a rule about a property. Groups can hold classes, rules
+that), *not*, *one of these individuals*, or a rule about a property. Next to a kind of value it adds
+*limits*: *at least*, *more than*, *at most*, *less than*, a number of characters, or a pattern, such as
+"whole number, at least 26". A value property's *Kind of value* has the same limits. Groups can hold classes, rules
 and other groups, so the value of a rule can be "Shipper or Consignee". Below each rule, *Means:* says
 in a sentence what it says.
 

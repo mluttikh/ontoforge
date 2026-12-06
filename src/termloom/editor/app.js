@@ -6,7 +6,7 @@
 import { Vocabulary, LINK_KINDS, slugify } from "./model.js";
 import { Ontology, KIND_NAMES, CHARACTERISTICS, classId, propertyId, classIndex } from "./ontology.js";
 import { NS } from "./turtle.js";
-import { expressionWords, ExpressionError } from "./expressions.js";
+import { expressionWords, ExpressionError, facetDatatype } from "./expressions.js";
 import { Shapes, SEVERITIES } from "./shapes.js";
 import { LocalBackend, GitHubBackend, ConflictError, blobSha } from "./backends.js";
 import { exportSheet, columnHelp, writeXlsx, toCsv, readTable, planImport, sentence } from "./sheet.js";
@@ -1910,8 +1910,20 @@ function renderItemForm() {
         !form.isNew && canWrite ? h("a", { class: "ed-btn", href: `#newindividual=${encodeURIComponent(form.module)}&type=${encodeURIComponent(editor.id)}` }, "+ Individual") : null));
     }
   } else {
+    const limitsBox = h("div", { class: "ed-range-limits" });
+    const drawLimits = () => {
+      const show = form.kind === "datatype" && form.range;
+      limitsBox.replaceChildren(...(show ? [h("span", { class: "ed-hint" }, "Limits: which values fit, such as at least 0, or at most 8 characters."),
+        facetRows(() => form.range, form.rangeLimits, ro, markDirty, () => { drawLimits(); markDirty(); })] : []));
+    };
+    drawLimits();
     const rangeControl = form.kind === "datatype"
-      ? h("select", { disabled: ro, name: "range", onchange: (e) => { form.range = e.target.value; markDirty(); } },
+      ? h("select", { disabled: ro, name: "range", onchange: (e) => {
+        form.range = e.target.value;
+        form.rangeLimits.forEach((f) => { f.v = { ...f.v, dt: facetDatatype(form.range, f.f) }; });
+        drawLimits();
+        markDirty();
+      } },
         h("option", { value: "", selected: !form.range }, "Any value"),
         S.datatypeChoices.map(([v, n]) => h("option", { value: v, selected: v === form.range }, n)),
         form.range && !S.datatypeChoices.some(([v]) => v === form.range) ? h("option", { value: form.range, selected: true }, O.name(form.range)) : null)
@@ -1920,6 +1932,7 @@ function renderItemForm() {
       moduleField,
       field("Used for", "The classes this property describes. Anything that has it is then a member of these.", picker(form, "domain", { ro, source: SOURCES.class }), "domain"),
       field(form.kind === "datatype" ? "Kind of value" : "Links to", form.kind === "datatype" ? "" : "The class of the things it links to.", rangeControl, "range"),
+      form.kind === "datatype" ? limitsBox : null,
       h("fieldset", { class: "ed-checks", dataset: { field: "characteristics" } }, h("legend", {}, "Characteristics"),
         Object.entries(CHARACTERISTICS).filter(([, c]) => c.kinds.includes(form.kind)).map(([k, c]) => h("label", { class: "ed-check" },
           h("input", { type: "checkbox", checked: !!form.characteristics[k], disabled: ro, onchange: (e) => { form.characteristics[k] = e.target.checked; markDirty(); } }),
@@ -2098,7 +2111,7 @@ function exprNode(parent, key, ctx) {
   if (typeof x === "string") {
     return h("div", { class: "ed-expr-class" },
       h("div", { class: "ed-rule-value" }, picker(parent, key, { single: true, ro, source: SOURCES.value, onchange: changed })),
-      ro ? null : combineMenu(x, set, ctx.top));
+      ro ? null : combineMenu(x, set, ctx.top, false, O.isDatatype(x || "-")));
   }
   const t = x.t || "restriction";
   if (t === "and" || t === "or") {
@@ -2120,6 +2133,16 @@ function exprNode(parent, key, ctx) {
       h("div", { class: "ed-expr-head" }, h("strong", {}, "not"),
         ro ? null : h("button", { class: "ed-btn link", type: "button", onclick: () => set(x.item) }, "Drop the not")),
       h("div", { class: "ed-expr-item" }, exprNode(x, "item", { ...ctx, top: false })));
+  }
+  if (t === "facets") {
+    return h("div", { class: "ed-expr-group" },
+      h("div", { class: "ed-expr-head" },
+        h("select", { disabled: ro, "aria-label": "Kind of value", onchange: (e) => { x.base = e.target.value; redraw(); } },
+          S.datatypeChoices.map(([v, n]) => h("option", { value: v, selected: v === x.base }, n)),
+          S.datatypeChoices.some(([v]) => v === x.base) ? null : h("option", { value: x.base, selected: true }, O.name(x.base))),
+        h("strong", {}, "with limits"),
+        ro ? null : h("button", { class: "ed-btn link", type: "button", onclick: () => set(x.base) }, "Drop the limits")),
+      facetRows(() => x.base, x.facets, ro, changed, redraw));
   }
   if (t === "oneOf") {
     const holder = { iris: x.items.filter((i) => i.t === "iri").map((i) => i.v) };
@@ -2153,7 +2176,7 @@ function ruleNode(r, ctx, set) {
     }
     if (typeof r.value === "string") {
       return h("div", { class: "ed-expr-class ed-rule-value" }, picker(r, "value", { single: true, ro, source: SOURCES.value, onchange: changed }),
-        ro ? null : combineMenu(r.value, (y) => { r.value = y; redraw(); }, false, true));
+        ro ? null : combineMenu(r.value, (y) => { r.value = y; redraw(); }, false, true, !!r.value && O.isDatatype(r.value)));
     }
     return h("div", { class: "ed-expr-nested" }, exprNode(r, "value", { ...ctx, top: false }));
   };
@@ -2172,15 +2195,43 @@ function ruleNode(r, ctx, set) {
 
 const newRule = () => ({ prop: "", how: "some", n: 1, value: "" });
 
+// Limits on a kind of value, in words; texts get lengths and a pattern, other kinds comparisons.
+const FACET_CHOICES = { minInclusive: "at least", minExclusive: "more than", maxInclusive: "at most", maxExclusive: "less than",
+  minLength: "at least … characters", maxLength: "at most … characters", length: "exactly … characters", pattern: "matching the pattern" };
+const TEXT_TYPES = ["string", "normalizedString", "token", "anyURI", "language", "Name", "NCName"].map((n) => NS.xsd + n);
+const isText = (base) => TEXT_TYPES.includes(base) || base === NS.rdf + "langString";
+const defaultFacet = (base) => (isText(base) ? "maxLength" : "minInclusive");
+
+/** Rows of limits on a kind of value (`base()`): [at least | more than | ... ] [value] ×, and "+ limit". */
+function facetRows(base, facets, ro, changed, redraw) {
+  const fit = (f) => (isText(base()) ? ["minLength", "maxLength", "length", "pattern"] : ["minInclusive", "minExclusive", "maxInclusive", "maxExclusive", "pattern"]).includes(f);
+  const rows = facets.map((f, k) => h("div", { class: "ed-expr-item ed-facet" },
+    h("select", { disabled: ro, "aria-label": "Limit", onchange: (e) => { f.f = e.target.value; f.v = { ...f.v, dt: facetDatatype(base(), f.f) }; changed(); } },
+      Object.entries(FACET_CHOICES).filter(([v]) => fit(v) || v === f.f).map(([v, w]) => h("option", { value: v, selected: v === f.f }, w))),
+    h("input", { class: "ed-input", value: f.v ? f.v.v : "", disabled: ro, "aria-label": "Limit value",
+      placeholder: f.f === "pattern" ? "^ACME-[0-9]+$" : f.f.endsWith("Length") || f.f === "length" ? "8" : S.datatypeNames[base()] || "value",
+      oninput: (e) => { f.v = { t: "lit", v: e.target.value.trim(), lang: "", dt: (f.v && f.v.dt) || facetDatatype(base(), f.f) }; changed(); } }),
+    ro ? null : h("button", { class: "ed-btn link", type: "button", "aria-label": "Remove this limit", onclick: () => { facets.splice(k, 1); redraw(); } }, "×")));
+  return h("div", { class: "ed-facets" }, rows,
+    ro ? null : h("button", { class: "ed-btn link", type: "button", onclick: () => {
+      const f = defaultFacet(base());
+      facets.push({ f, v: { t: "lit", v: "", lang: "", dt: facetDatatype(base(), f) } });
+      redraw();
+    } }, "+ limit"));
+}
+
 /** "Combine…": turn a class into a group, a "not", a list of individuals or a rule. */
-function combineMenu(x, set, top, filler = false) {
-  const options = { and: "all of: this and…", or: "any of: this or…", not: "not this", oneOf: "one of these individuals", rule: "a rule about a property" };
-  if (filler) delete options.oneOf;
+function combineMenu(x, set, top, filler = false, datatype = false) {
+  const options = { ...(datatype ? { facets: "with limits: at least, at most, …" } : {}),
+    and: "all of: this and…", or: "any of: this or…", not: "not this", oneOf: "one of these individuals", rule: "a rule about a property" };
+  if (filler || datatype) delete options.oneOf;
+  if (datatype) delete options.rule;
   return h("select", { class: "ed-expr-combine", "aria-label": "Combine", title: "Combine with other classes and rules",
     onchange: (e) => {
       const v = e.target.value;
       e.target.value = "";
-      set(v === "and" || v === "or" ? { t: v, items: [x, ""] } : v === "not" ? { t: "not", item: x } : v === "oneOf" ? { t: "oneOf", items: [] } : newRule());
+      set(v === "facets" ? { t: "facets", base: x, facets: [{ f: defaultFacet(x), v: { t: "lit", v: "", lang: "", dt: facetDatatype(x, defaultFacet(x)) } }] }
+        : v === "and" || v === "or" ? { t: v, items: [x, ""] } : v === "not" ? { t: "not", item: x } : v === "oneOf" ? { t: "oneOf", items: [] } : newRule());
     } }, h("option", { value: "", selected: true }, "Combine…"), Object.entries(options).map(([v, w]) => h("option", { value: v }, w)));
 }
 

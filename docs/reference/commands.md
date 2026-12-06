@@ -142,7 +142,7 @@ termloom add-property --module MODULE --label LABEL [--id ID] [--kind \
 | `--kind` `KIND` | Default: datatype when the range is a datatype, else object. One of: `object`, `datatype`, `annotation`. |
 | `--definition` `DEFINITION` | What the property means. |
 | `--domain` `DOMAIN` | The class whose members have this property. Can be given more than once. |
-| `--range` `RANGE` | A class, or a datatype: text, number, whole number, yes/no, date, date and time, link, or xsd:... |
+| `--range` `RANGE` | A class, or a datatype: text, number, whole number, yes/no, date, date and time, link, or xsd:...; with limits: 'whole number[&gt;= 0]', 'text[maxLength 8]'. |
 | `--subproperty-of` `SUBPROPERTY_OF` | A broader property. Can be given more than once. |
 | `--inverse-of` `INVERSE_OF` | The property in the other direction (object properties) |
 | `--characteristic` `CHARACTERISTIC` | Functional: at most one value; identifies: no two things have it to the same thing; transitive: passes along; symmetric: both ways; asymmetric: never both ways; irreflexive: never to itself; reflexive: always to itself. One of: `functional`, `identifies`, `transitive`, `symmetric`, `asymmetric`, `irreflexive`, `reflexive`. Can be given more than once. |

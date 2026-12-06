@@ -15,6 +15,12 @@ termloom is in early development. It has no releases yet: install it from the `m
   keep read-only, such as "only things that are not a truck", can now be edited. `termloom add-class`
   takes `--rule` and `--defined-as` in the same syntax. See [Add rules](guides/engineers/ontology.md#add-rules)
   and [Full definitions](guides/engineers/ontology.md#full-definitions).
+- **Limits on values** (OWL datatype restrictions): "whole number, at least 0 and at most 40", "text
+  of at most 8 characters", "matching `^ACME-`". On a value property's kind of value
+  (`add-property --range "whole number[>= 0, <= 40]"`, or rows under *Kind of value* in the editor),
+  and in rules and full definitions (`pallet count some xsd:integer[>= 26]`). The editor checks that a
+  limit's value fits, the website and reasoner explanations put them in words, and `termloom reason`
+  leaves out limits on dates, which OWL reasoners don't handle.
 - **More of OWL for properties.** The property form and `termloom add-property` set *never to itself*
   and *always to itself* (`--characteristic irreflexive`, `reflexive`; also `functional`, `identifies`,
   `transitive`, `symmetric`, `asymmetric`), *Same as* (`--same-as`), *Never together with*

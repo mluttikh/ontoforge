@@ -52,7 +52,7 @@ def test_what_the_model_lacks_is_kept_as_written():
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 <https://x/A> owl:equivalentClass [ a owl:Restriction ; owl:onProperty <https://x/age> ;
     owl:someValuesFrom [ a <http://www.w3.org/2000/01/rdf-schema#Datatype> ; owl:onDatatype xsd:integer ;
-        owl:withRestrictions ( [ xsd:minInclusive 18 ] ) ] ] .""")
+        owl:withRestrictions ( [ xsd:totalDigits 3 ] ) ] ] .""")
     node = g.value(URIRef("https://x/A"), OWL.equivalentClass)
     x = read(g, node)
     assert x == {"t": "fixed", "node": node}

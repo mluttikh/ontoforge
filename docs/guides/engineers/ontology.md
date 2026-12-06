@@ -56,6 +56,23 @@ refused before anything is written, such as a datatype property whose range is a
 termloom add-property --module beans --label "origin" --kind datatype --range "Growing region"
 ```
 
+### Limits on a value
+
+A value property can say which values fit, with limits in brackets after the kind of value:
+
+<!-- test -->
+```bash
+termloom add-property --module beans --label "altitude" --domain "Coffee bean" \
+    --range "whole number[>= 0, <= 3000]" --definition "Metres above sea level where the beans grew."
+```
+
+The limits are `>=` (at least), `>` (more than), `<=` (at most), `<` (less than), and for text
+`length`, `minLength`, `maxLength` (a number of characters) and `pattern` (a regular expression):
+`text[maxLength 8, pattern "^[A-Z]"]`. In the editor, the limits are rows under *Kind of value*.
+The reasoner uses them: a rule that needs an altitude of 4000 contradicts this range. Limits on
+dates (`xsd:date[>= "2020-01-01"]`) are kept, but `termloom reason` leaves them out, because OWL
+reasoners don't handle dates.
+
 ### Characteristics, and properties that follow from others
 
 `--characteristic` says more about how a relationship behaves. A reasoner draws conclusions from them,
@@ -117,6 +134,7 @@ as a full IRI in `<…>`. Kinds of value are words or `xsd:` datatypes: `'roast 
 | `inverse grownIn some Bean` | (inverse of grown in): at least one Bean | the other direction: a bean is grown in it |
 | `A and B`, `A or B`, `not A` | A and B, ... | all of, any of, not; with brackets |
 | `{dark-roast, light-roast}` | one of Dark roast, Light roast | exactly these individuals |
+| `altitude some xsd:integer[>= 1500]` | altitude: at least one whole number (at least 1500) | a value within limits |
 
 Rules can be written in the class's file too, or in Protégé (below). Run `termloom fmt` afterwards.
 The website and the pull-request summary put rules in words: *grown in: exactly 1 Growing region*.

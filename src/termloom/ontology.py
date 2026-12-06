@@ -176,6 +176,11 @@ def _members(g: Graph, node) -> list:
         return []
 
 
+FACET_WORDS = {"minInclusive": "at least %", "minExclusive": "more than %", "maxInclusive": "at most %",
+               "maxExclusive": "less than %", "length": "exactly % characters", "minLength": "at least % characters",
+               "maxLength": "at most % characters", "pattern": "matching %", "langRange": "in language %"}
+
+
 def describe(g: Graph, node, lang: str, name=None) -> str:
     """A class expression in plain words: 'has driver: at least one Driver', 'Truck or Van'.
     `name(node)` gives the name of a named class or property (default: its label)."""
@@ -185,7 +190,8 @@ def describe(g: Graph, node, lang: str, name=None) -> str:
 
     def sub(n) -> str:
         text = describe(g, n, lang, name)
-        return f"({text})" if isinstance(n, BNode) and " " in text and not text.startswith("one of") else text
+        plain = text.startswith("one of") or g.value(n, OWL.onDatatype) is not None
+        return f"({text})" if isinstance(n, BNode) and " " in text and not plain else text
 
     for p, joiner in ((OWL.intersectionOf, " and "), (OWL.unionOf, " or ")):
         items = g.value(node, p)
@@ -193,6 +199,14 @@ def describe(g: Graph, node, lang: str, name=None) -> str:
             return joiner.join(sub(m) for m in _members(g, items))
     if (c := g.value(node, OWL.complementOf) or g.value(node, OWL.datatypeComplementOf)) is not None:
         return f"not {sub(c)}"
+    if (base := g.value(node, OWL.onDatatype)) is not None:
+        parts = []
+        for r in _members(g, g.value(node, OWL.withRestrictions)):
+            for p, v in g.predicate_objects(r):
+                f = str(p)[len(str(XSD)):]
+                if f in FACET_WORDS:
+                    parts.append(FACET_WORDS[f].replace("%", str(v)))
+        return f"{name(base)} ({', '.join(parts)})"
     if (items := g.value(node, OWL.oneOf)) is not None:
         return "one of " + ", ".join(name(m) if isinstance(m, URIRef) else str(m) for m in _members(g, items))
     prop = g.value(node, OWL.onProperty)
@@ -406,8 +420,17 @@ def add_property(config: Config, module_id: str, name: str, *, id: str = "", kin
     module = config.module(module_id)
     data = load_project(config).data
     refs = _Refs(config, data)
-    rng = refs.range(range) if range else None
+    limited = None
+    if "[" in range:  # a kind of value with limits: 'whole number[>= 0]'
+        base, _, rest = range.partition("[")
+        datatype = refs.range(base)
+        limited = refs.expression(f"<{datatype}>[{rest}")
+        if not isinstance(limited, dict) or limited.get("t") != "facets":
+            raise OntologyError(f"Write limits like 'whole number[>= 0]' or 'text[maxLength 8]', not '{range}'.")
+    rng = refs.range(range.partition("[")[0]) if range else None
     is_datatype = rng is not None and (str(rng).startswith(str(XSD)) or rng == RDF.langString)
+    if limited is not None and not is_datatype:
+        raise OntologyError(f"Only kinds of value have limits, and '{range.partition('[')[0].strip()}' is a class.")
     kind = kind or ("datatype" if is_datatype else "object")
     if kind not in ("object", "datatype", "annotation"):
         raise OntologyError(f"Unknown kind '{kind}': use object, datatype or annotation.")
@@ -433,7 +456,11 @@ def add_property(config: Config, module_id: str, name: str, *, id: str = "", kin
     _common(config, g, s, module, name, definition, status)
     for ref in domain or []:
         g.add((s, RDFS.domain, refs.cls(ref)))
-    if rng is not None:
+    if limited is not None:
+        from .expressions import write as write_expression
+
+        g.add((s, RDFS.range, write_expression(g, limited, lambda v: True)))
+    elif rng is not None:
         g.add((s, RDFS.range, rng))
     for ref in subproperty_of or []:
         g.add((s, RDFS.subPropertyOf, refs.prop(ref)))

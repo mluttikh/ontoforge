@@ -350,3 +350,17 @@ def test_property_characteristics_chains_and_same_properties(model, tmp_path):
     path = root / ONTO / "hasDriverOfDriver.ttl"
     path.write_text(path.read_text().replace("a owl:ObjectProperty", "a owl:ObjectProperty, owl:FunctionalProperty"))
     assert ("property-axioms", "error") in issues(model)
+
+
+def test_a_value_property_with_limits(model):
+    from rdflib.namespace import XSD
+
+    assert main(["-C", str(model.root), "add-property", "--module", "fleet", "--label", "plate", "--domain", "Vehicle",
+                 "--definition", "The registration plate.", "--range", "text[maxLength 8, pattern \"^[A-Z0-9-]+$\"]"]) == 0
+    g = Graph().parse(model.root / ONTO / "plate.ttl")
+    rng = g.value(URIRef(OT + "plate"), RDFS.range)
+    assert g.value(rng, OWL.onDatatype) == XSD.string
+    assert describe(g, rng, "en", lambda n: "text") == "text (at most 8 characters, matching ^[A-Z0-9-]+$)"
+    assert not issues(model)
+    with pytest.raises(OntologyError, match="Only kinds of value have limits"):
+        add_property(model, "fleet", "boss", range="Person[>= 1]")

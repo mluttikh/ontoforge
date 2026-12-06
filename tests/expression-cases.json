@@ -19,7 +19,9 @@
   "xsd:string": "http://www.w3.org/2001/XMLSchema#string",
   "xsd:date": "http://www.w3.org/2001/XMLSchema#date",
   "xsd:decimal": "http://www.w3.org/2001/XMLSchema#decimal",
-  "to:Truck": "https://example.org/t/ontology/Truck"
+  "to:Truck": "https://example.org/t/ontology/Truck",
+  "xsd:nonNegativeInteger": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger",
+  "age": "https://example.org/t/ontology/age"
  },
  "labels": {
   "has driver": "https://example.org/t/ontology/hasDriver",
@@ -156,6 +158,36 @@
    "text": "<https://example.org/t/ontology/Vehicle> and Person",
    "printed": "Vehicle and Person",
    "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Class ;\n        owl:intersectionOf ( to:Vehicle to:Person )\n    ] .\n"
+  },
+  {
+   "text": "age some xsd:integer[>= 18, < 65]",
+   "printed": "age some xsd:integer[>= 18, < 65]",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:onProperty to:age ;\n        owl:someValuesFrom [\n            a <http://www.w3.org/2000/01/rdf-schema#Datatype> ;\n            owl:onDatatype xsd:integer ;\n            owl:withRestrictions (\n                [\n                    xsd:minInclusive 18\n                ]\n                [\n                    xsd:maxExclusive 65\n                ]\n            )\n        ]\n    ] .\n"
+  },
+  {
+   "text": "code some xsd:string[maxLength 8, pattern \"^AB\"]",
+   "printed": "code some xsd:string[maxLength 8, pattern \"^AB\"]",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:onProperty to:code ;\n        owl:someValuesFrom [\n            a <http://www.w3.org/2000/01/rdf-schema#Datatype> ;\n            owl:onDatatype xsd:string ;\n            owl:withRestrictions (\n                [\n                    xsd:maxLength \"8\"^^xsd:nonNegativeInteger\n                ]\n                [\n                    xsd:pattern \"^AB\"\n                ]\n            )\n        ]\n    ] .\n"
+  },
+  {
+   "text": "code only xsd:string[length 4]",
+   "printed": "code only xsd:string[length 4]",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:allValuesFrom [\n            a <http://www.w3.org/2000/01/rdf-schema#Datatype> ;\n            owl:onDatatype xsd:string ;\n            owl:withRestrictions (\n                [\n                    xsd:length \"4\"^^xsd:nonNegativeInteger\n                ]\n            )\n        ] ;\n        owl:onProperty to:code\n    ] .\n"
+  },
+  {
+   "text": "code value \"2026-12-06\"^^xsd:date and (weight some xsd:decimal[> 0.5])",
+   "printed": "(code value \"2026-12-06\"^^xsd:date) and (weight some xsd:decimal[> 0.5])",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Class ;\n        owl:intersectionOf (\n            [\n                a owl:Restriction ;\n                owl:hasValue \"2026-12-06\"^^xsd:date ;\n                owl:onProperty to:code\n            ]\n            [\n                a owl:Restriction ;\n                owl:onProperty to:weight ;\n                owl:someValuesFrom [\n                    a <http://www.w3.org/2000/01/rdf-schema#Datatype> ;\n                    owl:onDatatype xsd:decimal ;\n                    owl:withRestrictions (\n                        [\n                            xsd:minExclusive 0.5\n                        ]\n                    )\n                ]\n            ]\n        )\n    ] .\n"
+  },
+  {
+   "text": "Vehicle and (weight some xsd:decimal[<= 40000])",
+   "printed": "Vehicle and (weight some xsd:decimal[<= 40000])",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Class ;\n        owl:intersectionOf (\n            to:Vehicle\n            [\n                a owl:Restriction ;\n                owl:onProperty to:weight ;\n                owl:someValuesFrom [\n                    a <http://www.w3.org/2000/01/rdf-schema#Datatype> ;\n                    owl:onDatatype xsd:decimal ;\n                    owl:withRestrictions (\n                        [\n                            xsd:maxInclusive \"40000\"^^xsd:decimal\n                        ]\n                    )\n                ]\n            ]\n        )\n    ] .\n"
+  },
+  {
+   "text": "code some xsd:date[>= \"2020-01-01\"]",
+   "printed": "code some xsd:date[>= \"2020-01-01\"]",
+   "turtle": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix to: <https://example.org/t/ontology/> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\nto:Thing1\n    owl:equivalentClass [\n        a owl:Restriction ;\n        owl:onProperty to:code ;\n        owl:someValuesFrom [\n            a <http://www.w3.org/2000/01/rdf-schema#Datatype> ;\n            owl:onDatatype xsd:date ;\n            owl:withRestrictions (\n                [\n                    xsd:minInclusive \"2020-01-01\"^^xsd:date\n                ]\n            )\n        ]\n    ] .\n"
   }
  ],
  "errors": [
@@ -210,6 +242,22 @@
   {
    "text": "some Vehicle",
    "error": "Expected a class, not 'some'."
+  },
+  {
+   "text": "age some xsd:integer[>= 18",
+   "error": "A closing ] is missing."
+  },
+  {
+   "text": "age some xsd:integer[18]",
+   "error": "Expected a limit: >=, >, <=, <, length, minLength, maxLength or pattern."
+  },
+  {
+   "text": "code some xsd:string[length 4.5]",
+   "error": "Expected a whole number after 'length'."
+  },
+  {
+   "text": "age some xsd:integer[>=]",
+   "error": "Expected a value, not ']'."
   }
  ]
 }

@@ -5,7 +5,7 @@
 
 import { NS, iri, lit, bnode, parse, termKey, compareStrings } from "./turtle.js";
 import { closureOf } from "./model.js";
-import { readExpression, writeExpression, expressionText, parseExpression, incomplete, restrictionsIn } from "./expressions.js";
+import { readExpression, writeExpression, expressionText, parseExpression, incomplete, restrictionsIn, facetWords, partsOf, facetDatatype } from "./expressions.js";
 
 const RDF_TYPE = NS.rdf + "type";
 const RDF_FIRST = NS.rdf + "first";
@@ -325,7 +325,7 @@ export class Ontology {
     if (node.t === "lit") return node.v;
     const sub = (n) => {
       const text = this.describe(n, name, g);
-      return n.t === "bnode" && text.includes(" ") && !text.startsWith("one of") ? `(${text})` : text;
+      return n.t === "bnode" && text.includes(" ") && !text.startsWith("one of") && !g.value(n, OWL("onDatatype")) ? `(${text})` : text;
     };
     for (const [p, joiner] of [[OWL("intersectionOf"), " and "], [OWL("unionOf"), " or "]]) {
       const items = g.value(node, p);
@@ -335,6 +335,12 @@ export class Ontology {
     if (inverse) return `the other direction of ${sub(inverse)}`;
     const c = g.value(node, OWL("complementOf")) || g.value(node, OWL("datatypeComplementOf"));
     if (c) return `not ${sub(c)}`;
+    const base = g.value(node, OWL("onDatatype"));
+    if (base) {
+      const facets = g.list(g.value(node, OWL("withRestrictions"))).map((r) => g.triples.find(([x]) => termKey(x) === termKey(r)))
+        .filter(Boolean).map(([, p, o]) => [p.v.slice(NS.xsd.length), o.v]);
+      return facetWords(base.v, facets, name);
+    }
     const one = g.value(node, OWL("oneOf"));
     if (one) return "one of " + g.list(one).map((m) => (m.t === "iri" ? name(m.v) : m.v)).join(", ");
     const prop = g.value(node, OWL("onProperty"));
@@ -398,6 +404,8 @@ export class Ontology {
       sameProperties: kind === "class" || individual ? [] : named(OWL("equivalentProperty")),
       disjointProperties: kind === "class" || individual ? [] : named(OWL("propertyDisjointWith")),
       // Property chains whose links are all named properties; others are kept as written.
+      rangeLimits: [], // limits on a value property's kind of value: [{ f: "minInclusive", v: term }]
+      rangeOrig: null,
       chains: [],
       chainsOrig: [], // the statements of each chain as read, to save an unchanged one exactly as it was
       characteristics: Object.fromEntries(Object.entries(CHARACTERISTICS).map(([k, c]) => [k, types.includes(c.type) && c.kinds.includes(kind)])),
@@ -409,6 +417,13 @@ export class Ontology {
         .map(([, p, o]) => ({ prop: p.v, o })) : [],
       kept: [],
     };
+    const rangeNode = g.objects(s, RDFS("range")).find((o) => o.t === "bnode");
+    const limited = rangeNode && !form.range ? readExpression(g, rangeNode) : null;
+    if (limited && limited.t === "facets") {
+      form.range = limited.base;
+      form.rangeLimits = limited.facets;
+      form.rangeOrig = { node: rangeNode, triples: closureOf(triples, rangeNode), key: JSON.stringify([limited.base, limited.facets]) };
+    }
     if (kind === "object") {
       for (const head of g.objects(s, OWL("propertyChainAxiom"))) {
         const links = head.t === "bnode" ? g.list(head) : [];
@@ -463,6 +478,24 @@ export class Ontology {
     return x;
   }
 
+  /** What is wrong with the limits on a kind of value, for people; "" when nothing is. */
+  facetProblem(base, facets) {
+    for (const f of facets) {
+      const v = f.v ? f.v.v : "";
+      if (["length", "minLength", "maxLength"].includes(f.f) && !/^\d+$/.test(v)) return `A number of characters is a whole number, not "${v}".`;
+      if (f.f === "pattern") {
+        try { new RegExp(v); } catch { return `"${v}" isn't a pattern that works.`; }
+      }
+      if (f.f.startsWith("min") && !f.f.endsWith("Length") || f.f.startsWith("max") && !f.f.endsWith("Length")) {
+        const dt = f.v.dt || facetDatatype(base, f.f);
+        if (!fits(v, dt)) return `"${v}" isn't ${/^[aeiou]/i.test(this.name(dt)) ? "an" : "a"} ${this.name(dt)}.`;
+      }
+    }
+    const num = (f) => Number(facets.find((x) => x.f === f)?.v.v);
+    if (num("minInclusive") > num("maxInclusive") || num("minLength") > num("maxLength")) return "The lower limit is above the upper limit, so no value fits.";
+    return "";
+  }
+
   /** Is `x` (a rule or a definition) unchanged since it was read? Then it is saved exactly as it was. */
   unchanged(x) {
     return !!x.orig && (x.fixed || x.t === "fixed" || x.orig.key === (x.t && x.t !== "restriction" ? JSON.stringify(canon(x)) : ruleKey(x)));
@@ -515,7 +548,7 @@ export class Ontology {
       iri: "", isNew: true, kind, typeIri: kind === "class" ? OWL("Class") : kind === "individual" ? NAMED_INDIVIDUAL : KIND_TYPE[kind], module: moduleId, labelPredicate: RDFS("label"),
       types: type ? [type] : [], declared: true, values: [],
       labels: {}, otherNames: {}, definitions: {}, comments: {}, status: "draft", deprecated: false, replacedBy: "", term: "",
-      superclasses: parent ? [parent] : [], equivalent: [], defined: [], disjoint: [], domain: domain ? [domain] : [], range: "", superproperties: [], inverse: "", sameProperties: [], disjointProperties: [], chains: [],
+      superclasses: parent ? [parent] : [], equivalent: [], defined: [], disjoint: [], domain: domain ? [domain] : [], range: "", superproperties: [], inverse: "", sameProperties: [], disjointProperties: [], chains: [], rangeLimits: [],
       characteristics: Object.fromEntries(Object.keys(CHARACTERISTICS).map((k) => [k, false])), rules: [], kept: [],
     };
     const t = term && this.V.terms.get(term);
@@ -586,7 +619,13 @@ export class Ontology {
       for (const x of form.values || []) if (x.prop && x.o && (x.o.t !== "lit" || x.o.v !== "")) add(x.prop, x.o);
     } else {
       for (const c of form.domain) add(RDFS("domain"), iri(c));
-      if (form.range) add(RDFS("range"), iri(form.range));
+      const limits = form.kind === "datatype" ? (form.rangeLimits || []).filter((f) => f.v && f.v.v !== "") : [];
+      if (form.range && limits.length) {
+        if (form.rangeOrig && form.rangeOrig.key === JSON.stringify([form.range, limits])) {
+          out.push(...form.rangeOrig.triples);
+          add(RDFS("range"), form.rangeOrig.node);
+        } else add(RDFS("range"), writeExpression({ t: "facets", base: form.range, facets: limits }, out, (v) => this.isDatatype(v)));
+      } else if (form.range) add(RDFS("range"), iri(form.range));
       for (const c of form.superproperties) add(RDFS("subPropertyOf"), iri(c));
       if (form.inverse && form.kind === "object") add(OWL("inverseOf"), iri(form.inverse));
       for (const p of form.sameProperties || []) add(OWL("equivalentProperty"), iri(p));
@@ -690,12 +729,23 @@ export class Ontology {
           if (r.how === "self" && kind === "datatype") err(field, `${this.name(r.prop)} holds a value, so it can't link a thing to itself.`);
         }
       }
+      for (const [field, x] of parts) {
+        if (x.fixed || x.t === "fixed") continue;
+        for (const f of partsOf(x).filter((y) => y && y.t === "facets")) {
+          const bad = this.facetProblem(f.base, f.facets);
+          if (bad) err(field, bad);
+        }
+      }
       for (const [k, d] of (form.defined || []).entries()) if (d === self) err(`defined-${k}`, "A class is always the same as itself; remove this definition.");
     } else {
       for (const v of form.domain) if (unknown(v)) err("domain", `Unknown class: ${v}`);
       if (form.range && form.kind === "object" && this.isDatatype(form.range)) err("range", "A relationship links things: choose a class as its value, or make it a value property.");
       if (form.range && form.kind === "datatype" && !this.isDatatype(form.range)) err("range", "A value property holds a value: choose a kind of value, or make it a relationship.");
       if (form.inverse && form.kind !== "object") err("inverse", "Only relationships have another direction.");
+      const limits = form.kind === "datatype" ? form.rangeLimits || [] : [];
+      if (limits.length && !form.range) err("range", "Choose a kind of value for the limits.");
+      else if (limits.some((f) => !f.v || f.v.v === "")) err("range", "Give a value for each limit, or remove it.");
+      else if (limits.length) { const bad = this.facetProblem(form.range, limits); if (bad) err("range", bad); }
       if (form.superproperties.includes(self)) err("superproperties", "A property can't be a kind of itself.");
       const same = form.sameProperties || [], apart = form.disjointProperties || [];
       if (same.includes(self)) err("sameProperties", "A property is always the same as itself.");

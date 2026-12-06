@@ -147,6 +147,32 @@ test("property chains, same and never-together properties, and never to itself: 
   assert.match(O.check(back, "hasGrandparent").find((p) => p.field === "disjointProperties").message, /both the same as this property and never together/);
 });
 
+test("limits on a kind of value: in rules, and on a value property, checked and read back", () => {
+  const { V, O } = setup();
+  const form = O.newForm("fleet", "class", { parent: ONS + "Vehicle" });
+  form.labels.en = "Heavy vehicle";
+  form.definitions.en = "A vehicle with a lot of weight.";
+  form.rules.push(O.parseExpression("hasDriver some Person"));
+  form.defined.push(O.parseExpression("Vehicle and ('has driver' max 2)"));
+  form.rules.push({ prop: ONS + "hasDriver", how: "some", n: 1, value: { t: "facets", base: XSD + "decimal", facets: [{ f: "minInclusive", v: { t: "lit", v: "12a", lang: "", dt: XSD + "decimal" } }] } });
+  assert.ok(O.check(form, "HeavyVehicle").some((p) => p.message === '"12a" isn\'t a number.'));
+  const p = O.newForm("fleet", "datatype");
+  p.labels.en = "plate";
+  p.definitions.en = "The registration plate.";
+  p.range = XSD + "string";
+  p.rangeLimits.push({ f: "maxLength", v: { t: "lit", v: "8", lang: "", dt: XSD + "nonNegativeInteger" } });
+  assert.deepEqual(O.check(p, "plate").filter((x) => x.level === "error"), []);
+  const [change] = O.fileChanges(null, null, { ...p, iri: ONS + "plate" }, "plate");
+  assert.match(change.text, /rdfs:range \[\n\s+a rdfs:Datatype ;\n\s+owl:onDatatype xsd:string ;\n\s+owl:withRestrictions \(\n\s+\[\n\s+xsd:maxLength "8"\^\^xsd:nonNegativeInteger/);
+  V.setFile(change.path, change.text);
+  const back = O.toForm(ONS + "plate", V.files.get(change.path).triples, "fleet");
+  assert.deepEqual([back.range, back.rangeLimits.map((f) => [f.f, f.v.v]), back.kept], [XSD + "string", [["maxLength", "8"]], []]);
+  assert.equal(V.write(O.applyForm(V.files.get(change.path).triples, back), V.files.get(change.path).prefixes), change.text);
+  back.rangeLimits.push({ f: "minLength", v: { t: "lit", v: "9", lang: "", dt: XSD + "nonNegativeInteger" } });
+  assert.match(O.check(back, "plate").find((x) => x.field === "range").message, /lower limit is above the upper limit/);
+  assert.equal(O.describe(V.files.get(change.path).triples.find(([s, pr]) => s.v === ONS + "plate" && pr.v.endsWith("range"))[2], undefined, new (O.g.constructor)(V.files.get(change.path).triples)), "xsd:string (at most 8 characters)");
+});
+
 test("a property's value must fit its kind", () => {
   const { O } = setup();
   const form = O.newForm("fleet", "object");
